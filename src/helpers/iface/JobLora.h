@@ -15,6 +15,7 @@ struct JobLora {
   static constexpr uint32_t STALL_S = 7u * 24 * 3600;   // a paused transfer waits this long for a resume (section 7)
   uint8_t block;               // bulk frames per block, 1 to 8
   uint8_t reason;              // while paused: TransferReason (LoraTransfer.h)
+  uint8_t piece;               // a deflate transfer: the piece `next` starts (UpdInflate.h); 0 for a raw one
   uint32_t next;               // the first frame not yet written, kept as the transfer goes (flash is the slot's own)
   uint32_t window_end;         // the offer's, unix seconds
   uint32_t frames_total;
@@ -22,7 +23,7 @@ struct JobLora {
   uint8_t manifest[32];        // the manifest's SHA-256 the job was offered for: a resume must name the same one
 };
 
-// magic, block, reason and a spare byte; next, window_end and frames_total; the token; the manifest hash
+// magic, block, reason and piece; next, window_end and frames_total; the token; the manifest hash
 static_assert(4 + 12 + 16 + 32 == Job::PRIV_CAP, "a LoRa transfer's state fills the job's private bytes exactly");
 
 // A LoRa transfer's non-terminal results stay within RESULT_MAX bytes, so that they and the private bytes share Job::result.
@@ -34,7 +35,7 @@ inline void jobLoraPut(Job& j, const JobLora& l) {
   p[0] = JobLora::MAGIC;
   p[1] = l.block;
   p[2] = l.reason;
-  p[3] = 0;
+  p[3] = l.piece;
   memcpy(p + 4, &l.next, 4);
   memcpy(p + 8, &l.window_end, 4);
   memcpy(p + 12, &l.frames_total, 4);
@@ -50,6 +51,7 @@ inline bool jobLoraGet(const Job& j, JobLora* l) {
   if (!l) return true;
   l->block = p[1];
   l->reason = p[2];
+  l->piece = p[3];
   memcpy(&l->next, p + 4, 4);
   memcpy(&l->window_end, p + 8, 4);
   memcpy(&l->frames_total, p + 12, 4);

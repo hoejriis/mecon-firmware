@@ -15,6 +15,7 @@
 #include "helpers/deployment/DepAuthority.h"
 #include "helpers/iface/IfaceJson.h"
 #ifdef UPD_LORA
+#include "UpdInflate.h"
 #include "helpers/iface/JobLora.h"
 #endif
 #ifdef UPD_DOWNLOAD
@@ -30,6 +31,17 @@
 namespace Upd {
 
 using namespace Iface;
+
+#ifdef UPD_LORA
+namespace {
+// An inflater taken for an offer, freed on any path that does not hand it to the transfer.
+struct InflateHold {
+  PieceInflater* p = nullptr;
+  ~InflateHold() { delete p; }
+  PieceInflater* take() { PieceInflater* q = p; p = nullptr; return q; }
+};
+}  // namespace
+#endif
 
 namespace {
 
@@ -162,9 +174,11 @@ void UpdateService::endTransfer(bool erase) {
   memset(_token, 0, sizeof(_token));   // the token dies with the transfer
 #ifdef UPD_LORA
   if (_xfer) { delete _xfer; _xfer = nullptr; }
+  if (_inflate) { delete _inflate; _inflate = nullptr; }
   bulkKeysWipe(&_keys);
   _ans_ready = false;
   _orphan[0] = 0;
+  _xsize = 0;
 #endif
 #ifdef UPD_DOWNLOAD
   if (_phase == DOWNLOADING || _dl_started) _dl_close_pending = true;   // closed once the worker is idle (loop)
@@ -313,7 +327,7 @@ Status UpdateService::opStatus(OpContext& c) {
 #ifdef UPD_LORA
       const bool lora = _phase == LORA && _xfer;   // frames, not bytes, are what a LoRa transfer counts
       const uint32_t frames = lora ? _xfer->next() : 0;
-      w.key("received"); w.unum(lora ? (frames * BULK_DATA < _size ? frames * (uint32_t)BULK_DATA : _size) : _received);
+      w.key("received"); w.unum(lora ? (frames * BULK_DATA < _xsize ? frames * (uint32_t)BULK_DATA : _xsize) : _received);
       w.key("next"); w.unum(lora ? frames : _received);
 #else
       w.key("received"); w.unum(_received);
@@ -464,6 +478,10 @@ Status UpdateService::opOffer(OpContext& c, uint32_t now_ms) {
   if (v.ok) v = checkKey(*m, nullptr, 0, &an);                                                   // 5
   if (v.ok && !verifyManifest(s->text, s->len, s->sig, an->key)) v = refuse("bad-release-signature");   // 6
   if (v.ok) v = checkTarget(*m, dev);                                                             // 7
+#ifdef UPD_LORA
+  // A deflate transfer holds its inflater (its state and a 4 KB ring) while it is open: step 12 asks for that too.
+  if (v.ok && by_lora && m->encoding == ENC_DEFLATE) dev.heap_needed += sizeof(PieceInflater);
+#endif
   if (v.ok) v = checkInstall(*m, dev, _host.signed_now && _host.signed_now(_host.user));         // 8 to 12
   if (!v.ok) {
     free(m);
@@ -511,6 +529,16 @@ Status UpdateService::opOffer(OpContext& c, uint32_t now_ms) {
   }
 #endif
 
+#ifdef UPD_LORA
+  // The inflater first, so an offer that cannot have it changes nothing (the slot, the job, a superseded transfer).
+  InflateHold inflate;
+  if (by_lora && m->encoding == ENC_DEFLATE) {
+    inflate.p = new (std::nothrow) PieceInflater(InflateSink{nullptr, inflateWrite});
+    if (!inflate.p) { free(m); c.error = "low-memory"; return ST_BUSY; }
+    // Sizes that cannot be a deflate transfer of this image (fewer frames than pieces): the manifest is not one to offer.
+    if (!inflate.p->begin(m->image_size, m->transfer_size, 0, 0)) { free(m); c.error = "bad-manifest"; return ST_INVALID; }
+  }
+#endif
   CryptoRNG rng;
   uint8_t token[16];
   memset(token, 0, sizeof(token));
@@ -584,7 +612,8 @@ Status UpdateService::opOffer(OpContext& c, uint32_t now_ms) {
   _last_offer_ms = now_ms;
 #ifdef UPD_LORA
   if (by_lora) {
-    if (!loraBegin(j->id, token, ls.block, loraDeadline(ls, now_ms), now_ms, 0)) {
+    _xsize = m->transfer_size;   // the bytes that travel: the image's own size unless the manifest names deflate
+    if (!loraBegin(j->id, token, ls.block, loraDeadline(ls, now_ms), now_ms, 0, inflate.take())) {
       free(m);
       failJob("low-memory");
       c.error = "low-memory";
@@ -593,7 +622,7 @@ Status UpdateService::opOffer(OpContext& c, uint32_t now_ms) {
     JobLora l = {};   // what a reboot or a resume needs, in the job
     l.block = (uint8_t)ls.block;
     l.window_end = ls.window_end;
-    l.frames_total = bulkFramesTotal(_size);
+    l.frames_total = bulkFramesTotal(_xsize);
     memcpy(l.token, token, sizeof(l.token));
     memcpy(l.manifest, msha, 32);
     jobLoraPut(*j, l);
@@ -611,12 +640,12 @@ Status UpdateService::opOffer(OpContext& c, uint32_t now_ms) {
   if (!by_url) { w.key("transfer_token"); w.str(tok); }   // only here: never in the job, its events, update.status or a log
   w.key("next"); w.unum(0);
 #ifdef UPD_LORA
-  if (by_lora) {   // the shape of the transfer (LORA_UPDATES.md section 4); nothing is compressed in this slice
+  if (by_lora) {   // the shape of the transfer (LORA_UPDATES.md section 4)
     w.key("size"); w.unum(_size);
-    w.key("transfer_size"); w.unum(_size);
-    w.key("encoding"); w.str("raw");
+    w.key("transfer_size"); w.unum(_xsize);
+    w.key("encoding"); w.str(_inflate ? "deflate" : "raw");
     w.key("frame_bytes"); w.unum((uint32_t)BULK_DATA);
-    w.key("frames_total"); w.unum(bulkFramesTotal(_size));
+    w.key("frames_total"); w.unum(bulkFramesTotal(_xsize));
   }
 #endif
   memset(tok, 0, sizeof(tok));
@@ -682,6 +711,9 @@ Status UpdateService::opChunk(OpContext& c, uint32_t now_ms) {
 #ifdef UPD_LORA
 // ---- a transfer over LoRa (docs/contract/LORA_UPDATES.md)
 
+// A deflate transfer's inflated bytes go into the slot as a raw transfer's frames do.
+bool UpdateService::inflateWrite(void*, uint32_t offset, const uint8_t* data, size_t len) { return slotWrite(offset, data, len); }
+
 // The number bulk frames name a transfer by: a signed request's own job number ("#<issuer>:<number>"), else a hash of the id.
 uint32_t UpdateService::loraNumber(const char* id) {
   if (id[0] == '#') {
@@ -698,7 +730,14 @@ uint32_t UpdateService::loraNumber(const char* id) {
   return h;
 }
 
-bool UpdateService::sinkWrite(void*, uint32_t offset, const uint8_t* data, size_t len) { return slotWrite(offset, data, len); }
+// A frame in order: written as it is, or through the inflater (offset is the frame's place in the transfer).
+bool UpdateService::sinkWrite(void* ctx, uint32_t offset, const uint8_t* data, size_t len) {
+  UpdateService* s = static_cast<UpdateService*>(ctx);
+  if (!s->_inflate) return slotWrite(offset, data, len);
+  const InflateResult r = s->_inflate->feed(offset / (uint32_t)BULK_DATA, data, len);
+  s->_inflate_bad = r == INF_BAD;
+  return r == INF_OK;
+}
 
 // The answer waits for loraAnswer(): while one is waiting, the next cannot be sent, as in a duty window with no room.
 bool UpdateService::sinkAnswer(void* ctx, const uint8_t* bytes, size_t len) {
@@ -713,17 +752,38 @@ bool UpdateService::sinkAnswer(void* ctx, const uint8_t* bytes, size_t len) {
   return true;
 }
 
-// `next` is kept in the job and the job table saved: every 64 frames and at a pause (LoraTransfer decides when).
+// `next` is kept in the job and the job table saved: every 64 frames and at a pause (LoraTransfer decides when). A deflate
+// transfer keeps where its write can start again instead (loraKeep), and saves only when that moved.
 void UpdateService::sinkSave(void* ctx, uint32_t next) {
   UpdateService* s = static_cast<UpdateService*>(ctx);
   JobTable* t = s->table();
   Job* j = nullptr;
   JobLora l = {};
   if (t && t->find(s->_job, &j) == JobTable::FOUND && jobLoraGet(*j, &l)) {
+    const uint32_t was = l.next;
+    const uint8_t was_piece = l.piece;
     l.next = next;
+    s->loraKeep(l);
     jobLoraPut(*j, l);
-    s->persist();
+    if (!s->_inflate || l.next != was || l.piece != was_piece) s->persist();
   }
+}
+
+// A raw transfer starts again at any frame. A deflate one starts again only at the first frame of a piece: the piece being
+// inflated, or the next once its stream has ended (UpdInflate.h). Every image byte before that point is in the slot.
+void UpdateService::loraKeep(JobLora& l) const {
+  if (!_inflate) { l.piece = 0; return; }
+  l.next = _inflate->restartFrame();
+  l.piece = (uint8_t)_inflate->restartPiece();
+}
+
+// A deflate transfer that pauses lets its inflater go: it is rebuilt from the job, as after a reboot, when the same manifest
+// is offered again (loraResume). The slot keeps what was written and the job keeps the token and where to start again.
+void UpdateService::loraDetach() {
+  char id[sizeof(_job)];
+  snprintf(id, sizeof(id), "%s", _job);
+  endTransfer(false);
+  snprintf(_orphan, sizeof(_orphan), "%s", id);
 }
 
 // The slot is erased by whoever ends the transfer (endTransfer), which knows why it ended.
@@ -735,14 +795,17 @@ uint32_t UpdateService::loraDeadline(const LoraSource& ls, uint32_t now_ms) cons
   return windowDeadlineMs(ls.window_end, ls.issued_at, known, u, now_ms);
 }
 
+// `inflate`, for a deflate transfer, is begun already; the transfer owns it from here, whether or not this succeeds.
 bool UpdateService::loraBegin(const char* job_id, const uint8_t token[16], unsigned block, uint32_t deadline_ms, uint32_t now_ms,
-                              uint32_t next) {
+                              uint32_t next, PieceInflater* inflate) {
   bulkKeys(token, 16, &_keys);
   _lora_no = loraNumber(job_id);
+  _inflate = inflate;
+  _inflate_bad = false;
   const TransferSink sink = {this, sinkWrite, sinkAnswer, sinkSave, sinkErase};
   _xfer = new (std::nothrow) LoraTransfer(sink);
   if (!_xfer) return false;
-  if (!_xfer->begin(_lora_no, _size, block, _keys, deadline_ms, now_ms, next)) {
+  if (!_xfer->begin(_lora_no, _xsize, block, _keys, deadline_ms, now_ms, next)) {
     delete _xfer;
     _xfer = nullptr;
     return false;
@@ -762,9 +825,23 @@ Status UpdateService::loraResume(OpContext& c, Job& j, const LoraSource& ls, uin
     if (!_xfer->resume(deadline, now_ms)) { c.error = "busy"; return ST_BUSY; }
   } else {
     const uint32_t size = m.image_size;
-    const uint32_t frames = bulkFramesTotal(size);
+    const uint32_t frames = bulkFramesTotal(m.transfer_size);
+    const bool deflate = m.encoding == ENC_DEFLATE;
     if (kept.frames_total != frames || kept.next > frames) { finish(j, JOB_FAILED, "\"error\":\"slot\""); persist(); c.error = "slot"; return ST_FAILED; }
-    const uint32_t at = kept.next >= frames ? size : kept.next * (uint32_t)BULK_DATA;
+    // A deflate transfer starts again at its kept piece, whose first image byte is at 64 KB times its number (UpdInflate.h).
+    InflateHold inflate;
+    if (deflate && kept.next < frames) {
+      inflate.p = new (std::nothrow) PieceInflater(InflateSink{nullptr, inflateWrite});
+      if (!inflate.p) { c.error = "low-memory"; return ST_BUSY; }   // the paused job stays as it is
+      if (!inflate.p->begin(size, m.transfer_size, kept.piece, kept.next)) {   // a kept point that cannot be a piece's start
+        finish(j, JOB_FAILED, "\"error\":\"slot\"");
+        _orphan[0] = 0;
+        persist();
+        c.error = "slot";
+        return ST_FAILED;
+      }
+    }
+    const uint32_t at = kept.next >= frames ? size : deflate ? kept.piece * INFLATE_PIECE : kept.next * (uint32_t)BULK_DATA;
     if (!slotResume(size, at)) {   // the slot no longer holds what the job says was written: nothing to resume
       finish(j, JOB_FAILED, "\"error\":\"slot\"");
       _orphan[0] = 0;
@@ -779,9 +856,10 @@ Status UpdateService::loraResume(OpContext& c, Job& j, const LoraSource& ls, uin
     memcpy(_image_sha, m.image_sha256, 32);
     snprintf(_version, sizeof(_version), "%s", m.version);
     _size = size;
+    _xsize = m.transfer_size;
     _received = 0;
     _phase = LORA;
-    if (!loraBegin(j.id, kept.token, kept.block, deadline, now_ms, kept.next)) {
+    if (!loraBegin(j.id, kept.token, kept.block, deadline, now_ms, kept.next, inflate.take())) {
       failJob("low-memory");
       c.error = "low-memory";
       return ST_BUSY;
@@ -812,8 +890,8 @@ Status UpdateService::loraResume(OpContext& c, Job& j, const LoraSource& ls, uin
   w.key("state"); w.str(jobStateName(whole ? JOB_PROGRESS : next > 0 ? JOB_PROGRESS : JOB_ACCEPTED));
   w.key("transfer_token"); w.str(tok);
   w.key("size"); w.unum(m.image_size);
-  w.key("transfer_size"); w.unum(m.image_size);
-  w.key("encoding"); w.str("raw");
+  w.key("transfer_size"); w.unum(m.transfer_size);
+  w.key("encoding"); w.str(m.encoding == ENC_DEFLATE ? "deflate" : "raw");
   w.key("next"); w.unum(next);
   w.key("frame_bytes"); w.unum((uint32_t)BULK_DATA);
   w.key("frames_total"); w.unum(kept.frames_total);
@@ -831,9 +909,15 @@ void UpdateService::loraAfter(uint32_t now_ms) {
   if (!t || t->find(_job, &j) != JobTable::FOUND || jobTerminal(j->state)) return;
   const TransferStatus st = _xfer->status();
   JobLora l = {};
-  if (jobLoraGet(*j, &l) && l.next != st.next) {   // job.get reads the live figure; the table is saved by sinkSave
+  if (jobLoraGet(*j, &l)) {   // job.get reads the live figure (a deflate transfer's restart point); sinkSave saves the table
+    const uint32_t was = l.next;
+    const uint8_t was_piece = l.piece;
     l.next = st.next;
-    jobLoraPut(*j, l);
+    loraKeep(l);
+    if (l.next != was || l.piece != was_piece) {
+      jobLoraPut(*j, l);
+      if (_inflate && st.state == TS_OPEN) persist();   // a deflate transfer's new restart point is kept at once
+    }
   }
   switch (st.state) {
     case TS_PAUSED:
@@ -843,13 +927,14 @@ void UpdateService::loraAfter(uint32_t now_ms) {
         t->setState(j, JOB_PAUSED);
         j->confirm_left_s = JobLora::STALL_S;
         persist();
+        if (_inflate) loraDetach();   // its inflater goes; a resume starts again at the kept piece
       }
       break;
     case TS_OPEN:
       if (j->state == JOB_ACCEPTED && st.next > 0) { t->setState(j, JOB_PROGRESS); persist(); }
       break;
     case TS_FAILED:
-      failJob(st.reason == TR_STALLED ? "stalled" : st.reason == TR_WRITE ? "write-failed" : "cancelled");
+      failJob(st.reason == TR_STALLED ? "stalled" : st.reason != TR_WRITE ? "cancelled" : _inflate_bad ? "inflate-failed" : "write-failed");
       break;
     case TS_COMPLETE:
       loraComplete(*j);
@@ -862,6 +947,8 @@ void UpdateService::loraComplete(Job& j) {
   jobLoraClear(j);
   delete _xfer;
   _xfer = nullptr;
+  delete _inflate;   // the last frame was refused unless the image was whole (UpdInflate.cpp)
+  _inflate = nullptr;
   bulkKeysWipe(&_keys);
   memset(_token, 0, sizeof(_token));
   JobTable* t = table();

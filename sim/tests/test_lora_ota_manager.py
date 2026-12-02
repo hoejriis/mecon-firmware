@@ -19,6 +19,7 @@ from test_deployment_authority import Dev as DepDev, RTC as DEP_RTC
 from test_lora_management import FAST, Radio  # noqa: F401
 from test_update_install import NEW, OLD, declare, image, job_get
 from test_update_lora import manifest_for, stage_parts  # noqa: F401
+from test_update_lora_deflate import deflate_image
 from test_update_lora_radio import Gateway as RadioGw, pair
 from test_updates import RELEASE_SEED, RTC, Dev as UDev, sign
 
@@ -101,8 +102,12 @@ class Tap(lom.Gateway):
         return out
 
 
-def manager(d, g, img, name, *, block=8, window=7200, gw=None, control=None, **kw):
-    text = manifest_for(d, img)
+def manager(d, g, img, name, *, block=8, window=7200, gw=None, control=None, deflate=False, **kw):
+    if deflate:   # the manifest names the deflate transfer the manager makes from the image (section 6)
+        text = manifest_for(d, img, image={"size": len(img), "sha256": hashlib.sha256(img).hexdigest(), "encoding": "deflate",
+                                           "transfer_size": len(bulk.deflate_transfer(img))})
+    else:
+        text = manifest_for(d, img)
     key = d.hello["node_key"]
     gw = gw or Tap(g.i, key, renew_s=1.0)
     control = control or lom.DirectControl(d.i, key, None, prefix=name)
@@ -272,6 +277,89 @@ def test_the_manager_never_queues_past_the_gateways_budget(ether, nodes):
         assert len(idx) <= lom.BLOCK_MAX
     d2 = finish(n, m, img, UDev)
     m.control = lom.DirectControl(d2.i, d2.hello["node_key"], None, prefix="me2")
+    assert m.confirm(timeout_s=30, poll_s=0.5)["state"] == "confirmed"
+
+
+# ---- a deflate transfer through the manager (section 6): the same channel, the frames of the transfer, the image inflated
+
+
+def deflate_setup(nodes, ether, name, seed, **kw):
+    img = deflate_image()
+    _, starts = bulk.inflate_transfer(len(img), bulk.deflate_transfer(img))
+    n, d, g = pair(nodes, ether, name, seed)
+    m, gw, clock = manager(d, g, img, name, deflate=True, **kw)
+    return n, d, g, img, starts, m, gw, clock
+
+
+@pytest.mark.timescale(SCALE)
+def test_the_manager_moves_a_deflate_transfer_through_loss_reordering_and_a_lost_answer(ether, nodes):
+    n, d, g, img, starts, m, gw, clock = deflate_setup(nodes, ether, "mi", 88, block=8)
+    m.start()
+    assert m.encoding == "deflate" and m.total == bulk.frames_total(len(m.payload)) and len(m.payload) < len(img) // 10
+    # The second piece's first frame goes out last in its block, a frame of the third piece is lost once, and the answer to
+    # the block after it is lost: the frames still reach the inflater in order, each once.
+    gw.reverse.add(starts[1] - starts[1] % 8)
+    gw.drop_once.add(starts[2] + 1)
+    assert m.run() == "complete"
+    assert m.stats["refused"] == 0 and m.stats["resent"] >= 1, m.stats
+    d2 = finish(n, m, img, UDev)   # attests the manifest's digest: the inflated image
+    m.control = lom.DirectControl(d2.i, d2.hello["node_key"], None, prefix="mi2")
+    assert m.confirm(timeout_s=30, poll_s=0.5)["state"] == "confirmed"
+
+
+@pytest.mark.timescale(SCALE)
+def test_a_paused_deflate_transfer_resumes_from_the_first_frame_of_the_piece_it_was_writing(ether, nodes):
+    clock = Clock()
+    n, d, g, img, starts, m, gw, _ = deflate_setup(nodes, ether, "mj", 89, block=8, window=1500, now=clock)
+    stop_at = starts[1] + 8 - starts[1] % 8   # a block inside the second piece
+
+    def log(s):
+        if s.startswith("block at %d " % stop_at):
+            clock.skip(10 ** 5)
+    m.log = log
+    m.start()
+    token, job = m.token, m.job
+    assert m.run() == "paused" and m.next == stop_at + 8
+    g1 = wait_for(lambda: job_get(d, job)["state"] == "paused" and job_get(d, job), "the target's pause at its window", 60)
+    assert (g1["next"], g1["reason"]) == (starts[1], "window"), "the target keeps the piece's first frame: %s" % g1
+    sent_before = len(gw.sent)
+    clock.extra = 0.0
+    res = m.resume()
+    assert (m.job, m.token, res["next"], m.next) == (job, token, starts[1], starts[1]), res
+    assert m.run() == "complete"
+    assert gw.sent[sent_before][0][0] == starts[1], "the manager goes on from the frame the target answered: %s" % gw.sent[sent_before:]
+    d2 = finish(n, m, img, UDev)
+    m.control = lom.DirectControl(d2.i, d2.hello["node_key"], None, prefix="mj2")
+    assert m.confirm(timeout_s=30, poll_s=0.5)["state"] == "confirmed"
+
+
+@pytest.mark.timescale(SCALE)
+def test_a_reboot_mid_deflate_transfer_resumes_from_the_first_frame_of_the_piece_it_was_writing(ether, nodes):
+    clock = Clock()
+    n, d, g, img, starts, m, gw, _ = deflate_setup(nodes, ether, "mk", 90, block=8, now=clock)
+    stop_at = starts[2] - starts[2] % 8   # the block where the third piece starts
+
+    def log(s):
+        if s.startswith("block at %d " % stop_at):
+            clock.skip(10 ** 5)
+    m.log = log
+    m.start()
+    token, job = m.token, m.job
+    assert m.run() == "paused"
+    clock.extra = 0.0
+    n.restart()   # the power goes
+    d = UDev(n)
+    m.control = lom.DirectControl(d.i, d.hello["node_key"], None, prefix="mk2")
+    g1 = job_get(d, job)
+    assert (g1["state"], g1["reason"], g1["next"]) == ("paused", "manager", starts[2]), g1
+    time.sleep(1.1)
+    res = m.resume()   # the manifest is staged again first
+    assert (m.job, m.token, res["next"]) == (job, token, starts[2]), res
+    before = len(gw.sent)
+    assert m.run() == "complete"
+    assert gw.sent[before][0][0] == starts[2], gw.sent[before:]
+    d2 = finish(n, m, img, UDev)
+    m.control = lom.DirectControl(d2.i, d2.hello["node_key"], None, prefix="mk3")
     assert m.confirm(timeout_s=30, poll_s=0.5)["state"] == "confirmed"
 
 

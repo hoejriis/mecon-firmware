@@ -35,6 +35,8 @@
 #ifdef UPD_LORA
 #include "helpers/iface/LoraBulk.h"
 #include "helpers/iface/LoraTransfer.h"
+namespace Iface { struct JobLora; }
+namespace Upd { class PieceInflater; }
 #endif
 
 #ifndef MECON_LAYOUT
@@ -218,13 +220,21 @@ private:
   bool _ans_ready = false;
   uint32_t _lora_no = 0;                 // the number bulk frames name the transfer by
   char _orphan[33] = {};                 // a paused LoRa job found at boot: its slot is erased if the job is cancelled
+  // A deflate transfer (LORA_UPDATES.md section 6): the inflater the frames go through, heap, held while the transfer is
+  // open and freed when it pauses; the bytes that travel; and whether a failed write was the stream's fault.
+  PieceInflater* _inflate = nullptr;
+  uint32_t _xsize = 0;
+  bool _inflate_bad = false;
   static bool sinkWrite(void* ctx, uint32_t offset, const uint8_t* data, size_t len);
+  static bool inflateWrite(void* ctx, uint32_t offset, const uint8_t* data, size_t len);
   static bool sinkAnswer(void* ctx, const uint8_t* bytes, size_t len);
   static void sinkSave(void* ctx, uint32_t next);
   static void sinkErase(void* ctx);
   static uint32_t loraNumber(const char* job_id);
   bool loraBegin(const char* job_id, const uint8_t token[16], unsigned block, uint32_t deadline_ms, uint32_t now_ms,
-                 uint32_t next);
+                 uint32_t next, PieceInflater* inflate);
+  void loraKeep(Iface::JobLora& l) const;   // the `next` (and piece) a resume starts from, into the job's entry
+  void loraDetach();
   Iface::Status loraResume(Iface::OpContext& c, Iface::Job& j, const LoraSource& ls, uint32_t within, const Manifest& m,
                            uint32_t now_ms);
   void loraAfter(uint32_t now_ms);

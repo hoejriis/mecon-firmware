@@ -62,7 +62,7 @@ bool getU32(const JsonDoc& d, int obj, const char* key, uint32_t lo, uint32_t hi
 const char* const KEYS[] = {"v", "key_id", "line", "version", "build", "upstream", "interface", "hardware",
                             "hardware_rev", "role", "variant", "layout", "bootloader_min", "data_format",
                             "security_version", "image", "kind", "min_from", "downgrade", "issued_at"};
-const char* const IMAGE_KEYS[] = {"size", "sha256"};
+const char* const IMAGE_KEYS[] = {"size", "sha256", "encoding", "transfer_size"};
 
 bool parseDoc(const JsonDoc& d, Manifest* m) {
   if (!onlyKeys(d, 0, KEYS, sizeof(KEYS) / sizeof(KEYS[0]))) return false;
@@ -94,15 +94,31 @@ bool parseDoc(const JsonDoc& d, Manifest* m) {
   if (!getU32(d, 0, "security_version", 0, 0xFFFF, &m->security_version)) return false;
 
   const int im = jsonFind(d, 0, "image");
-  if (!onlyKeys(d, im, IMAGE_KEYS, 2)) return false;
+  if (!onlyKeys(d, im, IMAGE_KEYS, sizeof(IMAGE_KEYS) / sizeof(IMAGE_KEYS[0]))) return false;
   if (!getU32(d, im, "size", 1, 16u * 1024 * 1024, &m->image_size)) return false;
   if (!getHexLower(d, im, "sha256", m->image_sha256, sizeof(m->image_sha256))) return false;
+  // How a LoRa transfer carries it (LORA_UPDATES.md section 6): raw unless the manifest says deflate, which names the bytes
+  // that travel. A raw manifest that gives transfer_size gives the image's own size.
+  m->encoding = ENC_RAW;
+  m->transfer_size = m->image_size;
+  const int te = jsonFind(d, im, "encoding");
+  if (te >= 0) {
+    char enc[8];
+    if (!jsonGetString(d, te, enc, sizeof(enc), CS_NAME, 1)) return false;
+    if (strcmp(enc, "deflate") == 0) m->encoding = ENC_DEFLATE;
+    else if (strcmp(enc, "raw") != 0) return false;
+  }
+  if (m->encoding == ENC_DEFLATE || jsonFind(d, im, "transfer_size") >= 0) {
+    if (!getU32(d, im, "transfer_size", 1, 16u * 1024 * 1024, &m->transfer_size)) return false;
+    if (m->encoding == ENC_RAW && m->transfer_size != m->image_size) return false;
+  }
 
   char kind[16];
   if (!getStr(d, 0, "kind", kind, sizeof(kind), CS_NAME)) return false;
   if (strcmp(kind, "app") == 0) m->kind = KIND_APP;
   else if (strcmp(kind, "bootloader-dfu") == 0) m->kind = KIND_BOOTLOADER_DFU;
   else return false;
+  if (m->kind != KIND_APP && m->encoding != ENC_RAW) return false;   // a bootloader installs a package, never over LoRa
   if (!jsonGetBool(d, jsonFind(d, 0, "downgrade"), &m->downgrade)) return false;
   if (!getU32(d, 0, "issued_at", 0, 0xFFFFFFFFu, &m->issued_at)) return false;
   return true;
