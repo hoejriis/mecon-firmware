@@ -113,7 +113,7 @@ inline bool capture(Record& r, bool abnormal, uint32_t wdt_ms, uintptr_t lo, uin
 }
 
 // When the watchdog is armed: a fresh record is live from here.
-inline void arm(Record& r) { r.magic = MAGIC; }
+inline void arm(Record& r) { *reinterpret_cast<volatile uint32_t*>(&r.magic) = MAGIC; }   // volatile, as every store below (put)
 
 }  // namespace HangCrumb
 
@@ -147,10 +147,15 @@ inline Report& lastHang() {
 
 // Where the loop can block: the phase is set for the guard's life and the one before it is put back (the worker may set its own
 // while the loop waits on it).
+// Every store into the record is volatile: a plain store just before a wait the compiler can see into (an inline spin on a
+// flag) may be delayed past it, and so never made at all, since nothing in this thread reads it again. Volatile stores are
+// made in order, at once. They cost what a plain store does.
+template <class T> inline void put(T& field, T v) { *reinterpret_cast<volatile T*>(&field) = v; }
+
 class InPhase {
 public:
-  explicit InPhase(uint8_t p) : _prev(record().phase) { record().phase = p; }
-  ~InPhase() { record().phase = _prev; }
+  explicit InPhase(uint8_t p) : _prev(record().phase) { put(record().phase, p); }
+  ~InPhase() { put(record().phase, _prev); }
   InPhase(const InPhase&) = delete;
   InPhase& operator=(const InPhase&) = delete;
 private:
@@ -158,19 +163,19 @@ private:
 };
 
 // The innermost named piece of work and the loop's current section.
-inline void setScope(const char* s) { record().scope = s; }
+inline void setScope(const char* s) { put(record().scope, s); }
 // One copy, out of line: a section is entered at a dozen call sites, on builds with little flash left.
 __attribute__((noinline)) inline const char* setSection(const char* s) {
   const char* prev = record().section;
-  record().section = s;
+  put(record().section, s);
   return prev;
 }
 // The loop's heartbeat: once a pass.
-inline void passStart(uint32_t now_ms) { record().pass_ms = now_ms; }
+inline void passStart(uint32_t now_ms) { put(record().pass_ms, now_ms); }
 // The watchdog was just fed.
 inline void fed(uint32_t now_ms, uint32_t uptime_s) {
-  record().fed_ms = now_ms;
-  record().fed_s = uptime_s;
+  put(record().fed_ms, now_ms);
+  put(record().fed_s, uptime_s);
 }
 
 }  // namespace HangCrumb
