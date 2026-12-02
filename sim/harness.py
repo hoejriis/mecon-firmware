@@ -9,9 +9,12 @@ import signal
 import socket
 import struct
 import subprocess
+import sys
 import time
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(REPO, "tools", "bench"))
+import meshcore_companion  # noqa: E402  (the Companion frame decoder shared with the bench BLE client)
 BIN = {
     "companion": os.path.join(REPO, ".pio/build/sim_companion/program"),
     "repeater": os.path.join(REPO, ".pio/build/sim_repeater/program"),
@@ -729,18 +732,8 @@ class CompanionClient:
 
     @staticmethod
     def parse_message(f):
-        if f[0] == RESP_CONTACT_MSG_RECV_V3:    # snr, 2 reserved, pubkey6, path_len, txt_type, ts, text
-            return {"kind": "direct", "snr": struct.unpack_from("b", f, 1)[0] / 4.0, "from": f[4:10],
-                    "path_len": f[10], "txt_type": f[11], "ts": struct.unpack_from("<I", f, 12)[0],
-                    "text": f[16:].decode(errors="replace")}
-        if f[0] == RESP_CHANNEL_MSG_RECV_V3:    # snr, 2 reserved, chan_idx, path_len, txt_type, ts, text
-            return {"kind": "channel", "snr": struct.unpack_from("b", f, 1)[0] / 4.0, "channel": f[4],
-                    "path_len": f[5], "txt_type": f[6], "ts": struct.unpack_from("<I", f, 7)[0],
-                    "text": f[11:].decode(errors="replace")}
-        if f[0] == RESP_CHANNEL_MSG_RECV:       # chan_idx, path_len, txt_type, ts, text (an app that did not ask for V3)
-            return {"kind": "channel", "snr": 0.0, "channel": f[1], "path_len": f[2], "txt_type": f[3],
-                    "ts": struct.unpack_from("<I", f, 4)[0], "text": f[8:].decode(errors="replace")}
-        raise AssertionError("unexpected message frame %r" % f[:20])
+        """Decoded by tools/bench/meshcore_companion.py, the one decoder the bench BLE client shares (Issue #679)."""
+        return meshcore_companion.parse_message(f)
 
     def close(self):
         self.sock.close()
