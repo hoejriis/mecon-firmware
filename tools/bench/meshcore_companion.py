@@ -236,20 +236,23 @@ class Companion:
             return {"ok": False, "err": f[1] if len(f) > 1 else None}
         raise CompanionError("channel send answered %d" % f[0])
 
-    def get_contacts(self, timeout=30.0):
+    def get_contacts(self, idle_s=10.0):
+        """Every contact, in the device's order. A stall timeout, not a total one: a long list over BLE takes a while (525
+        contacts took 36 s on a Heltec V3), so the wait only ends early when no frame came for ``idle_s``."""
         f = self.request_ok(bytes([CMD_GET_CONTACTS]))
         if f[0] != RESP_CONTACTS_START:
             raise CompanionError("contacts answered %d" % f[0])
-        out, end = [], time.time() + timeout
-        while time.time() < end:
+        out, last = [], time.time()
+        while time.time() - last < idle_s:
             fr = self.pump(0.5)
             if fr is None:
                 continue
+            last = time.time()
             if fr[0] == RESP_END_OF_CONTACTS:
                 return out
             if fr[0] == RESP_CONTACT:
                 out.append(parse_contact(fr))
-        raise TimeoutError("contacts did not end")
+        raise TimeoutError("contacts stalled: no frame for %.0f s after %d contacts" % (idle_s, len(out)))
 
     # -- pushes
     def take_push(self, code):

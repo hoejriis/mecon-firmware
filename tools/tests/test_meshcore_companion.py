@@ -53,6 +53,8 @@ class Fake:
         self.local_slots = set()        # channel slots no send is accepted on
         self.refuse_code = mc.ERR_NOT_PERMITTED
         self.contacts = {RECIPIENT: "Recipient"}
+        self.contact_gap_s = 0.0        # time between contact frames (a Heltec V3 over BLE: about 0.07 s)
+        self.contacts_end = True        # False: the list never ends (a stalled link)
         self.responders = []            # [name, jitter_s, last_broadcast_time or None]
         self.ack_delay = 6.0            # None: the recipient never ACKs
         self.events_on_send = ["transmitted", "acked"]
@@ -79,9 +81,11 @@ class Fake:
             self.out(self.msgs.pop(0) if self.msgs else bytes([mc.RESP_NO_MORE_MESSAGES]))
         elif c == mc.CMD_GET_CONTACTS:
             self.out(bytes([mc.RESP_CONTACTS_START]) + struct.pack("<I", len(self.contacts)))
-            for k, name in self.contacts.items():
-                self.out(bytes([mc.RESP_CONTACT]) + k + bytes([1, 0, 0xFF]) + bytes(64) + name.encode().ljust(32, b"\0") + bytes(16))
-            self.out(bytes([mc.RESP_END_OF_CONTACTS]) + bytes(4))
+            for i, (k, name) in enumerate(self.contacts.items()):
+                self.out(bytes([mc.RESP_CONTACT]) + k + bytes([1, 0, 0xFF]) + bytes(64) + name.encode().ljust(32, b"\0") + bytes(16),
+                         self.contact_gap_s * (i + 1))
+            if self.contacts_end:
+                self.out(bytes([mc.RESP_END_OF_CONTACTS]) + bytes(4), self.contact_gap_s * (len(self.contacts) + 1))
         elif c == mc.CMD_SEND_CHANNEL_TXT_MSG:
             slot, text = f[2], f[7:].decode()
             if slot in self.local_slots:
@@ -257,6 +261,19 @@ def test_open_sequence_and_sync_to_end(dev):
     dev.msgs += [msg_frame_contact(SENDER, "one"), msg_frame_channel(2, "A: two"), msg_frame_contact(SENDER, "three", v3=False)]
     got = dev.c.sync_messages()
     assert [m["text"] for m in got] == ["one", "A: two", "three"] and dev.c.sync_messages() == []
+
+
+def test_a_long_contact_list_is_read_to_its_end(dev):
+    # 525 contacts at the pace measured over BLE take about 37 s: longer than the old 30 s total limit.
+    dev.contacts = {bytes([i // 256, i % 256]) + bytes(30): "c%d" % i for i in range(525)}
+    dev.contact_gap_s = 0.07
+    assert len(dev.c.get_contacts()) == 525
+
+
+def test_a_stalled_contact_list_times_out(dev):
+    dev.contacts_end = False
+    with pytest.raises(TimeoutError, match="after 1 contacts"):
+        dev.c.get_contacts(idle_s=5.0)
 
 
 def test_error_reply_raises_and_channel_refusal_is_an_answer(dev):
