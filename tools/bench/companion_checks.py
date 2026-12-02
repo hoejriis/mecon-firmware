@@ -278,7 +278,14 @@ def main(argv=None):
     a = p.parse_args(argv)
     if bool(a.name) == bool(a.address):
         p.error("give exactly one of --name and --address")
-    t, c = _open(a)
+    try:
+        t, c = _open(a)
+    except Exception as e:   # not found, not paired, no bleak: a clean FAIL line with the hint, not a traceback
+        if type(e).__name__ != "BleError" and not isinstance(e, (OSError, ImportError)):
+            raise
+        print("FAIL %s" % a.cmd)
+        print("  could not open the Companion over BLE: %s" % e)
+        return 2
     try:
         if a.cmd == "delegates":
             ok, ev = check_delegates(c, a.sender_prefix, a.sender_name, a.plain_text, a.channel_text, a.slot, a.timeout_s,
