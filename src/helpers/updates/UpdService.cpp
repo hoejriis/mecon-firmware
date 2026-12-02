@@ -739,15 +739,16 @@ bool UpdateService::sinkWrite(void* ctx, uint32_t offset, const uint8_t* data, s
   return r == INF_OK;
 }
 
-// The answer waits for loraAnswer(): while one is waiting, the next cannot be sent, as in a duty window with no room.
+// An answer goes to the peer as it comes, with its repeat count when it has one (LoraBulk.h). With no peer it waits for
+// loraAnswer(), the 22 bytes only: while one is waiting, the next cannot be sent, as in a duty window with no room.
 bool UpdateService::sinkAnswer(void* ctx, const uint8_t* bytes, size_t len) {
   UpdateService* s = static_cast<UpdateService*>(ctx);
-  if (s->_ans_ready || len != ANSWER_LEN) return false;
+  if (s->_ans_ready || (len != ANSWER_LEN && len != ANSWER_LEN + ANSWER_REPEAT_LEN)) return false;
   if (s->_host.lora_answer) {
     const int r = s->_host.lora_answer(s->_host.user, bytes, len);
     if (r >= 0) return r > 0;
   }
-  memcpy(s->_ans, bytes, len);
+  memcpy(s->_ans, bytes, ANSWER_LEN);
   s->_ans_ready = true;
   return true;
 }

@@ -63,13 +63,16 @@ TEST(LoraDispatch, PaddingIsOnlyTheZerosToTheBlockAndOnlyOnABulkFrame) {
   EXPECT_EQ(ln, bulkTrimPadding(size, last, 60));
 }
 
-TEST(LoraDispatch, ABlockAnswerIsTheTwentyTwoBytesWithOnlyZerosAfter) {
+TEST(LoraDispatch, ABlockAnswerIsTheTwentyTwoBytesThenARepeatCountThenZeros) {
   uint8_t a[32] = {ANSWER_MARKER, 1, 2, 3};
   EXPECT_TRUE(answerHeard(a, 22));
   EXPECT_TRUE(answerHeard(a, 32)) << "the reply datagram pads to 32";
-  a[25] = 1;
-  EXPECT_FALSE(answerHeard(a, 32));
-  a[25] = 0;
+  a[22] = 7; a[25] = 1;   // a repeat count (LoraBulk.h): the answer is still the 22 bytes
+  EXPECT_TRUE(answerHeard(a, 32)) << "a repeat count after the answer";
+  EXPECT_TRUE(answerHeard(a, 26));
+  a[26] = 1;
+  EXPECT_FALSE(answerHeard(a, 32)) << "beyond the repeat count, padding is zeros";
+  a[22] = a[25] = a[26] = 0;
   EXPECT_FALSE(answerHeard(a, 21));
   EXPECT_FALSE(answerHeard(a, 38));
   a[0] = LORA_MARKER;

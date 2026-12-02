@@ -57,6 +57,7 @@ class Tap(lom.Gateway):
         self.drop_once = set()    # frame indices lost once on their way out
         self.reverse = set()      # blocks (by first index) sent last frame first
         self.lose_answers = 0     # answers lost on their way back
+        self.lose_base = set()    # block bases whose first answer is lost once, after the gateway relayed it
         self.replace_base = {}    # block base -> base of an earlier answer heard once instead of this block's first answer
         self.noise = {}           # first frame index of a block -> frames sent to the target just ahead of it
         self.heard = []           # every answer that came
@@ -94,6 +95,9 @@ class Tap(lom.Gateway):
                 self.lose_answers -= 1
                 continue
             base = struct.unpack_from("<I", a, 5)[0]
+            if base in self.lose_base:
+                self.lose_base.discard(base)
+                continue
             if base in self.replace_base:
                 old = self.replace_base.pop(base)
                 out.append(next(h for h in self.heard if struct.unpack_from("<I", h, 5)[0] == old))
@@ -173,6 +177,27 @@ def test_the_manager_moves_an_image_through_loss_reordering_a_lost_and_a_stale_a
     # The image that boots hashes to the manifest's digest only if no frame was skipped on a stale answer's word.
     d2 = finish(n, m, img, UDev)
     m.control = lom.DirectControl(d2.i, d2.hello["node_key"], None, prefix="ma2")
+    assert m.confirm(timeout_s=30, poll_s=0.5)["state"] == "confirmed"
+
+
+@pytest.mark.timescale(SCALE)
+def test_an_answer_the_gateway_relayed_but_the_manager_lost_is_heard_when_the_block_is_sent_again(ether, nodes):
+    # The gateway heard the answer to block 4 and relayed it; it was lost between the gateway and the manager. The manager
+    # sends the block again and the target answers it again: the same answer, which must not be the same packet, or the
+    # gateway drops it as already seen and the manager never hears the block's answer (it stalls after its tries).
+    img = image(1200)
+    n, d, g = pair(nodes, ether, "mm", 92)
+    m, gw, clock = manager(d, g, img, "mm", block=4)
+    m.start()
+    gw.lose_base.add(4)
+    assert m.run() == "complete"
+    sent = [s[0] for s in gw.sent]
+    assert sent == [[0, 1, 2, 3], [4, 5, 6, 7], [4, 5, 6, 7], [8, 9, 10]], sent
+    assert m.stats["lost"] == 1 and m.stats["refused"] == 0, m.stats
+    again = [a for a in gw.heard if struct.unpack_from("<I", a, 5)[0] == 4]
+    assert len(again) == 2 and again[0] == again[1], "the gateway relays the answer itself, both times: %s" % again
+    d2 = finish(n, m, img, UDev)
+    m.control = lom.DirectControl(d2.i, d2.hello["node_key"], None, prefix="mm2")
     assert m.confirm(timeout_s=30, poll_s=0.5)["state"] == "confirmed"
 
 
@@ -296,12 +321,17 @@ def test_the_manager_moves_a_deflate_transfer_through_loss_reordering_and_a_lost
     n, d, g, img, starts, m, gw, clock = deflate_setup(nodes, ether, "mi", 88, block=8)
     m.start()
     assert m.encoding == "deflate" and m.total == bulk.frames_total(len(m.payload)) and len(m.payload) < len(img) // 10
-    # The second piece's first frame goes out last in its block, a frame of the third piece is lost once, and the answer to
-    # the block after it is lost: the frames still reach the inflater in order, each once.
-    gw.reverse.add(starts[1] - starts[1] % 8)
-    gw.drop_once.add(starts[2] + 1)
+    # The block that holds the second piece's first frame goes out last frame first, a frame of the third piece is lost once,
+    # and the answer to the block after that one is lost after the gateway relayed it: the frames still reach the inflater in
+    # order, each once. The layout depends on how this zlib compresses the image; what the test needs of it is checked.
+    rev, lost = starts[1] - starts[1] % 8, starts[2] + 1
+    after = lost - lost % 8 + 8
+    assert starts[1] % 8 != 7 and rev + 8 <= starts[2] and after < m.total, ("a layout this test cannot use", starts, m.total)
+    gw.reverse.add(rev)
+    gw.drop_once.add(lost)
+    gw.lose_base.add(after)
     assert m.run() == "complete"
-    assert m.stats["refused"] == 0 and m.stats["resent"] >= 1, m.stats
+    assert m.stats["refused"] == 0 and m.stats["resent"] >= 1 and m.stats["lost"] == 1, m.stats
     d2 = finish(n, m, img, UDev)   # attests the manifest's digest: the inflated image
     m.control = lom.DirectControl(d2.i, d2.hello["node_key"], None, prefix="mi2")
     assert m.confirm(timeout_s=30, poll_s=0.5)["state"] == "confirmed"

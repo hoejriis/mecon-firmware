@@ -419,19 +419,24 @@ class Manager:
         return True
 
     def _await_answer(self, base, n):
-        """The `have` mask of the answer to the block at `base`, or None when none came in time."""
+        """The `have` mask of the answer to the block at `base`, or None when none came in time. When several answers to it
+        came together, the last: the target only adds to what it holds, so the last says the most (an earlier one read
+        first would have the manager send again frames the later one already holds, and drop the later one unread)."""
         end = time.time() + self.answer_timeout_s
         while time.time() < end:
             self.gw.renew()
+            have = None
             for raw in self.gw.answers():
                 got = bulk.check_answer(self.keys, self.job_no, raw)
                 if got is None:   # a stranger's, another job's, or a bulk frame where an answer should be
                     self.stats["bad_answers"] += 1
                     continue
-                a_base, _next, have = got
+                a_base, _next, a_have = got
                 if a_base != base:   # a late answer to an earlier block is never read against this one
                     self.stats["stale"] += 1
                     continue
+                have = a_have
+            if have is not None:
                 self.stats["answers"] += 1
                 return have
             self.gw.pump(min(1.0, max(0.05, end - time.time())))

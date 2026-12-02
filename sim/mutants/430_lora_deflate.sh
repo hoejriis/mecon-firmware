@@ -28,3 +28,11 @@ mutate lora_mgr_sends_the_image_not_the_transfer tools/lora_ota_manager.py '    
 mutate lora_mgr_transfer_unchecked tools/lora_ota_manager.py '    if out != image:
         raise ManagerError("the deflate transfer does not inflate to the image")' '    if False:
         raise ManagerError("the deflate transfer does not inflate to the image")' tools/tests/test_lora_ota_manager_model.py::test_the_manager_sends_the_transfer_a_manifest_names_and_checks_it_against_the_image
+# Found by the deflate manager test: an answer the target sends again unchanged went out as the same packet, which the gateway
+# (and any repeater) dropped as already seen, so an answer lost after the gateway relayed it was never heard again.
+LT=src/helpers/iface/LoraTransfer.cpp
+MGR=sim/tests/test_lora_ota_manager.py
+# a repeated answer goes out without its repeat count: the same bytes as the first, the same packet
+mutate lora_answer_repeat_without_its_count $LT '    n += ANSWER_REPEAT_LEN;' '' unit:test_lora_transfer "$MGR::test_an_answer_the_gateway_relayed_but_the_manager_lost_is_heard_when_the_block_is_sent_again"
+# the gateway takes only zeros after an answer: a repeated answer is dropped there
+mutate lora_gateway_drops_a_repeated_answer src/helpers/iface/LoraDispatch.h '  for (size_t i = ANSWER_LEN + ANSWER_REPEAT_LEN; i < n; i++) if (d[i]) return false;' '  for (size_t i = ANSWER_LEN; i < n; i++) if (d[i]) return false;' unit:test_lora_dispatch "$MGR::test_an_answer_the_gateway_relayed_but_the_manager_lost_is_heard_when_the_block_is_sent_again"

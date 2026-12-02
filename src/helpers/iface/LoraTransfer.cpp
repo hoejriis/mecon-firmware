@@ -58,6 +58,8 @@ bool LoraTransfer::begin(uint32_t job, uint32_t transfer_size, unsigned block, c
   buffered_ = 0;
   fresh_ = pending_ = blocked_ = false;
   has_prev_ = re_fresh_ = re_pending_ = false;
+  last_cur_ = last_prev_ = Sent{};
+  repeats_ = 0;
   last_rx_ = last_any_ = now_ms;
   reason_ = TR_NONE;
   memset(&st_, 0, sizeof(st_));
@@ -183,19 +185,35 @@ bool LoraTransfer::onFrame(const uint8_t* f, size_t n, uint32_t now_ms) {
   return true;
 }
 
+// One answer, with a repeat count after it when it is the one last sent for its block (ANSWER_REPEAT_LEN): a repeat sent as
+// the same bytes would be the same packet, dropped as already seen by the gateway that relayed the first.
+bool LoraTransfer::sendAnswer(uint32_t base, uint8_t have, Sent& last) {
+  uint8_t out[ANSWER_LEN + ANSWER_REPEAT_LEN];
+  answerEncode(keys_, job_, base, next_, have, out);
+  size_t n = ANSWER_LEN;
+  if (last.valid && last.base == base && last.next == next_ && last.have == have) {
+    if (++repeats_ == 0) repeats_ = 1;
+    memcpy(out + ANSWER_LEN, &repeats_, ANSWER_REPEAT_LEN);
+    n += ANSWER_REPEAT_LEN;
+  }
+  if (!sink_.sendAnswer(sink_.ctx, out, n)) return false;
+  last = Sent{base, next_, have, true};
+  st_.answers++;
+  return true;
+}
+
 bool LoraTransfer::trySend(uint32_t now_ms) {
-  uint8_t out[ANSWER_LEN];
-  answerEncode(keys_, job_, base_, next_, haveMask(), out);
-  if (!sink_.sendAnswer(sink_.ctx, out, ANSWER_LEN)) {
+  if (!sendAnswer(base_, haveMask(), last_cur_)) {
     if (!blocked_) { blocked_ = true; blocked_since_ = now_ms; }
     return false;
   }
-  st_.answers++;
   blocked_ = pending_ = fresh_ = false;
   const uint32_t end = base_ + block_ < total_ ? base_ + block_ : total_;
   if (next_ >= end) {   // the block is whole: the next one starts where this one ended
     prev_base_ = base_;
     has_prev_ = true;
+    last_prev_ = last_cur_;   // the answer that completed it is the one its resends repeat
+    last_cur_ = Sent{};
     re_fresh_ = re_pending_ = false;
     base_ = next_;
     if (next_ >= total_) {
@@ -209,10 +227,7 @@ bool LoraTransfer::trySend(uint32_t now_ms) {
 bool LoraTransfer::trySendPrev(uint32_t now_ms) {
   (void)now_ms;
   const unsigned len = base_ - prev_base_;   // the completed block: every frame held
-  uint8_t out[ANSWER_LEN];
-  answerEncode(keys_, job_, prev_base_, next_, (uint8_t)((1u << len) - 1), out);
-  if (!sink_.sendAnswer(sink_.ctx, out, ANSWER_LEN)) return false;   // retried on a later tick; no pause for it
-  st_.answers++;
+  if (!sendAnswer(prev_base_, (uint8_t)((1u << len) - 1), last_prev_)) return false;   // retried on a later tick; no pause for it
   re_fresh_ = re_pending_ = false;
   return true;
 }

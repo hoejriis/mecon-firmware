@@ -46,10 +46,11 @@ inline size_t bulkTrimPadding(uint32_t transfer_size, const uint8_t* f, size_t n
   return want;
 }
 
-// A block answer heard as a reply datagram: the 22 bytes, whole, or null. The reply's padding (to 32 bytes) is zeros.
+// A block answer heard as a reply datagram: the 22 bytes, whole, or null. The reply's padding (to 32 bytes) is zeros but
+// for a repeat count right after the answer (LoraBulk.h), which the gateway does not relay.
 inline bool answerHeard(const uint8_t* d, size_t n) {
   if (!d || n < ANSWER_LEN || n >= ANSWER_LEN + LORA_CIPHER_BLOCK || d[0] != ANSWER_MARKER) return false;
-  for (size_t i = ANSWER_LEN; i < n; i++) if (d[i]) return false;
+  for (size_t i = ANSWER_LEN + ANSWER_REPEAT_LEN; i < n; i++) if (d[i]) return false;
   return true;
 }
 

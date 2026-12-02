@@ -120,7 +120,7 @@ The image travels as raw bytes, never as base64 or JSON, because on LoRa every b
   the frame index the block starts at, and bit i of `have` is frame `base` + i, so an answer that arrives late is
   never read against a later block. The answer needs no Deployment signature: a forged one can only make the manager
   send frames again or skip ahead, and the manifest's digest still decides what is activated. Missing frames are sent
-  again; held frames are never written twice. A resend of the block just answered gets that block's answer again (its `base`), so a lost answer costs one block of airtime, not the transfer. A block's answer is the only traffic the target originates during a
+  again; held frames are never written twice. A resend of the block just answered gets that block's answer again (its `base`), so a lost answer costs one block of airtime, not the transfer. An answer the target sends again unchanged (the same 22 bytes as the last it sent for that block) carries a repeat count, 4 bytes that are never zero and never the same twice while the transfer is open, right after the answer in the reply datagram's padding: the same bytes would make the same packet, which the gateway and every repeater that carried the first drop as already seen, so a manager that lost the first on its own side would never hear it again. A first answer has no count, as before. A block's answer is the only traffic the target originates during a
   transfer. The progress a manager reports to people comes from a signed `job.get` (section 7).
 - **Neither direction can stand in for the other.** The two kinds have different markers, the marker is inside each
   tag, and each kind has its own key. So a captured block answer sent back at the target is not a bulk frame, and a
@@ -135,7 +135,10 @@ The image travels as raw bytes, never as base64 or JSON, because on LoRa every b
   all refused, `busy`, with nothing queued; frames that wait ten minutes are dropped. `bulk_budget_ms` is the 80% ceiling of
   the duty window (section 9) less the airtime already used in the hour and less that of the frames queued, so a node that
   has just booted, whose window starts full, has none for the first 12 minutes. A block answer from the node comes back on the
-  `rf` stream as `{"from", "answer"}`: the 22 bytes in base64, as they came, never decoded or changed.
+  `rf` stream as `{"from", "answer"}`: the 22 bytes in base64, as they came, never decoded or changed. The gateway takes a reply
+  datagram as an answer when it starts with the answer marker and, after the 22 bytes and a repeat count, holds only zeros; the
+  repeat count is not relayed. (A gateway from before the repeat count takes only an answer followed by zeros, so it drops a
+  repeated one, as it dropped the same packet before.)
 - **At the target.** A point-to-point datagram whose payload starts with `0x1C` goes to the transfer, never into the request
   reassembly; any other marker keeps its path. A bulk frame on the management channel (a group datagram) is dropped and counted
   (`dropped_group_bulk` in `status.get`'s `lora`): image bytes travel point to point only. The datagram's encryption pads the

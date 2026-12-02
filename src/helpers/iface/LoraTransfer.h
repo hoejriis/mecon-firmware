@@ -86,6 +86,8 @@ class LoraTransfer {
   void persist(uint32_t upto);
   bool trySend(uint32_t now_ms);
   bool trySendPrev(uint32_t now_ms);
+  struct Sent { uint32_t base, next; uint8_t have; bool valid; };
+  bool sendAnswer(uint32_t base, uint8_t have, Sent& last);
   uint8_t haveMask() const;
   bool writeAt(uint32_t index, const uint8_t* d, size_t n);
 
@@ -105,6 +107,10 @@ class LoraTransfer {
   uint32_t prev_base_ = 0;
   bool has_prev_ = false, re_fresh_ = false, re_pending_ = false;
   uint32_t re_rx_ = 0;
+  // The last answer sent for the current block and for the previous one: an answer equal to it is a repeat (ANSWER_REPEAT_LEN).
+  // A block's `next` and `have` only grow, so an answer can only equal the last one sent for its block.
+  Sent last_cur_ = {}, last_prev_ = {};
+  uint32_t repeats_ = 0;
   uint32_t last_rx_ = 0, last_any_ = 0, blocked_since_ = 0, paused_at_ = 0;
   TransferState state_ = TS_FAILED;
   TransferReason reason_ = TR_NONE;
