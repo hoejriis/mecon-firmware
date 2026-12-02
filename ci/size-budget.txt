@@ -22,19 +22,23 @@
 # were raised to the measured use rounded up to a whole KB. Heltec_v3_companion_radio_wifi measured 1,443,136 B flash, 115,676 B RAM, inside its row.
 # Hang breadcrumb (src/helpers/HangCrumb.h, a .noinit record on nRF52): WioTrackerL1_companion_radio_usb RAM measured 90,140 B;
 # its RAM row was raised to the measured use rounded up to a whole KB.
+# Deflate transfers over LoRa (src/helpers/updates/UpdInflate.cpp; the inflater itself is in the ESP32's ROM): measured by the
+# target-boards workflow on this change against main, flash +2,236 to +2,328 B and static RAM +8 to +16 B on the six Heltec
+# envs that carry the LoRa update path (standalone Companion, Repeater, Room server); those rows were raised to the measured use
+# rounded up to a whole KB. The nRF52 rows grew 224 to 256 B (the manifest's two optional fields) and had room.
 # environment                             flash        ram
 Heltec_v3_companion_radio_ble           1459200     122880
-Heltec_v3_companion_radio_standalone     1842176     141312
+Heltec_v3_companion_radio_standalone     1844224     141312
 Heltec_v3_companion_radio_usb            717824      41984
 Heltec_v3_companion_radio_wifi          1443840     118784
-Heltec_v3_repeater                       1600512     82944
-Heltec_v3_room_server                    1589248     87040
+Heltec_v3_repeater                       1601536     82944
+Heltec_v3_room_server                    1591296     87040
 heltec_v4_companion_radio_ble           1449984     122880
-heltec_v4_companion_radio_standalone     1829888     140288
+heltec_v4_companion_radio_standalone     1831936     140288
 heltec_v4_companion_radio_usb            703488      41984
 heltec_v4_companion_radio_wifi          1432576     118784
-heltec_v4_repeater                       1589248     82944
-heltec_v4_room_server                    1576960     87040
+heltec_v4_repeater                       1590272     82944
+heltec_v4_room_server                    1579008     87040
 t1000e_companion_radio_ble               611328      168960
 t1000e_companion_radio_usb               604160      164864
 t1000e_repeater                          555008      43008
