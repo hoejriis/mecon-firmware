@@ -2,7 +2,7 @@
 
 From choosing a board to one useful result. This page is for operators. Contributor checks, such as the simulator and unit tests, are in [contributing](../CONTRIBUTING.md#build-and-test), and you do not need them to use the firmware.
 
-> **Availability.** [v0.3.7](https://github.com/hoejriis/mecon-firmware/releases/tag/v0.3.7), the latest, is a pre-release with signed images attached, for the [signed update path](UPDATING_AND_RECOVERY.md). This guide builds from source and has not been walked with those images. Some features on these pages have run on few boards: see [availability](AVAILABILITY.md).
+> **Availability.** Releases are pre-releases with signed images attached ([releases page](https://github.com/hoejriis/mecon-firmware/releases); [availability](AVAILABILITY.md) gives the as-of date), for the [signed update path](UPDATING_AND_RECOVERY.md). This guide builds from source and has not been walked with those images. Some features on these pages have run on few boards: see [availability](AVAILABILITY.md).
 
 ## 1. Choose a board and role
 
@@ -22,7 +22,7 @@ Some things hold on every board:
 - **The private key.** `get prv.key` works on the USB console in Normal, before enrolment. On a Companion, use the app's export: its command line has no such command. Keep the key safe: it is the device's identity. Hardened refuses the export.
 - **A change of role is not a clean swap.** A Companion and a Repeater share a settings file, so going from one to the other and back can change the radio and other settings. Compare with `get` afterwards.
 - **A stock contact file** migrates at the first boot ([contacts](CONTACTS.md)), except on the T1000-E Companion, which keeps the stock table.
-- **A board from the private reference firmware** reads that firmware's Deployment record as corrupt, and refuses changes until it is cleared ([steps](migration/BACKEND_MIGRATION.md#moving-a-board-from-the-private-090x-line)).
+- **A board from the private reference firmware** reads that firmware's Deployment record as corrupt, and refuses changes until it is cleared ([steps](migration/BACKEND_MIGRATION.md#moving-a-board-from-the-legacy-090x-line)).
 
 These are results from particular runs, not a guarantee for your device. If you cannot lose it, back it up first and compare afterwards. A factory reset erases everything, the node key included.
 

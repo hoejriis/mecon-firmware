@@ -1,6 +1,7 @@
 #include "ArduinoSerialInterface.h"
 #include "esp32/NativeUsbTx.h"
 #include "SerialTxGate.h"
+#include "HangCrumb.h"
 #include "BootTrace.h"
 
 #define RECV_STATE_IDLE        0
@@ -44,6 +45,7 @@ size_t ArduinoSerialInterface::writeFrame(const uint8_t src[], size_t len) {
     return 0;
   }
 
+  HangCrumb::InPhase ph(HangCrumb::PH_SERIAL_TX);   // a write that never returns is what a watchdog reset then names (HangCrumb.h)
 #if defined(NRF52_PLATFORM)
   // A host that holds the port open without reading: drop the frame, whole, rather than stop the loop with it.
   if (_serial == &Serial && Serial && !serialRoomFor(Serial, len + 3, [] { return (uint32_t)millis(); }, [] { yield(); })) {

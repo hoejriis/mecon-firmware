@@ -21,6 +21,7 @@
 #include "helpers/updates/UpdService.h"
 #include "CableLine.h"
 #include "LoraLink.h"
+#include "LoraDispatch.h"
 #include "Provenance.h"
 #include "ScreenFeed.h"
 #include "StandingOps.h"
@@ -34,7 +35,7 @@ namespace Iface {
 
 class ConsoleIface {
 public:
-  static const size_t MAX_LINE = 1600;   // the request bound MQTT already sets (section 7)
+  static const size_t MAX_LINE = 4096;   // the request bound of the frame transports (section 3); results stay OUT_MAX
   static constexpr const char* PREFIX = "mecon> ";
   static const size_t PREFIX_LEN = 7;
 
@@ -132,7 +133,7 @@ public:
   LoraLink::Counts loraCounts() const { return _lora.counts(); }
   // The role's way to put a report on the air: to a node, or on the bound channel.
   typedef bool (*ReportSendFn)(void* user, const uint8_t* to, int slot, const uint8_t* bytes, size_t n);
-  void setReportSend(ReportSendFn fn, void* user, SnapStore* store);
+  void setReportSend(ReportSendFn fn, void* user, SnapStore* store, KeptStore* kept = nullptr);
   StandingService& standing() { return _standing; }
   // packet.transmit (OPERATIONS.md, "Packet transmission"): the Repeater's way to put a manager's native packet on the air.
   // seen: the packet's hash is in the mesh's seen table (heard over RF, or sent). send: a pool packet, marked seen and
@@ -212,6 +213,7 @@ private:
   static bool jobRevert(void* self, Job& j);
   static bool jobConfirm(void* self, Job& j);
   static bool updSigned(void* self);
+  static bool updClock(void* self, uint32_t* unix_s);
   static void updReboot(void* self);
   static bool jobClasses(void* self, uint8_t cls);
   static void jobChanged(void* self, const Job& j);
@@ -257,6 +259,14 @@ private:
   static void onLoraFrame(void* user, const uint8_t* key, const uint8_t* secret, const uint8_t* path, uint8_t path_len,
                           const uint8_t* frame, size_t n);
   void loraTick(uint32_t now);
+  // A bulk frame (LORA_UPDATES.md section 6): to the update transfer; the peer it came from is kept once the frame is accepted,
+  // and is where the block answers go. `_bulk_cand` is the sender while its frame is in the transfer's hands.
+#ifdef UPD_LORA
+  void onBulkFrame(const uint8_t* key, const uint8_t* secret, const uint8_t* path, uint8_t path_len, const uint8_t* frame, size_t n);
+  static int updLoraAnswer(void* user, const uint8_t* answer, size_t n);
+  BulkPeer _bulk_peer = {}, _bulk_cand = {};
+  bool _bulk_in = false;
+#endif
   LoraLink _lora;
   LoraLink::SendFn _lora_send = nullptr;
   void* _lora_send_user = nullptr;
@@ -270,7 +280,8 @@ private:
   StandingService _standing;
   ReportSendFn _report_send = nullptr;
   void* _report_user = nullptr;
-  static bool reportSend(void* user, uint8_t fields, const uint8_t* to, int slot, uint32_t* seq);
+  static bool reportSend(void* user, uint8_t fields, const uint8_t* to, int slot, uint32_t* seq, uint8_t* built, size_t* built_len);
+  static size_t reportPageBudget(void* user);
   static uint8_t reportProduced(void* user);
   static bool reportAirtimeOk(void* user);
   static bool reportMayRead(void* user);

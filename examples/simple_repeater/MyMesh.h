@@ -1,5 +1,8 @@
 #pragma once
 
+#ifdef ENABLE_MECON_IFACE
+#include <helpers/iface/KeptReports.h>
+#endif
 #include <Arduino.h>
 #include <Mesh.h>
 #include <helpers/PrefsBatch.h>
@@ -261,6 +264,13 @@ public:
     return _prefs.advert_interval == 0 && _prefs.flood_advert_interval == 0;
   }
 
+  // An ACL change still waiting for its lazy save (dirty_contacts_expiry) is saved before a CLI reboot or power-off.
+  void beforeGoingDown() override {
+#ifdef ENABLE_MECON_IFACE
+    Iface::KeptReports::flushAll();   // reports still waiting for their write (nRF52)
+#endif
+    if (dirty_contacts_expiry) { acl.save(_fs); dirty_contacts_expiry = 0; }
+  }
   static void savePrefsNow(void* self) { static_cast<MyMesh*>(self)->savePrefs(); }
   void savePrefs() override {
     if (PrefsBatch::defer(savePrefsNow, this)) return;   // config.apply: once, at its end

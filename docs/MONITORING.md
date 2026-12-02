@@ -5,15 +5,16 @@
 - `get dutycycle`: the band, its regulatory floor, your limit and the airtime used in the last hour.
 - `get wifi.status`, `get mqtt.status`: link state, and for MQTT whether TLS was verified.
 - `get audit`: the security audit log (posture changes, refusals, failed logins, resets), over a trusted link ([postures](STANDALONE_POSTURES.md#audit-log)). A manager reads its history with `audit.list`.
-- `get mecon.mem`: free heap, the largest free block, the lowest free heap since boot, and whether the heap is below its floor ([heap floor](CONNECTIVITY_MODE.md#heap-floor)).
-- `get mecon.heaplow`: what was running when the largest block, and the free heap, were at their lowest since boot.
+- `get mecon.mem`: free heap, the largest free block, the lowest free heap since boot, and whether the heap is below its floor ([heap floor](CONNECTIVITY_MODE.md#heap-floor)). While a TLS broker session is open, the floor check adds that session's own input buffer to the largest block (from v0.3.21).
+- `get mecon.heaplow`: what was running when the largest block, and the free heap, were at their lowest since boot; on nRF52 also the loop task's least free stack and what was running when it was reached.
+- `get mecon.lasthang`, on nRF52: what the main loop was doing when the previous boot ended in a watchdog reset, or `none`. The same record is `last_hang` in `status.get` (left out of an answer over LoRa) and in the runtime stream's boot event, beside `reset_reason`: the named piece of work, the loop's section, where it could be blocked (a port write, the worker's wait, a file system write, the radio) and how long the loop had been silent.
 - `get mecon.slowpass` and `get mecon.slowsections`, on a Companion: the longest main-loop pass and which part of the loop took it, and each part's own longest run. A long pass keeps the cable and the radio waiting ([CLI reference](CLI_REFERENCE.md)).
 - `status.get` over the device interface: the status snapshot, with the LoRa management counts (`lora`), and on a Companion that has relayed a request, the counts of its relay replies (`rf`), which show where a missing reply was lost ([LoRa management](contract/LORA_MANAGEMENT.md)). Within it:
   - `rf.last_incomplete` names the frames that came of the last reply still missing frames after 60 s;
   - on a Companion that has sent a LoRa management frame, `lora_tx` says what became of each frame, and `lora.trace` gives when the last frames went on the air and were heard (in v0.3.6 these were `lora_tx.recent` and `rf.heard` in `status.get`);
   - `events_dropped` counts signed events dropped for want of room (a completed `rf` reply or a `job` event first waits up to 10 s), and on the nRF52 boards `cable_dropped` counts frames dropped because the cable host stopped reading.
 
-  `rf`, `lora_tx`, `events_dropped` and `cable_dropped` are left out of a `status.get` answered over LoRa.
+  `rf`, `lora_tx`, `events_dropped`, `cable_dropped` and `last_hang` are left out of a `status.get` answered over LoRa.
 - The connectivity page on boards with a screen: mode, posture, PIN state, Wi-Fi and MQTT ([screens and buttons](UI.md)).
 
 ## Telemetry streams

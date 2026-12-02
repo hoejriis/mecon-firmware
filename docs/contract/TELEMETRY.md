@@ -4,7 +4,7 @@ This page is the one telemetry model. The device interface ([DEVICE_INTERFACE](D
 
 ## 1. Model
 
-- **Streams.** Telemetry comes in named streams, one per family. A consumer starts one with `sub.start {"stream": <name>, "period_s", "lifetime_s"}` and stops it with `sub.stop`. A stream sends a snapshot at its period and, where the family has them, events when something changes. A subscription ends at its lifetime unless renewed, so a vanished consumer costs nothing.
+- **Streams.** Telemetry comes in named streams, one per family. A consumer starts one with `sub.start {"stream": <name>, "period_s", "lifetime_s"}` and stops it with `sub.stop`. A stream sends a snapshot at its period and, where the family has them, events when something changes. A subscription ends at its lifetime unless renewed, so a vanished consumer costs nothing. `period_s` runs from the stream's minimum period (section 2) to 3,600 s, default as in section 2, else `invalid` `bad-period`; an event stream with no period given one is `invalid` `no-period`. `lifetime_s` runs from 10 to 600 s, 300 by default, else `invalid` `bad-lifetime`.
 - **Discovery.** `hello` lists `stream.<name>` in `capabilities` for every stream the build and board can produce. A stream the device cannot produce is absent from the list and `sub.start` answers `invalid` with `unknown-stream`. A device without a sensor, a screen or a battery reading omits that capability. It never sends zeros in its place.
 - **Envelope.** Every event is `{"v":1,"ev":<stream>,"seq","epoch","ts","data"}` (DEVICE_INTERFACE section 3). `seq` counts per stream per device, so a gap on one transport is an event dropped there; `epoch` is the boot counter, so `(epoch, seq)` orders events across reboots and a Backend that receives one event over two paths drops the second copy.
 - **Absent, null, zero, stale.** Absent: this build or board does not have the field. `null`: the field exists but is unknown right now (a noise floor not yet calibrated, a clock not yet set). `0`: measured zero. Where a value can go stale (a GPS fix, a sensor reading), the event carries its age in seconds beside it. A sensor that fails a read reports its key with `null`, not a missing key.
@@ -37,7 +37,7 @@ This page is the one telemetry model. The device interface ([DEVICE_INTERFACE](D
 |---|---|---|---|---|
 | `uptime_s` | s | millis | all | |
 | `heap.free`, `heap.largest` | bytes | `memStats()` | all | internal RAM; `heap` is `null` where the platform has no heap API. On RP2040 and nRF52 `largest` equals `free` (no largest-block API) |
-| `heap.min_free` | bytes | `memStats()` | ESP32 | lowest since boot; `null` where untracked |
+| `heap.min_free` | bytes | `memStats()` | ESP32, nRF52 | lowest since boot; `null` where untracked. ESP32: the heap allocator's own low-water. nRF52: the least `heap.free` seen at a look (once a second, and at the end of each named piece of work), on the same heap, so a peak allocated and freed between two looks is missed |
 | `heap.loop_stack_free` | bytes | `memStats()` | ESP32, nRF52 | least free stack of the loop task since it started (on nRF52 the task's FreeRTOS high-water mark); `null` elsewhere |
 | `heap.worker_stack_free` | bytes | `NrfWorker::workerStackFree()` | nRF52, every role | least free stack of the interface worker task, which runs every request on nRF52, since it started (FreeRTOS high-water mark); absent elsewhere, and while no worker exists |
 | `heap.psram_free` | bytes | `memStats()` | boards with PSRAM | absent without |
@@ -46,7 +46,7 @@ This page is the one telemetry model. The device interface ([DEVICE_INTERFACE](D
 | `battery_level_method` | text | firmware | all | *(since v0.3.12.)* How `battery_level` was derived: `mv_mean_60s` |
 | `battery_level_changes` | count | `BatteryLevel` | all | *(since v0.3.12.)* Times `battery_level` changed since boot, the first change after boot (from `unknown` to a level) and every change to or from `unknown` included. A 16-bit counter that wraps at 65536 and restarts at 0 with a new `epoch`; `0` is a measured zero. A level that flaps shows as a count that keeps rising |
 | `power_source` | text | board | all | *(since v0.3.12.)* `external` or `battery` on a board that senses USB power (the Wio Tracker L1: the nRF52 USB regulator's VBUS flag, so `battery` means no USB power, not that a cell is fitted or that no other supply is connected), otherwise `unknown`. The Heltec V3 and V4 have no way to sense the supply, so they report `unknown`: a voltage is never taken for a source, and a USB-powered V3 with no cell, reading the rail at about 4.2 V, reports `ok` and `unknown`. The T1000-E reports `unknown` here too: its power-detect pins feed the `power` stream's `external`, but their polarity has not been confirmed on a board, so `power_source` does not rely on them |
-| `battery_guard` | object | `battery.guard` setting | all | *(Since v0.3.12.)* `{enabled, supported, effective}`: `enabled` is the stored setting, `supported` whether this board and role have the guard (the Heltec V3 and V4 voltage only, the Wio Tracker L1 and the T1000-E, as a Companion or a Repeater; `false` on the Room server and the Sensor, and on any other board). `effective` is `report-only` where the build has no protective sleep (the Wio Tracker L1, the T1000-E, the Room server and the Sensor): **nothing sleeps or shuts down there, whatever `enabled` says.** *(On `main`, not yet in a release.)* On the Heltec V3 and V4 Companion and Repeater, which have the protective sleep ([OPERATIONS](OPERATIONS.md), `battery.guard`), `effective` is what the guard does now: `off`; `armed`; `confirming` (critical, fewer than three windows yet); `probation` (the 10 minutes after a resume); or `blocked:<reason>`, critical or unable to act, with `lease` (a button wake's 10 minutes), `level-unknown`, `external-power`, `timer-failed`, `flash-write`, `update-trial`, `update-transfer` or `job-open`. Those builds add `last_entry` (`critical`, `emergency` or `brownout`), `last_recovery` (`voltage`, `button`, `sensor-invalid`, `timer-failed`, `reset` or `state-lost`), `failed_recoveries` (in a row, 0 to 20), `sleeps` (begun since the guard's state was made), `interval_s` (the next sleep) and `recover_mv` (the voltage a wake must read three times). All six are `null` while the guard keeps no state (off, or before the first loop pass): a `null` is not a `0`, and a reason is `null` before its first. The state lives in RTC memory, so a power-on starts the counts again. A bench build adds `test_offset_mv` (CLI_REFERENCE, `battery test offset`). In the health stream only, not in `status.get`, whose whole answer must fit one signed reply over LoRa |
+| `battery_guard` | object | `battery.guard` setting | all | *(Since v0.3.16.)* `{enabled, supported, effective}`: `enabled` is the stored setting, `supported` whether this board and role have the guard (the Heltec V3 and V4 voltage only, the Wio Tracker L1 and the T1000-E, as a Companion or a Repeater; `false` on the Room server and the Sensor, and on any other board). `effective` is `report-only` where the build has no protective sleep (the Wio Tracker L1, the T1000-E, the Room server and the Sensor): **nothing sleeps or shuts down there, whatever `enabled` says.** *(On `main`, not yet in a release.)* On the Heltec V3 and V4 Companion and Repeater, which have the protective sleep ([OPERATIONS](OPERATIONS.md), `battery.guard`), `effective` is what the guard does now: `off`; `armed`; `confirming` (critical, fewer than three windows yet); `probation` (the 10 minutes after a resume); or `blocked:<reason>`, critical or unable to act, with `lease` (a button wake's 10 minutes), `level-unknown`, `external-power`, `timer-failed`, `flash-write`, `update-trial`, `update-transfer` or `job-open`. Those builds add `last_entry` (`critical`, `emergency` or `brownout`), `last_recovery` (`voltage`, `button`, `sensor-invalid`, `timer-failed`, `reset` or `state-lost`), `failed_recoveries` (in a row, 0 to 20), `sleeps` (begun since the guard's state was made), `interval_s` (the next sleep) and `recover_mv` (the voltage a wake must read three times). All six are `null` while the guard keeps no state (off, or before the first loop pass): a `null` is not a `0`, and a reason is `null` before its first. The state lives in RTC memory, so a power-on starts the counts again. A bench build adds `test_offset_mv` (CLI_REFERENCE, `battery test offset`). In the health stream only, not in `status.get`, whose whole answer must fit one signed reply over LoRa |
 | `contacts.count`, `.capacity` | entries | contact store | Companion | absent on the server roles |
 
 ### `runtime`
@@ -54,13 +54,14 @@ This page is the one telemetry model. The device interface ([DEVICE_INTERFACE](D
 |---|---|---|---|
 | `reset_reason` | text | `getResetReason()` | ESP32 and nRF52; `null` elsewhere. Includes panic, watchdog and brownout on ESP32 |
 | `abnormal_reset` | bool | derived from `reset_reason` | true for panic, watchdog, brownout, lockup; `null` where the reason is unknown |
+| `last_hang` | object | `HangCrumb` | nRF52 only, in the boot event and in `status.get` (not over LoRa), and only when the boot before this one ended in a watchdog reset or a lockup and left a record: what the main loop was doing when it stopped. `{"scope","section","phase","loop_age_ms","uptime_s"}`. `scope` is the named piece of work running (`request`, `stream.<name>`, `mqtt.connect`, an operation's name), `section` the loop's named part (`mesh`, `interfaces`, `sensors`, `screen`, `board`, `wifi`, `mqtt`, or one inside `mesh`), each `null` when none was. `phase` is where the loop can block: `serial_tx` (writing a frame to the USB or UART port), `worker` (waiting for the worker task's job), `flash` (a file system write), `radio_tx`, `radio_rx`, or `none`; a phase the worker sets while it runs a job replaces `worker`. `loop_age_ms` is how long the loop had gone without a pass when the reset came, and `uptime_s` the previous boot's uptime at the reset. The record is kept in RAM that a watchdog reset leaves alone, is read once at boot and then cleared, so a later normal boot has no `last_hang` |
 | `shutdown_reason` | text | nRF52 GPREGRET2 | not emitted. The register is kept only where a build enables nRF52 power management (`NRF52_POWER_MANAGEMENT`), and no released board does: neither the T1000-E nor the Wio Tracker L1. Correction 2026-11-08: this row said "not emitted yet", as if it were planned |
 | `boot_ms.store`, `.mesh`, `.setup` | ms | `BootTimes` | `null` for an unmarked stage |
 | `boot` | bool | the boot event | `true`, on the boot event only (below) |
 | `firmware`, `upstream`, `hardware`, `role` | text | as `hello` | the boot event only |
 | `loop_gap_ms.max` | ms | the device interface's loop tick | the longest main-loop pass since the previous runtime event; reading it resets it. 0 before two passes |
-| `heap_low` | bool | `HeapFloor` | Companion, Repeater and Room server; the low-memory state (on the Companion, the one its display shows). Absent where the build does not check the floor: it is enforced on ESP32 only, because nRF52 has no largest-block figure |
-| `heap_lows` | object | `HeapWatch` | Beside `heap_low`, wherever it is present: `{"largest","min_free"}`, each `{"bytes","by","at_s"}` or `null` before the first look. `bytes` is the lowest largest free block, or the lowest free heap, since boot. `by` is what was running then: an operation's name, `request` (the envelope, signature and signed result around it), `stream.<name>`, `mqtt.connect`, `mqtt.request`, `mqtt.publish`, or `idle` (outside all of these). `at_s` is seconds since boot. It says what took the heap down, so a `heap_low` can be traced to its cause. |
+| `heap_low` | bool | `HeapFloor` | Companion, Repeater and Room server; the low-memory state (on the Companion, the one its display shows). A TLS session's own input buffer is not counted against the floor while the session is open. Absent where the build does not check the floor: it is enforced on ESP32 only, because nRF52 has no largest-block figure (`heap_lows` is still sent there) |
+| `heap_lows` | object | `HeapWatch` | Beside `heap_low`, wherever it is present, and on nRF52 without it: `{"largest","min_free"[,"loop_stack_free"]}`, each `{"bytes","by","at_s"}` or `null` before the first look. `bytes` is the lowest largest free block, or the lowest free heap, since boot. `by` is what was running then: an operation's name, `request` (the envelope, signature and signed result around it), `stream.<name>`, `mqtt.connect`, `mqtt.request`, `mqtt.publish`, or `idle` (outside all of these). `at_s` is seconds since boot. It says what took the heap down, so a `heap_low` can be traced to its cause. `loop_stack_free` (nRF52 only, once seen) is the same triple for the loop task's least free stack: `bytes` is that least free stack and `by` is the work running since the stack's high-water mark was last looked at (a scope's start or end, or the once-a-second look), `idle` when it fell between scopes. |
 | `stale_logins` | count | the login path | Repeater and Room server; remote logins refused since boot because the timestamp was not newer than that client's last accepted one. Absent on the Companion, which takes no remote login |
 | `stale_login_last` | hex | the login path | Repeater and Room server; the 4-byte key prefix of the last client refused that way, `null` before the first. A client locked out by a clock that once ran ahead shows here by name, and a restart clears both along with the lockout |
 | `gnss.powered` | bool | board (`getGnssHealth`) | T1000-E only. The Heltec V4 builds with a GPS, but its board has no `getGnssHealth` yet, so it reports no `gnss` object. The whole object is absent on a board without a GNSS receiver |
@@ -70,7 +71,7 @@ This page is the one telemetry model. The device interface ([DEVICE_INTERFACE](D
 
 **`gnss` is the receiver's state, never a position.** It carries no latitude, longitude, altitude, speed or heading, rounded or not: those are the private `location` stream. Fix and satellite count also appear there, with the position.
 
-**Boot event.** The first time a runtime subscription starts in an epoch, a second runtime event follows the first snapshot at once: `{"boot": true, "firmware", "upstream", "hardware", "role", "reset_reason"}`. It is sent once per epoch and per device (a later subscription in the same epoch, on any transport, gets snapshots only; `hello` carries the same identity), with the next `seq`, to every transport subscribed at that moment. It has none of the snapshot members.
+**Boot event.** The first time a runtime subscription starts in an epoch, a second runtime event follows the first snapshot at once: `{"boot": true, "firmware", "upstream", "hardware", "role", "reset_reason"[, "last_hang"]}` (`last_hang` after a watchdog reset on nRF52, see above). It is sent once per epoch and per device (a later subscription in the same epoch, on any transport, gets snapshots only; `hello` carries the same identity), with the next `seq`, to every transport subscribed at that moment. It has none of the snapshot members.
 
 A crash record (panic backtrace kept across a reset) is **unsupported** in this firmware today: nothing keeps one. It needs an ESP32 core-dump partition or an RTC-retained record and is a separate piece of work.
 
@@ -226,3 +227,63 @@ A small binary subset of the producers above, for the radio, with the same meani
 
 **On the air.** A 99-byte report (`health` and `radio`) travels as a 149-byte anonymous datagram. At the EU Narrow preset (SF8, BW 62.5 kHz, CR 4/8, 32-symbol preamble) that is about 1.43 s, and a full 113-byte report (a 165-byte packet) about 1.56 s, and one with `counters` too (129 bytes, a 181-byte packet) about 1.7 s (computed from the same figures, not measured). One report every 900 s takes about 1.6% of a 10% band's hourly budget. Measured on a Wio Tracker L1 and a SenseCAP T1000-E, 2026-11-15.
 
+
+### Reports kept for later
+
+> **Status: built, since v0.3.21.** Version 0 (2026-11-23), agreed with the reference Backend's coder.
+
+A report sent while no receiver listens is lost today. A standing instruction may ask the device to keep what it sends,
+so a manager can collect it later over any link.
+
+- **Opt in, per instruction.** `standing.put` takes `"keep": true`. Only reports from such an instruction are kept; a
+  `report.now` is never kept, since a manager asking for it is there to hear it. A device cannot know whether a
+  datagram was heard (it carries no acknowledgement), so every report of a keeping instruction is kept, heard or not.
+- **What is kept.** The report's exact bytes, signature included, as they were sent. Nothing is re-signed or rebuilt,
+  so a kept report reads exactly like the live one: its boot, seq and time date it. A report from an earlier boot
+  carries that boot's number, and its time is 0 if the device did not know the time then.
+- **What a receiver does with one.** It drops a report only when it already holds one with the exact same (node key,
+  boot, seq). It never refuses a report for being older than one it holds: a kept report is older than the live ones by
+  design, so a high-water-mark check would refuse every one of them.
+- **Where, and how many.** A ring in flash of the last 64 reports (at most 129 bytes each, about 8.5 KB), kept across a
+  reboot together with its cursor counter, so a cursor is never reused after a reboot. The oldest goes first. One write
+  per report: at one report every 900 s, 96 writes a day. A board whose flash cannot hold the ring answers `keep` with
+  `unsupported`. The size is fixed in this version.
+  *How it is built.* The cursors are cut into segments of 16, each its own file that is only ever appended to, five at most
+  (about 11 KB). A report is one append. When a sixth segment starts, the oldest file, wholly outside the last 64, is removed:
+  nothing is copied to make room and no file is rewritten for a report. Each record carries its CRC; a record a power cut left
+  half written is not a report, and the file is rewritten without it. A new segment is not started with less than 6 KB of the
+  file system free, so the reports cannot starve the settings and contacts of room; a report that cannot be written is counted
+  in `dropped`. A small meta file, replaced atomically only at a `report.ack`, holds the next cursor and the acknowledged mark.
+  *Flash cost.* On ESP32 and every other board, a kept report is one append: 96 appends a day at one report every 900 s. On the
+  nRF52 the InternalFS costs about 5 page erases per save, mostly on one directory page that Nordic rates at 10,000 erases at the
+  least. One append per report would be about 480 erases a day on that page (the rated minimum in about three weeks). So on
+  nRF52 only, reports wait in RAM, up to 8, and go in one write when 8 wait, when an hour has passed since the oldest waiting,
+  before any `report.list` or `report.ack` answers (a list always shows them) and before a reboot or power-off. At a 900 s period
+  the hour comes first, so a write holds 4 reports: about 24 writes a day, about 120 erases a day (the rated minimum in about
+  three months); at a period of 450 s or less a write holds 8. These are estimates from the measured 5 erases a save, not
+  measured on a board. **On nRF52, up to 8 kept reports or 1 hour of them may be lost on a power cut** (the cursors they took are
+  then given out again, and nothing counts them in `dropped`, since nothing on the device can tell).
+  On nRF52 a kept instruction wears one flash page. At a 900 s period that page reaches the chip's rated minimum (10,000 erases, an estimate from the measured 5 erases per save) in about three months. At 3,600 s, about a year. Use the longest period the purpose allows, and prefer an ESP32 board for long-running kept instructions. The rating is a minimum, not a failure point.
+- **Collecting.** `report.list {"after": <cursor>, "limit": n}` (`limit` 1 to 8, 8 by default) answers
+  `{"reports": [{"cursor", "boot", "seq", "report": <base64>}], "more", "dropped", "withheld"}`, oldest first, paged
+  like `inbox.list` (a page stops where the answer would not fit its link: 1,100 bytes of result, 760 over LoRa; the next
+  page starts after the last `cursor` listed). `report.ack {"upto": <cursor>}` releases everything up to that cursor and
+  answers `{"acked", "released", "remaining"}`; a cursor the device has not given is `failed`, `unknown-cursor`, and an ack of a
+  cursor already released changes nothing. Any number of callers may read; the acknowledgement belongs to the manager that set the
+  keeping instruction (the member that signed it on an enrolled device, the cable on one without a record), as
+  `inbox.ack` belongs to one reader. Nothing is ever re-sent
+  unasked: a device spends no airtime on kept reports unless a manager asks for a page.
+- **Gaps.** `dropped` counts reports pushed out of a full ring since the last `report.ack`, so a manager sees how many it
+  missed, and the reports that could not be written. Cursors only grow, so a gap also shows in them.
+- **Authority.** `report.list` is a read. A kept report carrying `location` is listed only to a caller allowed to read
+  the location (`location`, section 3). It is never cut out of a report, because the signature covers it:
+  it is left out of the page and counted in `withheld` (every such report above `after`, not only those on the page).
+  `report.ack` is a write, and it never releases a report its caller could not list: an ack whose range holds a withheld
+  report is `refused` with the error `location-withheld`, and releases nothing. An ack whose range holds a report made by
+  another member's instruction is `refused` with `not-owner`, and releases nothing.
+- **Links.** USB, BLE, a broker, and LoRa point to point. Not on a LoRa channel, where every member would read it: there both operations answer `unknown-op`. Over
+  LoRa a page holds what fits one 1,024-byte message: about four kept reports.
+
+**Settled with the reference Backend's coder (review of 2026-11-23):** the ring is 64 reports, fixed in this version;
+`keep` is not offered on `report.now`; a report collected later carries no marker, since the receiver records how it
+got each report.

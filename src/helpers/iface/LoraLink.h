@@ -9,6 +9,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "Wipe.h"
+#include "../updates/UpdFeatures.h"
 
 namespace Iface {
 
@@ -71,7 +72,7 @@ public:
     uint32_t tx_deadline;
   };
   struct Counts {
-    uint32_t frames, incomplete, dropped_bad, dropped_budget, dropped_deadline, dropped_memory, evicted, binding_reads;
+    uint32_t frames, incomplete, dropped_bad, dropped_budget, dropped_deadline, dropped_memory, evicted, binding_reads, dropped_group_bulk;
   };
   enum Feed { F_IGNORED, F_PARTIAL, F_COMPLETE, F_NOMEM };
   typedef bool (*SendFn)(void* user, const Peer& p, const uint8_t* frame, size_t n, bool flood_ok);
@@ -82,6 +83,7 @@ public:
   LoraLink& operator=(const LoraLink&) = delete;
 
   const Counts& counts() const { return _c; }
+  void noteGroupBulk() { _c.dropped_group_bulk++; }   // a bulk frame on the management channel: point to point only
   void noteBindingRead() { _c.binding_reads++; }   // each costs about 0.9 s on an ESP32, so a request that changes nothing must not cause one
   // status.get's "lora" (LORA_MANAGEMENT.md section 7): what was dropped, so a manager can see why nothing came back.
   template <class W> void writeCounts(W& w) const {
@@ -99,6 +101,7 @@ public:
     w.key("dropped_memory"); w.unum(_c.dropped_memory);
     w.key("evicted"); w.unum(_c.evicted);
     w.key("binding_reads"); w.unum(_c.binding_reads);
+    if (_c.dropped_group_bulk) { w.key("dropped_group_bulk"); w.unum(_c.dropped_group_bulk); }   // bulk frames on the channel (LORA_UPDATES.md section 6)
   }
 
   // One frame from this peer, without any tag: marker, xid, index, count, bytes. payload is the size every frame but the last
@@ -302,12 +305,20 @@ private:
 
 // What a request may run over this link: an operation stays off LoRa until it is named here (LORA_MANAGEMENT.md section 2).
 // No secret or sensitive operation is ever named: key material never goes on the air, and there is no nonce handshake.
+// The four update operations (UPD_LORA builds only, LORA_UPDATES.md sections 3 to 5) are safe here: a manifest is public and
+// carries its own release signature, an offer is a signed request, and the transfer token it answers travels only point to
+// point, encrypted to the one peer that asked. They are not on the channel (loraChannelOpAllowed): an offer is never a group
+// message.
 inline bool loraOpAllowed(const char* op) {
   static const char* const OPS[] = {"hello", "status.get", "config.schema", "config.get", "config.apply", "deployment.get",
                                     "job.get", "job.list", "job.ack", "job.cancel", "job.confirm", "posture.set", "report.now",
                                     "standing.put", "standing.list", "standing.remove", "region.list", "region.put",
-                                    "region.remove", "region.flood", "region.home", "region.default"};
+                                    "region.remove", "region.flood", "region.home", "region.default", "report.list", "report.ack"};
   for (const char* o : OPS) if (strcmp(o, op) == 0) return true;
+#if defined(UPD_LORA)
+  static const char* const UPD[] = {"update.manifest", "update.manifest.part", "update.offer", "update.status"};
+  for (const char* o : UPD) if (strcmp(o, op) == 0) return true;
+#endif
   return false;
 }
 

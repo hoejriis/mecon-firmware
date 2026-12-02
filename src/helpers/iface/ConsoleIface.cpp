@@ -52,13 +52,17 @@ const size_t HELLO_PLAIN_BUDGET = 1500;
 const size_t HELLO_LORA_BUDGET = 700;
 
 const char* const CAPABILITIES[] = {"hello", "status.get", "config.schema", "config.get", "config.apply",
-                                    "sub.start", "sub.stop", "posture.set", "report.now", "standing.put", "standing.list", "standing.remove", "deployment.get", "deployment.provision",
+                                    "sub.start", "sub.stop", "posture.set", "report.now", "standing.put", "standing.list", "standing.remove", "report.list", "report.ack", "deployment.get", "deployment.provision",
                                     "deployment.authority_update", "deployment.reset", "deployment.set_unlock",
                                     "deployment.unlock_challenge", "deployment.unlock", "identity.rotate", "identity.rotation", "identity.get", "clock.get", "clock.set", "advert.send", "device.reboot", "device.reset", "identity.key.export", "acl.list", "acl.put", "password.set", "audit.list", "board.get", "board.adc.set", "power.saving.set", "sensor.list", "sensor.get", "sensor.set", "clock.reset", "stats.clear", "log.start", "log.stop", "log.erase", "log.read", "radio.temp",
                                     "channel.list", "channel.get", "channel.put", "channel.remove", "mgmt.channel.get",
                                     "mgmt.channel.bind", "mgmt.channel.rotate", "mgmt.channel.unbind", "job.get", "job.list",
                                     "job.ack", "job.cancel", "job.confirm", "update.manifest", "update.status",
-                                    "update.offer", "update.chunk"};
+                                    "update.offer", "update.chunk"
+#ifdef UPD_LORA
+                                    , "update.manifest.part"
+#endif
+                                    };
 // Listed only on a role with a region tree.
 // The network-profile operations, on a build with Wi-Fi or MQTT (NetProfileOps.h).
 const char* const NET_CAPABILITIES[] = {"net.profile.clear"
@@ -146,6 +150,13 @@ Status opHello(OpContext& c) {
 #endif
   w.endArray();
   if (next >= 0) { w.key("next"); w.num(next); }
+  // The console's longest request line (DEVICE_INTERFACE section 7). After the list, so it does not take the list's room: a
+  // plain hello stays one page, and its 29 bytes fit the 36 the plain budget leaves under the 1,536-byte result.
+  if (!m->onLora() && !m->onBroker()) {
+    w.key("limits"); w.beginObject();
+    w.key("line_bytes"); w.unum(ConsoleIface::MAX_LINE);
+    w.endObject();
+  }
   return ST_OK;
 }
 
@@ -181,6 +192,7 @@ Status opStatus(OpContext& c) {
   const bool hardened = Posture::isHardened(m->host().posture(m->host().user));
   w.key("posture"); w.str(hardened ? "hardened" : "normal");
   m->lora().writeCounts(w);
+  if (!m->onLora()) writeLastHang(w);   // what the loop was doing when the last boot ended in a watchdog reset (HangCrumb.h)
   m->auth().writeStatus(w, hardened);
   m->jobs().writeStatus(w);
   m->updates().writeAttestation(w);
@@ -213,6 +225,8 @@ Status opReportNow(OpContext& c) { return self(c)->standing().opNow(c, millis())
 Status opStandingPut(OpContext& c) { return self(c)->standing().opPut(c, millis()); }
 Status opStandingList(OpContext& c) { return self(c)->standing().opList(c); }
 Status opStandingRemove(OpContext& c) { return self(c)->standing().opRemove(c); }
+Status opReportList(OpContext& c) { return self(c)->standing().opReportList(c); }
+Status opReportAck(OpContext& c) { return self(c)->standing().opReportAck(c); }
 Status opPostureW(OpContext& c) {
   ConsoleIface* s = self(c);
   const uint8_t before = s->postureNow();
@@ -761,6 +775,9 @@ Status opUpdManifest(OpContext& c) { return self(c)->updates().opManifest(c, mil
 Status opUpdStatus(OpContext& c) { return self(c)->updates().opStatus(c); }
 Status opUpdOffer(OpContext& c) { return self(c)->updates().opOffer(c, millis()); }
 Status opUpdChunk(OpContext& c) { return self(c)->updates().opChunk(c, millis()); }
+#ifdef UPD_LORA
+Status opUpdManifestPart(OpContext& c) { return self(c)->updates().opManifestPart(c, millis()); }
+#endif
 
 const OpEntry OPS[] = {
   {"hello", opHello, PRIV_READ, false},
@@ -772,6 +789,8 @@ const OpEntry OPS[] = {
   {"standing.put", opStandingPut, PRIV_WRITE, true},
   {"standing.list", opStandingList, PRIV_READ, false},
   {"standing.remove", opStandingRemove, PRIV_WRITE, true},
+  {"report.list", opReportList, PRIV_READ, false},
+  {"report.ack", opReportAck, PRIV_WRITE, false},
   {"posture.set", opPostureW, PRIV_WRITE, true},
   {"sub.start", opSubStart, PRIV_READ, false},
   {"sub.stop", opSubStop, PRIV_READ, false},
@@ -855,6 +874,9 @@ const OpEntry OPS[] = {
   {"job.confirm", opJobConfirm, PRIV_WRITE, true},
   // Staging a manifest changes nothing persistent; it is for any caller with read (UPDATES.md section 8).
   {"update.manifest", opUpdManifest, PRIV_READ, false},
+#ifdef UPD_LORA
+  {"update.manifest.part", opUpdManifestPart, PRIV_READ, false},
+#endif
   {"update.status", opUpdStatus, PRIV_READ, false},
   // The offer is of the update class and keeps its result: a retry gets the same job and transfer token back. A chunk
   // is authorised by that token (DeployAuth::preAuthorize lets it through to the handler) and is not kept: its answer
@@ -896,7 +918,11 @@ void ConsoleIface::begin(const Host& host, const uint8_t device_id[16], uint32_t
   mesh::Utils::sha256(_public_fp, MGMT_FP_BYTES, MGMT_PUBLIC_KEY, sizeof(MGMT_PUBLIC_KEY));
   _jobs.setClassCheck(jobClasses, this);
   _jobs.setOnChange(jobChanged, this);
-  _updates.setHost(Upd::UpdateService::Host{&_jobs, this, confirmJobId, confirmRecordCaller, updSigned, updReboot});
+  _updates.setHost(Upd::UpdateService::Host{&_jobs, this, confirmJobId, confirmRecordCaller, updSigned, updReboot, updClock
+#ifdef UPD_LORA
+                                                , updLoraAnswer
+#endif
+                                                });
   _jobs.begin(_host.job_store, _host.board && abnormalReset(*_host.board) == 1, jobRevert, jobConfirm, this);
   _updates.bootReconcile();   // an installed image attests, or the bootloader rolled it back
   configSnapBoot(configHost());   // a snapshot no awaiting job owns goes
@@ -1203,6 +1229,12 @@ bool ConsoleIface::jobConfirm(void* user, Job& j) {
 
 bool ConsoleIface::updSigned(void* user) { return static_cast<ConsoleIface*>(user)->_auth.isSigned(); }
 
+bool ConsoleIface::updClock(void* user, uint32_t* unix_s) {
+  ConsoleIface* s = static_cast<ConsoleIface*>(user);
+  *unix_s = s->_host.clock_s ? s->_host.clock_s(s->_host.user) : 0;
+  return *unix_s != 0;
+}
+
 // After the answer has gone out: an activated image boots, or a reverted one goes back to the previous image.
 void ConsoleIface::updReboot(void* user) { static_cast<ConsoleIface*>(user)->_reboot_at = millis() + 1500; }
 
@@ -1496,15 +1528,53 @@ bool ConsoleIface::writeStream(int s, JsonWriter& w) {
 
 void ConsoleIface::onLoraFrame(void* user, const uint8_t* key, const uint8_t* secret, const uint8_t* path, uint8_t path_len,
                                const uint8_t* frame, size_t n) {
-  static_cast<ConsoleIface*>(user)->_lora.feed(key, secret, path, path_len, frame, n, LORA_REQ_PAYLOAD, millis());
+  ConsoleIface* s = static_cast<ConsoleIface*>(user);
+#ifdef UPD_LORA
+  if (loraRoute(frame, n, false) == ROUTE_BULK) { s->onBulkFrame(key, secret, path, path_len, frame, n); return; }
+#endif
+  s->_lora.feed(key, secret, path, path_len, frame, n, LORA_REQ_PAYLOAD, millis());
 }
 
-void ConsoleIface::setReportSend(ReportSendFn fn, void* user, SnapStore* store) {
+#ifdef UPD_LORA
+void ConsoleIface::onBulkFrame(const uint8_t* key, const uint8_t* secret, const uint8_t* path, uint8_t path_len, const uint8_t* frame,
+                               size_t n) {
+  _bulk_cand.set(key, secret, path, path_len);
+  _bulk_in = true;
+  const bool ok = _updates.loraFrame(frame, n, millis());
+  _bulk_in = false;
+  if (ok) _bulk_peer = _bulk_cand;   // a good tag: this is where the manager is now
+  _bulk_cand.clear();
+}
+
+// A block answer, as one packet to the peer the frames came from, if the duty window has room for it.
+int ConsoleIface::updLoraAnswer(void* user, const uint8_t* answer, size_t n) {
+  ConsoleIface* s = static_cast<ConsoleIface*>(user);
+  const BulkPeer& b = s->_bulk_in ? s->_bulk_cand : s->_bulk_peer;
+  if (!b.valid || !s->_lora_send) return -1;
+  if (s->_host.dispatcher && s->_host.radio &&
+      s->_host.dispatcher->getRemainingTxBudget() < s->_host.radio->getEstAirtimeFor((int)n + 40)) return 0;
+  LoraLink::Peer p;
+  memset(&p, 0, sizeof(p));
+  memcpy(p.key, b.key, 32);
+  memcpy(p.secret, b.secret, 32);
+  memcpy(p.path, b.path, sizeof(p.path));
+  p.path_len = b.path_len;
+  p.used = true;
+  // A good tag authenticates the manager to this transfer, so an answer may flood when no way back is known, as a verified result may.
+  return s->_lora_send(s->_lora_send_user, p, answer, n, true) ? 1 : 0;
+}
+#endif
+
+void ConsoleIface::setReportSend(ReportSendFn fn, void* user, SnapStore* store, KeptStore* kept) {
   _report_send = fn;
   _report_user = user;
-  _standing.begin(ReportHost{reportSend, reportProduced, reportMayRead, reportIssuer, reportIssuerValid, reportRandom, reportAirtimeOk, store, this},
+  _standing.begin(ReportHost{reportSend, reportProduced, reportMayRead, reportIssuer, reportIssuerValid, reportRandom, reportAirtimeOk, store, this,
+                             kept, reportPageBudget},
                   millis());
 }
+
+// What a report.list result may fill: over LoRa a whole reply is LORA_MSG_MAX with its signed envelope, about 230 bytes, in it.
+size_t ConsoleIface::reportPageBudget(void* user) { return static_cast<ConsoleIface*>(user)->onLora() ? 760 : 1100; }
 
 uint8_t ConsoleIface::reportProduced(void* user) {
   ConsoleIface* s = static_cast<ConsoleIface*>(user);
@@ -1531,7 +1601,7 @@ uint32_t ConsoleIface::reportRandom(void*) {
   return v;
 }
 
-bool ConsoleIface::reportSend(void* user, uint8_t fields, const uint8_t* to, int slot, uint32_t* seq) {
+bool ConsoleIface::reportSend(void* user, uint8_t fields, const uint8_t* to, int slot, uint32_t* seq, uint8_t* built, size_t* built_len) {
   ConsoleIface* s = static_cast<ConsoleIface*>(user);
   if (!s->_report_send) return false;
   ReportData d;
@@ -1550,6 +1620,7 @@ bool ConsoleIface::reportSend(void* user, uint8_t fields, const uint8_t* to, int
   const uint32_t ts = s->knownSeconds(&known);
   uint8_t b[REPORT_MAX];
   const size_t n = s->_prov.makeReport(b, sizeof(b), fields, d, known ? ts : 0, seq);
+  if (n && built) { memcpy(built, b, n); *built_len = n; }
   return n && s->_report_send(s->_report_user, to, slot, b, n);
 }
 
@@ -1583,6 +1654,9 @@ bool ConsoleIface::loraPingOk(void* user) {
 bool ConsoleIface::onLoraChannelFrame(void* user, const uint8_t* data, size_t n) {
   ConsoleIface* s = static_cast<ConsoleIface*>(user);
   if (n <= LORA_CH_ADDR + LORA_HDR || !s->_host.node_key || memcmp(data, s->_host.node_key, LORA_CH_PREFIX) != 0) return false;
+#ifdef UPD_LORA
+  if (loraRoute(data + LORA_CH_ADDR, n - LORA_CH_ADDR, true) == ROUTE_DROP_GROUP_BULK) { s->_lora.noteGroupBulk(); return true; }   // point to point only
+#endif
   s->_lora.feedChannel(data + LORA_CH_PREFIX, data + LORA_CH_ADDR, n - LORA_CH_ADDR, millis());
   return true;
 }
@@ -1637,7 +1711,7 @@ void ConsoleIface::loop(uint32_t now, Print& out) {
   rawTick(now);   // a held packet.transmit, when the duty window has room (#537)
   _auth.continuityReconcile(Posture::isHardened(_host.posture(_host.user)));   // Hardened holds no package (#118)
   _updates.loop(now);
-  if (_reboot_at && (int32_t)(now - _reboot_at) >= 0 && _host.board) _host.board->reboot();
+  if (_reboot_at && (int32_t)(now - _reboot_at) >= 0 && _host.board) { KeptReports::flushAll(); _host.board->reboot(); }
   refreshEnvironment(now);
   if (_ev_up && !_ev_up()) {
     _mqtt_subs.clear();   // a subscription made over the broker lapses with the session

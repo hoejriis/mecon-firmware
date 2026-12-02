@@ -33,6 +33,43 @@ void NRF52Board::begin() {
 }
 
 #include "nrf.h"
+#include "HangCrumb.h"
+#include "Uptime.h"
+
+// What the loop was doing when it stopped (HangCrumb.h): in RAM the C runtime leaves alone, so a watchdog reset keeps it. The
+// .noinit output section is placed after .bss in boards/*.ld, outside the range Reset_Handler zeroes and the range it copies
+// initial values into.
+HangCrumb::Record g_hang_record __attribute__((section(".noinit")));
+
+// The hardware watchdog (Issue #641). Without it, a wedged nRF52 never recovered: a Companion held over USB stopped
+// answering even USB control requests and stayed that way until someone reset it by hand. Armed on the first
+// board.loop(), so only a build whose main loop feeds it ever runs it, and fed on every pass. It keeps counting while the
+// CPU sleeps (the loop wakes on every interrupt, so a sleeping pass still feeds it) and pauses under a debugger. The
+// timeout is longer than the worker's bounded wait (Dispatcher, 30 s) and any flash erase. A watchdog reset is reported
+// as "Watchdog" in the reset reason. Once started it cannot be stopped short of a reset, and it keeps running through a
+// soft reset into the bootloader, so the bootloader on these boards must feed it during a serial DFU (checked on the
+// bench before release). NRF52_WATCHDOG_SECS=0 builds without it.
+#ifndef NRF52_WATCHDOG_SECS
+#define NRF52_WATCHDOG_SECS 120
+#endif
+
+void NRF52Board::loop() {
+#if NRF52_WATCHDOG_SECS > 0
+  static bool started = false;
+  if (!started) {
+    started = true;
+    if (!NRF_WDT->RUNSTATUS) {   // left running by a soft reset: CONFIG and CRV are locked, so only feed it
+      NRF_WDT->CONFIG = (WDT_CONFIG_SLEEP_Run << WDT_CONFIG_SLEEP_Pos) | (WDT_CONFIG_HALT_Pause << WDT_CONFIG_HALT_Pos);
+      NRF_WDT->CRV = (uint32_t)NRF52_WATCHDOG_SECS * 32768UL;
+      NRF_WDT->RREN = WDT_RREN_RR0_Enabled << WDT_RREN_RR0_Pos;
+      NRF_WDT->TASKS_START = 1;
+    }
+    HangCrumb::arm(g_hang_record);   // a record is live from the moment a hang can end in a reset
+  }
+  HangCrumb::fed(millis(), (uint32_t)Uptime::secs(millis()));
+  NRF_WDT->RR[0] = WDT_RR_RR_Reload;
+#endif
+}
 
 // This boot's RESETREAS, on every nRF52 board: the reset cause is reported whether or not the board uses power
 // management. Read by an early constructor: priority 101 runs before SystemInit (102) and before any C++ static
@@ -44,6 +81,9 @@ uint8_t g_nrf52_shutdown_reason = 0;   // Shutdown reason
 
 static void __attribute__((constructor(101))) nrf52_early_reset_capture() {
   g_nrf52_reset_reason = NRF_POWER->RESETREAS;
+  // A watchdog or lockup reset keeps what the loop was doing (HangCrumb.h); before anything else touches the record.
+  HangCrumb::capture(g_hang_record, (g_nrf52_reset_reason & (POWER_RESETREAS_DOG_Msk | POWER_RESETREAS_LOCKUP_Msk)) != 0,
+                     (uint32_t)NRF52_WATCHDOG_SECS * 1000UL, 0x1000, 0x100000, HangCrumb::lastHang());
 #ifdef NRF52_POWER_MANAGEMENT
   g_nrf52_shutdown_reason = NRF_POWER->GPREGRET2;   // pwrmgtInit() clears both
 #else

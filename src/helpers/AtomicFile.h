@@ -17,6 +17,7 @@
 #include <string.h>
 #include "BootPresence.h"
 #include "BusyGate.h"
+#include "HangCrumb.h"
 
 #if defined(ESP32)
   #define ATOMIC_FILE_TWO_STEP_SWAP 1
@@ -120,8 +121,7 @@ inline void discard(FS_T* fs, const char* path) {
 // is_new: the caller knows <path> does not exist yet (a new contact bucket), so the ESP32 swap skips removing it, a
 // lookup of a missing name that scans the whole SPIFFS file table. A wrong hint costs a retry, never the save.
 template <typename FS_T, typename WRITER>
-inline bool save(FS_T* fs, const char* path, WRITER writer, bool is_new = false) {
-  BusyGate::FlashScope busy;   // a protective sleep waits for the save (BusyGate.h)
+inline bool saveFile(FS_T* fs, const char* path, WRITER writer, bool is_new) {
   char tmp[48], nw[48];
   nameWith(tmp, sizeof(tmp), path, ".tmp");
   nameWith(nw, sizeof(nw), path, ".new");
@@ -180,6 +180,13 @@ inline bool save(FS_T* fs, const char* path, WRITER writer, bool is_new = false)
   if (!fs->rename(tmp, path)) { fs->remove(tmp); return false; }
   return true;
 #endif
+}
+
+template <typename FS_T, typename WRITER>
+inline bool save(FS_T* fs, const char* path, WRITER writer, bool is_new = false) {
+  BusyGate::FlashScope busy;   // a protective sleep waits for the save (BusyGate.h)
+  HangCrumb::InPhase ph(HangCrumb::PH_FLASH);   // a write that never returns is what a watchdog reset then names (HangCrumb.h)
+  return saveFile(fs, path, writer, is_new);
 }
 
 }  // namespace AtomicFile

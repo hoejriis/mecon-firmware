@@ -10,6 +10,8 @@
 //                                 heap floor check: heap_low=1|0 and floor=<bytes> (0 = no check on this role or platform)
 //   get mecon.heaplow             what was running when the largest free block and the free heap were at their lowest, and
 //                                 when (helpers/HeapWatch.h)
+//   get mecon.lasthang            nRF52: what the loop was doing when the last boot ended in a watchdog reset, or "none"
+//                                 (helpers/HangCrumb.h)
 //   get mecon.version             the build's full identity and the upstream base it carries (helpers/MeconVersion.h)
 //   get mecon.boot                millis() when the store was loaded, the mesh started and setup ended (helpers/BootTimes.h)
 //
@@ -21,6 +23,7 @@
 #include "../MemStats.h"
 #include "../HeapFloor.h"
 #include "../HeapWatch.h"
+#include "../HangCrumb.h"
 #include "../PassBlame.h"
 #include "../MeconVersion.h"
 #include "../BootTimes.h"
@@ -133,8 +136,24 @@ inline void formatHeapLow(const HeapWatch& h, char* reply, size_t max) {
     n += l.seen ? snprintf(reply + n, max - n, "%lu by=%s at=%lus", (unsigned long)l.bytes, l.by, (unsigned long)l.at_s)
                 : snprintf(reply + n, max - n, "none");
   if (n > 0 && (size_t)n < max)
-    snprintf(reply + n, max - n, m.seen ? " min_free=%lu by=%s at=%lus" : " min_free=none", (unsigned long)m.bytes,
-             m.seen ? m.by : "", (unsigned long)m.at_s);
+    n += snprintf(reply + n, max - n, m.seen ? " min_free=%lu by=%s at=%lus" : " min_free=none", (unsigned long)m.bytes,
+                  m.seen ? m.by : "", (unsigned long)m.at_s);
+#if defined(NRF52_PLATFORM) || !defined(ARDUINO)   // tracked on nRF52 (and in the native tests)
+  // nRF52 only: the loop task's least free stack and what was running when it got there; absent where not tracked.
+  const HeapWatch::Low& k = h.loopStack();
+  if (k.seen && n > 0 && (size_t)n < max)
+    snprintf(reply + n, max - n, " loop_stack_free=%lu by=%s at=%lus", (unsigned long)k.bytes, k.by, (unsigned long)k.at_s);
+#endif
+}
+
+// The reply to `get mecon.lasthang`: "> scope=<what> section=<what> phase=<where> loop_age_ms=<n> uptime_s=<n>" when the
+// previous boot ended in a watchdog reset and left a record, "> none" otherwise; scope and section read "-" when none was
+// running. Split out so the native unit tests can feed it.
+inline void formatLastHang(const HangCrumb::Report& h, char* reply, size_t max) {
+  if (!h.valid) { snprintf(reply, max, "> none"); return; }
+  snprintf(reply, max, "> scope=%s section=%s phase=%s loop_age_ms=%lu uptime_s=%lu", h.scope[0] ? h.scope : "-",
+           h.section[0] ? h.section : "-", HangCrumb::phaseName(h.phase), (unsigned long)h.loop_age_ms,
+           (unsigned long)h.uptime_s);
 }
 
 // Returns true when `cmd` is one of the MECON commands and `reply` holds the answer.
@@ -179,6 +198,12 @@ inline bool handleMecon(const char* cmd, const Context& ctx, uint8_t role, char*
     formatHeapLow(heapWatch(), reply, max);
     return true;
   }
+#ifdef MECON_HANG_CRUMB   // kept on nRF52, where the watchdog is
+  if (strcmp(cmd, "get mecon.lasthang") == 0) {
+    formatLastHang(HangCrumb::lastHang(), reply, max);
+    return true;
+  }
+#endif
   if (strcmp(cmd, "get mecon.boot") == 0) {
     mecon::boot::format(reply, max);
     return true;
