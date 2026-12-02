@@ -80,17 +80,30 @@ inline PassBlame& passBlame() {
 
 #if (defined(ARDUINO) || defined(SIM_FREE_HEAP)) && defined(ENABLE_MECON_IFACE)   // none on the smallest builds
   #include <Arduino.h>
+  #include "HangCrumb.h"
   // A named section of the loop pass: its time is given to passBlame() when it ends. Cheap (two millis() reads), so it
   // may wrap work that runs on every pass.
   class TimeScope {
   public:
-    explicit TimeScope(const char* what) : _what(what), _t0(millis()) {}
-    ~TimeScope() { passBlame().section(_what, millis() - _t0); }
+    explicit TimeScope(const char* what) : _what(what), _t0(millis()) {
+#ifdef MECON_HANG_CRUMB
+      _outer = HangCrumb::setSection(what);   // what a watchdog reset names as the section the loop was in (HangCrumb.h)
+#endif
+    }
+    ~TimeScope() {
+#ifdef MECON_HANG_CRUMB
+      HangCrumb::setSection(_outer);
+#endif
+      passBlame().section(_what, millis() - _t0);
+    }
     TimeScope(const TimeScope&) = delete;
     TimeScope& operator=(const TimeScope&) = delete;
   private:
     const char* _what;
     uint32_t _t0;
+#ifdef MECON_HANG_CRUMB
+    const char* _outer;
+#endif
   };
 #else
   class TimeScope {

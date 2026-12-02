@@ -355,6 +355,14 @@ void writeRuntime(JsonWriter& w, mesh::MainBoard& b, LoopGap& gap, int heap_low,
   if (b.getGnssHealth(g)) writeGnss(w, g);   // absent on a board without a receiver
 }
 
+__attribute__((noinline)) void writeLastHang(JsonWriter& w) {   // one copy: the boot event, status.get on two roles
+#ifdef MECON_HANG_CRUMB
+  writeHang(w, HangCrumb::lastHang());
+#else
+  (void)w;
+#endif
+}
+
 void writeBoot(JsonWriter& w, mesh::MainBoard& b, const char* role, const char* hardware) {
   w.key("boot"); w.boolean(true);
   w.key("firmware"); w.str(mecon::versionFull());
@@ -364,6 +372,7 @@ void writeBoot(JsonWriter& w, mesh::MainBoard& b, const char* role, const char* 
   const char* why = b.getResetReasonString(b.getResetReason());
   w.key("reset_reason");
   if (why && strcmp(why, "Not available") != 0) w.str(why); else w.null();
+  writeLastHang(w);
 }
 
 void fillReportCommon(ReportData& d, mesh::MainBoard& b, uint32_t uptime_s) {

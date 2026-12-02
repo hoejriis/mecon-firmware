@@ -43,7 +43,8 @@ public:
   }
 
   // Write the log now (after a file-system format erased it, for instance).
-  void flush(uint32_t now_ms) {
+  // Out of line: service() sits in the main loop, and the save below inlined into it was a second copy.
+  __attribute__((noinline)) void flush(uint32_t now_ms) {
     if (!_fs) return;
     Posture::AuditRing& ring = Posture::audit();
     uint8_t buf[Posture::AuditRing::FILE_SIZE];

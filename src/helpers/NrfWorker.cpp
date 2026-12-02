@@ -1,4 +1,5 @@
 #include "NrfWorker.h"
+#include "HangCrumb.h"
 
 #if defined(NRF52_PLATFORM)
 #include <Arduino.h>
@@ -48,6 +49,7 @@ __attribute__((noinline)) bool run(Job job, void* ctx, uint32_t wait_ms) {
   if (!start()) return false;
   g_ctx = ctx;
   g_job = job;
+  HangCrumb::InPhase ph(HangCrumb::PH_WORKER);   // the wait for the job; a phase the job sets itself replaces it while it runs
   xSemaphoreGive(g_req);
   if (xSemaphoreTake(g_done, pdMS_TO_TICKS(wait_ms)) == pdTRUE) return true;
   // The job overran and is still running, on the caller's buffers and on state the loop would now touch too. Nothing
