@@ -2,6 +2,8 @@
 // The release manifest (docs/contract/UPDATES.md section 4): one JSON object, signed as text by a release key with
 // Ed25519 over "MECON-RELEASE-v1" 0x00 <text>. The bytes verified are the bytes received; nothing is canonicalised.
 // At version 1 a manifest with a key not listed here, or a key given twice, is refused (bad-manifest).
+// `image` may name how the image travels over LoRa (docs/contract/LORA_UPDATES.md section 6): `encoding` "raw" (the default,
+// when absent) or "deflate", with `transfer_size`, the bytes that travel. Any other encoding is refused (bad-manifest).
 #include <stddef.h>
 #include <stdint.h>
 #include "ReleaseAnchors.h"
@@ -12,6 +14,8 @@ const size_t MANIFEST_MAX = 640;   // bytes of manifest text
 const size_t SIG_LEN = 64;
 
 enum Kind : uint8_t { KIND_APP = 1, KIND_BOOTLOADER_DFU = 2 };
+// How a LoRa transfer carries the image (LORA_UPDATES.md section 6). A push or a download always carries the image as it is.
+enum Encoding : uint8_t { ENC_RAW = 0, ENC_DEFLATE = 1 };
 
 const int MAX_HW_REVS = 2;
 
@@ -35,6 +39,8 @@ struct Manifest {
   uint32_t security_version;
   uint32_t image_size;
   uint8_t image_sha256[32];
+  Encoding encoding;         // ENC_RAW when the manifest names none
+  uint32_t transfer_size;    // the bytes a LoRa transfer carries: image_size when raw
   Kind kind;
   bool downgrade;
   uint32_t issued_at;        // for the record only

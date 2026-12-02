@@ -11,6 +11,7 @@ import hmac
 import json
 import struct
 import sys
+import zlib
 
 BULK_MARKER, ANSWER_MARKER = 0x1C, 0x1F
 BULK_ROOM, BULK_HDR, BULK_TAG = 132, 9, 8
@@ -94,9 +95,135 @@ def check_answer(k, job, f):
 
 
 def image_frames(k, job, image):
-    """Every bulk frame of `image` (raw: nothing is compressed yet), in order."""
+    """Every bulk frame of the transfer `image` (the image itself when raw, its deflate transfer otherwise), in order."""
     return [frame(k, job, len(image), i, image[i * BULK_DATA:i * BULK_DATA + frame_data_len(len(image), i)])
             for i in range(frames_total(len(image)))]
+
+
+# ------------------------------------------------------------------ a deflate transfer (section 6)
+
+PIECE = 64 * 1024     # image bytes in one piece; each is its own raw deflate stream
+WINDOW = 4096         # the farthest a back-reference reaches (zlib's windowBits 12)
+WINDOW_BITS = 12
+
+
+def zlib_piece(piece):
+    """One piece as zlib compresses it: raw deflate, level 9, a 4 KB window."""
+    c = zlib.compressobj(9, zlib.DEFLATED, -WINDOW_BITS, 9)
+    return c.compress(piece) + c.flush()
+
+
+def deflate_transfer(image, compress=zlib_piece):
+    """The deflate transfer of `image`: each 64 KB piece (the last may be shorter) compressed as its own raw deflate stream
+    whose back-references reach at most 4,096 bytes, and every piece but the last followed by zero bytes to the end of its
+    frame, so each piece starts at the start of a frame."""
+    out = bytearray()
+    for off in range(0, len(image), PIECE):
+        out += compress(image[off:off + PIECE])
+        if off + PIECE < len(image):
+            out += bytes(-len(out) % BULK_DATA)
+    return bytes(out)
+
+
+def inflate_transfer(image_size, transfer):
+    """(image, the first frame of each piece) of a deflate transfer, checked as a target checks it; ValueError otherwise."""
+    image, starts, at = bytearray(), [], 0
+    for k in range((image_size + PIECE - 1) // PIECE):
+        if at >= len(transfer):
+            raise ValueError("piece %d is missing" % k)
+        starts.append(at // BULK_DATA)
+        # A little output at a time, so zlib reaches back only through its own 4 KB window: a back-reference beyond 4,096 bytes
+        # is "too far back" here, as it would be wrong on a target.
+        d = zlib.decompressobj(-WINDOW_BITS)
+        got, data = bytearray(), transfer[at:]
+        try:
+            while not d.eof and len(got) <= PIECE:
+                chunk = d.decompress(data, 256)
+                got += chunk
+                data = d.unconsumed_tail
+                if not chunk and not data:
+                    break
+        except zlib.error as e:
+            raise ValueError("piece %d does not inflate: %s" % (k, e))
+        want = min(PIECE, image_size - k * PIECE)
+        if not d.eof or len(got) != want:
+            raise ValueError("piece %d inflates to %d bytes%s, not %d" % (k, len(got), "" if d.eof else " and does not end", want))
+        end = len(transfer) - len(d.unused_data)
+        pad_end = min(len(transfer), -(-end // BULK_DATA) * BULK_DATA)   # the end of the frame the stream ends in
+        if any(transfer[end:pad_end]):
+            raise ValueError("bytes after piece %d are not zero padding to its frame's end" % k)
+        image += got
+        at = pad_end
+    if at != len(transfer):
+        raise ValueError("bytes after the last piece")
+    return bytes(image), starts
+
+
+# Fixed-Huffman deflate (RFC 1951 section 3.2.6) with a greedy match search: slower and larger than zlib, but its bytes are
+# the same on every machine, so the fixtures do not depend on the zlib a test runs with.
+_LEN_BASE = [3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 15, 17, 19, 23, 27, 31, 35, 43, 51, 59, 67, 83, 99, 115, 131, 163, 195, 227, 258]
+_LEN_EXTRA = [0] * 8 + [1] * 4 + [2] * 4 + [3] * 4 + [4] * 4 + [5] * 4 + [0]
+_DIST_BASE = [1, 2, 3, 4, 5, 7, 9, 13, 17, 25, 33, 49, 65, 97, 129, 193, 257, 385, 513, 769, 1025, 1537, 2049, 3073]
+_DIST_EXTRA = [0, 0, 0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7, 8, 8, 9, 9, 10, 10]
+
+
+def fixed_piece(piece):
+    bits, nbits, out = 0, 0, bytearray()
+
+    def put(v, n):   # LSB first
+        nonlocal bits, nbits
+        bits |= v << nbits
+        nbits += n
+        while nbits >= 8:
+            out.append(bits & 0xFF)
+            bits >>= 8
+            nbits -= 8
+
+    def code(c, n):   # a Huffman code goes most significant bit first
+        put(int(format(c, "0%db" % n)[::-1], 2), n)
+
+    def sym(s):
+        if s < 144:
+            code(0x30 + s, 8)
+        elif s < 256:
+            code(0x190 + s - 144, 9)
+        elif s < 280:
+            code(s - 256, 7)
+        else:
+            code(0xC0 + s - 280, 8)
+
+    put(1, 1)   # the last block
+    put(1, 2)   # fixed Huffman codes
+    heads, i, n = {}, 0, len(piece)
+    while i < n:
+        best_len = best_dist = 0
+        if i + 3 <= n:
+            for j in reversed(heads.get(piece[i:i + 3], [])[-8:]):
+                if i - j > WINDOW:
+                    break
+                ln = 3
+                while ln < 258 and i + ln < n and piece[j + ln] == piece[i + ln]:
+                    ln += 1
+                if ln > best_len:
+                    best_len, best_dist = ln, i - j
+        if best_len >= 3:
+            li = max(x for x in range(29) if _LEN_BASE[x] <= best_len)
+            sym(257 + li)
+            put(best_len - _LEN_BASE[li], _LEN_EXTRA[li])
+            di = max(x for x in range(24) if _DIST_BASE[x] <= best_dist)
+            code(di, 5)
+            put(best_dist - _DIST_BASE[di], _DIST_EXTRA[di])
+            step = best_len
+        else:
+            sym(piece[i])
+            step = 1
+        for q in range(i, min(i + step, n - 2)):
+            heads.setdefault(piece[q:q + 3], []).append(q)
+        i += step
+    sym(256)
+    if nbits:
+        out.append(bits & 0xFF)
+    return bytes(out)
 
 
 def vectors():

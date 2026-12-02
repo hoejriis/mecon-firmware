@@ -2,6 +2,7 @@
 """The reference manager for signed firmware updates over LoRa (docs/contract/LORA_UPDATES.md sections 3 to 7 and 11).
 
     lora_ota_manager.py --gateway /dev/ttyACM0 --node <target node key, 64 hex> --image app.bin --manifest app.manifest.json
+                        [--transfer app.deflate]   the deflate transfer a manifest with image.encoding "deflate" names
     lora_ota_manager.py ... --resume          the same manifest offered again with a later window
     lora_ota_manager.py ... --cancel          end the job and erase the target's slot
     lora_ota_manager.py vectors > test/fixtures/lora_updates_v1.json     write the fixtures
@@ -11,7 +12,9 @@ It talks to a Companion over USB (Companion frames, tools/mecon_iface.py), which
 (`rf.request`, `rf.bulk`, `rf.status`, and the `rf` stream). It stages the release manifest in parts, sends a signed
 `update.offer` with `source.lora`, builds bulk frames with tools/mecon_lora_bulk.py, paces blocks by the gateway's
 `bulk_budget_ms`, reads the block answers, sends only missing frames, pauses at the window's end, resumes with a
-same-manifest re-offer, reads progress with a signed `job.get` and confirms.
+same-manifest re-offer, reads progress with a signed `job.get` and confirms. A manifest whose image.encoding is "deflate" is
+sent as its deflate transfer (section 6): the file given with --transfer, or else the transfer this tool makes from the image,
+which has to come out at the manifest's transfer_size; either way it is inflated and checked against the image first.
 
 The gateway is trusted on its cable and is not signed to. The target's requests are signed with the member key in
 `--key` (a JSON file {"seed_hex", "issuer", "deployment_id", "authority_revision"}; the public test key by default,
@@ -263,10 +266,34 @@ def manifest_parts(text, sig_b64):
     return [{"sha256": sha, "part": i + 1, "parts": len(cut), "data": base64.b64encode(c).decode()} for i, c in enumerate(cut)]
 
 
+def transfer_of(manifest_text, image, transfer=None):
+    """(encoding, the bytes that travel) for a manifest and its image (section 6). A deflate transfer is `transfer`, or made
+    here from the image; it must be the manifest's transfer_size and inflate, as a target checks it, to exactly the image."""
+    img = json.loads(manifest_text)["image"]
+    enc = img.get("encoding", "raw")
+    if enc == "raw":
+        if transfer is not None:
+            raise ManagerError("a raw manifest sends the image itself, not a transfer file")
+        return enc, image
+    if enc != "deflate":
+        raise ManagerError("an encoding this manager does not send: %r" % enc)
+    data = transfer if transfer is not None else bulk.deflate_transfer(image)
+    if len(data) != img["transfer_size"]:
+        raise ManagerError("the deflate transfer is %d bytes, not the manifest's transfer_size %d%s" % (
+            len(data), img["transfer_size"], "" if transfer is not None else ": give the release's transfer with --transfer"))
+    try:
+        out, _ = bulk.inflate_transfer(len(image), data)
+    except ValueError as e:
+        raise ManagerError("the deflate transfer is not one a target takes: %s" % e)
+    if out != image:
+        raise ManagerError("the deflate transfer does not inflate to the image")
+    return enc, data
+
+
 class Manager:
     def __init__(self, gateway, control, image, manifest_text, manifest_sig, *, block=BLOCK_MAX, window_s=8 * 3600,
                  issued_at=None, now=time.time, frame_ms=EU_NARROW_FRAME_MS, poll_s=2.0, answer_timeout_s=None,
-                 confirm_s=300, max_attempts=6, log=print):
+                 confirm_s=300, max_attempts=6, log=print, transfer=None):
         if not 1 <= block <= BLOCK_MAX:
             raise ValueError("block is 1 to %d" % BLOCK_MAX)
         if not 0 < window_s <= WINDOW_MAX_S:
@@ -274,6 +301,8 @@ class Manager:
         m = json.loads(manifest_text)
         if m["image"]["size"] != len(image) or m["image"]["sha256"] != hashlib.sha256(image).hexdigest():
             raise ManagerError("the image is not the one the manifest names")
+        # The bytes that travel: the image, or its deflate transfer; frames index these, never the inflated image.
+        self.encoding, self.payload = transfer_of(manifest_text, image, transfer)
         self.gw, self.control, self.image = gateway, control, image
         self.text, self.sig = manifest_text, manifest_sig
         self.sha256 = hashlib.sha256(manifest_text.encode()).hexdigest()
@@ -322,7 +351,8 @@ class Manager:
         if r["status"] != "ok":
             raise Refused("update.offer", r)
         res = r["result"]
-        if res.get("encoding") != "raw" or res.get("frame_bytes") != bulk.BULK_DATA or res["transfer_size"] != len(self.image):
+        if (res.get("encoding") != self.encoding or res.get("frame_bytes") != bulk.BULK_DATA or res["transfer_size"] != len(self.payload)
+                or res.get("size") != len(self.image)):
             raise ManagerError("an offer answer this manager does not read: %s" % {k: v for k, v in res.items() if k != "transfer_token"})
         token = bytes.fromhex(res["transfer_token"])
         if self.token is not None and token != self.token:
@@ -352,8 +382,9 @@ class Manager:
     # -- the transfer
 
     def _frame(self, index):
-        n = bulk.frame_data_len(len(self.image), index)
-        return bulk.frame(self.keys, self.job_no, len(self.image), index, self.image[index * bulk.BULK_DATA:index * bulk.BULK_DATA + n])
+        n = bulk.frame_data_len(len(self.payload), index)
+        return bulk.frame(self.keys, self.job_no, len(self.payload), index,
+                          self.payload[index * bulk.BULK_DATA:index * bulk.BULK_DATA + n])
 
     def _window_over(self):
         return self.now() >= self.window_end
@@ -388,19 +419,24 @@ class Manager:
         return True
 
     def _await_answer(self, base, n):
-        """The `have` mask of the answer to the block at `base`, or None when none came in time."""
+        """The `have` mask of the answer to the block at `base`, or None when none came in time. When several answers to it
+        came together, the last: the target only adds to what it holds, so the last says the most (an earlier one read
+        first would have the manager send again frames the later one already holds, and drop the later one unread)."""
         end = time.time() + self.answer_timeout_s
         while time.time() < end:
             self.gw.renew()
+            have = None
             for raw in self.gw.answers():
                 got = bulk.check_answer(self.keys, self.job_no, raw)
                 if got is None:   # a stranger's, another job's, or a bulk frame where an answer should be
                     self.stats["bad_answers"] += 1
                     continue
-                a_base, _next, have = got
+                a_base, _next, a_have = got
                 if a_base != base:   # a late answer to an earlier block is never read against this one
                     self.stats["stale"] += 1
                     continue
+                have = a_have
+            if have is not None:
                 self.stats["answers"] += 1
                 return have
             self.gw.pump(min(1.0, max(0.05, end - time.time())))
@@ -495,13 +531,24 @@ FIXTURE_ISSUED = 1792800000
 FIXTURE_SIZE = 580    # 5 frames of 115 and a last of 5 bytes: a 22-byte frame, an answer's length
 
 
-def _fixture_manifest(image):
+FIXTURE_DEFLATE_SIZE = 2 * bulk.PIECE + 3000   # three pieces, the last of 3,000 bytes
+
+
+def _fixture_manifest(image, transfer=None):
+    img = {"size": len(image), "sha256": hashlib.sha256(image).hexdigest()}
+    if transfer is not None:
+        img.update({"encoding": "deflate", "transfer_size": len(transfer)})
     m = {"v": 1, "key_id": FIXTURE_KEY_ID, "line": "public", "version": "v1.18.0-mecon.99.0.0", "build": "0" * 40,
          "upstream": "v1.18.0", "interface": "1.0", "hardware": "fixture-board", "hardware_rev": ["1"], "role": "companion",
          "variant": "fixture_variant", "layout": 1, "bootloader_min": None, "data_format": 1, "security_version": 1,
-         "image": {"size": len(image), "sha256": hashlib.sha256(image).hexdigest()}, "kind": "app",
-         "min_from": "v1.18.0-mecon.0.0.0", "downgrade": False, "issued_at": 1790000000}
+         "image": img, "kind": "app", "min_from": "v1.18.0-mecon.0.0.0", "downgrade": False, "issued_at": 1790000000}
     return json.dumps(m, separators=(",", ":"))
+
+
+def fixture_deflate_image():
+    """byte i is (31 x^2 + 7 x) mod 256, x = i mod 1531: it repeats, so most of it is back-references, which cross the
+    4 KB ring of the inflater many times."""
+    return bytes((31 * (i % 1531) ** 2 + 7 * (i % 1531)) & 0xFF for i in range(FIXTURE_DEFLATE_SIZE))
 
 
 def vectors():
@@ -578,6 +625,25 @@ def vectors():
             "bulk_frame_marker_changed_as_answer": {"hex": last_as_answer.hex(), "accepted": False},
         },
     }
+    # A deflate transfer (section 6), compressed with fixed Huffman codes so that its bytes are the same whatever zlib wrote
+    # them; a target inflates any raw deflate stream that keeps the section's rules.
+    dimg = fixture_deflate_image()
+    dtr = bulk.deflate_transfer(dimg, bulk.fixed_piece)
+    back, starts = bulk.inflate_transfer(len(dimg), dtr)
+    assert back == dimg
+    dtext = _fixture_manifest(dimg, dtr)
+    out["deflate"] = {
+        "image": {"rule": "byte i is (31 x^2 + 7 x) mod 256 for x = i mod 1531", "size": len(dimg),
+                  "sha256": hashlib.sha256(dimg).hexdigest()},
+        "piece_bytes": bulk.PIECE, "window_bytes": bulk.WINDOW,
+        "transfer_size": len(dtr), "frames_total": bulk.frames_total(len(dtr)), "piece_first_frames": starts,
+        "manifest": {"text": dtext, "sig_b64": base64.b64encode(ed25519_ref.sign(FIXTURE_RELEASE_SEED, b"MECON-RELEASE-v1\x00" + dtext.encode())).decode(),
+                     "sha256": hashlib.sha256(dtext.encode()).hexdigest()},
+        "answer_example": {"job": job_id, "state": "accepted", "transfer_token_hex": token.hex(), "size": len(dimg),
+                           "transfer_size": len(dtr), "encoding": "deflate", "next": 0, "frame_bytes": bulk.BULK_DATA,
+                           "frames_total": bulk.frames_total(len(dtr))},
+        "transfer_hex": dtr.hex(),
+    }
     for name, c in out["frame_cases"].items():
         got = bulk.check_frame(k, no, FIXTURE_SIZE, bytes.fromhex(c["hex"]))[0]
         assert got == c["verdict"], (name, got)
@@ -609,6 +675,7 @@ def main(argv):
     ap.add_argument("--node", required=True, help="the target's node key, 64 hex")
     ap.add_argument("--image", required=True, help="the release image")
     ap.add_argument("--manifest", required=True, help="the signed manifest, as the release's .manifest.json: {manifest, manifest_sig}")
+    ap.add_argument("--transfer", help="the deflate transfer of a manifest whose image.encoding is deflate (default: made from the image)")
     ap.add_argument("--key", help="signing key file (JSON: seed_hex, issuer, deployment_id, authority_revision); default: the public test key")
     ap.add_argument("--block", type=int, default=BLOCK_MAX, help="frames per block, 1 to 8 (default 8)")
     ap.add_argument("--window-hours", type=float, default=8.0, help="how long from now the target takes frames, at most 12 (default 8)")
@@ -621,6 +688,7 @@ def main(argv):
 
     meta = json.load(open(a.manifest))
     image = open(a.image, "rb").read()
+    transfer = open(a.transfer, "rb").read() if a.transfer else None
     signer = None if a.unsigned else (Signer.from_file(a.key) if a.key else Signer.public_test())
     gw_iface, gw_close = open_companion(a.gateway)
     gw = Gateway(gw_iface, a.node)
@@ -633,7 +701,7 @@ def main(argv):
             sys.exit("the radio carries signed requests only")
         control = LoraControl(gw, a.node, signer)
     m = Manager(gw, control, image, meta["manifest"], meta["manifest_sig"], block=a.block, window_s=int(a.window_hours * 3600),
-                frame_ms=a.frame_ms, log=lambda s: print(s, flush=True))
+                frame_ms=a.frame_ms, log=lambda s: print(s, flush=True), transfer=transfer)
     try:
         if a.cancel:
             m.start()

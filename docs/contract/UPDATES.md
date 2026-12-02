@@ -58,7 +58,7 @@ A public release on GitHub carries its update set as release assets, so any mana
 
 ## 4. The release manifest, and preflight
 
-**The manifest** is one JSON object, signed as text: Ed25519 over `MECON-RELEASE-v1` 0x00 `<text>`, under AUTHORITY.md section 2's rules (the bytes verified are the bytes sent; strict Ed25519, small-order keys refused). It is at most 640 bytes. At version 1 a manifest with a duplicate key, or a key not listed here (in the manifest or in `image`), is refused (`bad-manifest`). Every key is required; `bootloader_min` may be `null`. Strings are at most: `line` 16, `version` and `min_from` 24, `upstream` 15, `interface` 7, `hardware` 24, each `hardware_rev` entry 8 (one or two entries), `role` 12, `variant` 48, `build` 40. Hex (`key_id`, `image.sha256`) is lowercase.
+**The manifest** is one JSON object, signed as text: Ed25519 over `MECON-RELEASE-v1` 0x00 `<text>`, under AUTHORITY.md section 2's rules (the bytes verified are the bytes sent; strict Ed25519, small-order keys refused). It is at most 640 bytes. At version 1 a manifest with a duplicate key, or a key not listed here (in the manifest or in `image`), is refused (`bad-manifest`). Every key is required but `image.encoding` and `image.transfer_size`; `bootloader_min` may be `null`. Strings are at most: `line` 16, `version` and `min_from` 24, `upstream` 15, `interface` 7, `hardware` 24, each `hardware_rev` entry 8 (one or two entries), `role` 12, `variant` 48, `build` 40. Hex (`key_id`, `image.sha256`) is lowercase.
 
 | Field | Meaning |
 |---|---|
@@ -72,7 +72,7 @@ A public release on GitHub carries its update set as release assets, so any mana
 | `bootloader_min` | the lowest bootloader version the image needs, where the target reports one |
 | `data_format` | the version of the on-flash data the image reads and writes (section 9) |
 | `security_version` | a monotonic integer, raised by a release that fixes a security flaw. Never lower than an earlier release's |
-| `image` | `{"size", "sha256"}` of exactly the bytes written |
+| `image` | `{"size", "sha256"}` of exactly the bytes written, and optionally `"encoding"` (`"raw"`, the default, or `"deflate"`) and `"transfer_size"`: how a transfer over LoRa carries the image ([LORA_UPDATES](LORA_UPDATES.md) section 6; on `main`, not yet in a release). A push or a download always carries the image as it is. An image that predates the two fields refuses a manifest that carries them, as it refuses any key it does not list |
 | `kind` | `app` (the device's own updater) or `bootloader-dfu` (the target's bootloader, section 6) |
 | `min_from` | the lowest running version that may install it |
 | `downgrade` | `false` unless the release may go below the running version |
@@ -127,7 +127,7 @@ The class's column is in docs/CLI.md's privilege table, and AUTHORITY.md section
 **Bounds:**
 - an `update.offer` or an `update.manifest` is at most **1,536 bytes over MQTT** and at most 4,096 over USB and BLE. The device's MQTT client buffer is 1,600 bytes for the whole PUBLISH: with at most 7 bytes of header and the 42-byte topic `mecon/<device_id>/req`, a request of up to 1,551 bytes fits. A signed stage of the longest manifest is about 1,480 bytes, and a Backend that stages through a broker which is not TLS-verified has to sign it (an unverified broker session may not read);
 - `source.url` is at most 256 bytes;
-- a manifest is at most 640 bytes. Every field filled in at its longest measures 637 bytes (the `longest` vector).
+- a manifest is at most 640 bytes. Every field filled in at its longest measures 637 bytes (the `longest` vector), without the optional `image.encoding` and `image.transfer_size`, which take up to 46 more: a manifest that names a deflate transfer keeps its other fields that much shorter.
 
 Measured worst cases:
 - an unsigned `update.manifest` with a 640-byte manifest is 882 bytes (`test/fixtures/updates_public_v1.json`);
