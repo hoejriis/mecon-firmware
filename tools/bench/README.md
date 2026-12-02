@@ -55,7 +55,22 @@ bluetoothctl
 Only one central can hold the device: close the phone's app first, or the device does not advertise. A device whose bond was
 cleared or whose PIN changed needs `bluetoothctl remove <address>` and a new pairing.
 
-The pairing helper is untested on hardware as of this writing.
+The pairing helper has paired a Heltec V3 Companion from a Raspberry Pi's built-in controller.
+
+**A link that drops at once.** If `pair` (or a `bleak` connect) fails with `org.bluez.Error.ConnectionAttemptFailed`, and
+`btmon` shows the LE connection completing and then `Disconnect Complete` with reason 0x3e (Connection Failed to be
+Established) before any pairing message, the central's controller has stopped holding links. On a Raspberry Pi's built-in
+controller neither `bluetoothctl power off`/`on` nor restarting `bluetoothd` cleared it; reloading the controller's firmware
+did, with no reboot:
+
+```sh
+echo serial0-0 | sudo tee /sys/bus/serial/drivers/hci_uart_bcm/unbind
+sleep 3
+echo serial0-0 | sudo tee /sys/bus/serial/drivers/hci_uart_bcm/bind
+bluetoothctl power on
+```
+
+Clearing the device's bonds does not help with this: it is the central's fault, not a bond mismatch.
 
 ## The checks
 
