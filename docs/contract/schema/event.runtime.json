@@ -84,6 +84,19 @@
       ],
       "description": "boot event only: as hello"
     },
+    "last_hang": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["scope", "section", "phase", "loop_age_ms", "uptime_s"],
+      "description": "boot event only, nRF52 only, and only when the boot before this one ended in a watchdog reset or a CPU lockup and left a record: what the main loop was doing when it stopped. scope is the named piece of work running (a request, a stream, mqtt.connect, ...) and section the loop's named part (mesh, interfaces, screen, ...), each null when none was; phase is where the loop could be blocked: serial_tx (writing a frame to the port), worker (waiting for the worker task), flash (a file system write), radio_tx, radio_rx, or none; loop_age_ms is how long the loop had gone without a pass when the reset came (about the watchdog's 120 s); uptime_s is the previous boot's uptime at the reset. Absent after any other kind of reset.",
+      "properties": {
+        "scope": {"type": ["string", "null"]},
+        "section": {"type": ["string", "null"]},
+        "phase": {"type": "string", "enum": ["none", "serial_tx", "worker", "flash", "radio_tx", "radio_rx", "?"]},
+        "loop_age_ms": {"type": "integer", "minimum": 0},
+        "uptime_s": {"type": "integer", "minimum": 0}
+      }
+    },
     "heap_low": {
       "type": "boolean",
       "description": "the low-memory state the Companion's display shows (HeapFloor); absent where the build does not check the heap floor"
@@ -227,5 +240,5 @@
       ]
     }
   },
-  "description": "Two shapes. A snapshot (periodic, and at once when a subscription starts) has reset_reason, abnormal_reset, boot_ms, loop_gap_ms and, on the Companion, heap_low, or on the Repeater and Room server, stale_logins and stale_login_last. The boot event is sent once per epoch right after the first snapshot: boot is true and it carries firmware, upstream, hardware and role as hello does, and reset_reason; it has none of the snapshot-only members."
+  "description": "Two shapes. A snapshot (periodic, and at once when a subscription starts) has reset_reason, abnormal_reset, boot_ms, loop_gap_ms and, on the Companion, heap_low, or on the Repeater and Room server, stale_logins and stale_login_last. The boot event is sent once per epoch right after the first snapshot: boot is true and it carries firmware, upstream, hardware and role as hello does, and reset_reason; it has none of the snapshot-only members. On nRF52, after a watchdog reset, it also carries last_hang."
 }

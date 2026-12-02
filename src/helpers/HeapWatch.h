@@ -27,6 +27,7 @@
 
 #include <stdint.h>
 #include "MemStats.h"
+#include "HangCrumb.h"
 
 class HeapWatch {
 public:
@@ -99,6 +100,9 @@ inline HeapWatch& heapWatch() {
   inline void heapWatchTick() {
     static uint32_t last = 0;
     const uint32_t now = millis();
+  #ifdef MECON_HANG_CRUMB
+    HangCrumb::passStart(now);   // called at the top of every loop pass: the pass before this one has completed (HangCrumb.h)
+  #endif
     if (last && now - last < 1000) return;
     last = now ? now : 1;
     heapWatch().observe(memStats(), now / 1000);
@@ -109,6 +113,9 @@ inline HeapWatch& heapWatch() {
   // The stack look before the name is taken puts a drop since the last look to the outer name, not to this scope.
   __attribute__((noinline)) inline const char* heapScopeEnter(const char* what) {
     heapWatchStack();
+  #ifdef MECON_HANG_CRUMB
+    HangCrumb::setScope(what);   // named work that may block: the breadcrumb a watchdog reset leaves (HangCrumb.h)
+  #endif
     return heapWatch().enter(what);
   }
   __attribute__((noinline)) inline void heapScopeLeave(const char* prev) {
@@ -116,6 +123,9 @@ inline HeapWatch& heapWatch() {
     heapWatch().observe(memStats(), s);
     heapWatchStack();
     heapWatch().leave(prev);
+  #ifdef MECON_HANG_CRUMB
+    HangCrumb::setScope(prev);
+  #endif
   }
   class HeapScope {
   public:

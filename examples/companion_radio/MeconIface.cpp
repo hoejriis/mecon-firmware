@@ -562,6 +562,7 @@ Status opStatus(OpContext& c) {
     writeLoraTx(w, mesh->loraTx());   // what became of the LoRa management frames this node queued (#542)
     if (const uint32_t d = m->eventsDropped()) { w.key("events_dropped"); w.unum(d); }   // a usig_seq gap's cause (#536)
     if (const uint32_t d = ArduinoSerialInterface::txDropped()) { w.key("cable_dropped"); w.unum(d); }   // a host that stopped reading (#550)
+    writeLastHang(w);   // what the loop was doing when the last boot ended in a watchdog reset (HangCrumb.h)
   }
   w.key("messages"); w.beginObject();   // a manager that reconnects learns there are outcomes to collect
   w.key("open"); w.num(m->messages() ? m->messages()->open() : 0);

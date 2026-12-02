@@ -13,6 +13,7 @@
 #include "../GnssHealth.h"
 #include "../BatteryLevel.h"
 #include "../BatteryGuard.h"
+#include "../HangCrumb.h"
 
 namespace mesh { class Dispatcher; class Radio; class MainBoard; }
 namespace Posture { struct StaleLogins; }
@@ -354,5 +355,22 @@ inline void writeGnss(JsonWriter& w, const GnssHealth& g) {
 // The boot event of a runtime subscription: sent once per epoch, right after the first snapshot, so a consumer learns
 // what is running without a hello. The members are the ones hello carries, plus the reset reason.
 void writeBoot(JsonWriter& w, mesh::MainBoard& b, const char* role, const char* hardware);
+
+// last_hang: what the loop was doing when the previous boot ended in a watchdog reset (helpers/HangCrumb.h): {"scope",
+// "section", "phase", "loop_age_ms", "uptime_s"}, scope and section null when none was running. Written only when the record
+// is valid, so a normal boot, and any platform that does not keep one, has no such member. In status.get (not over LoRa,
+// where the answer is near the size of one signed reply) and in the boot event.
+void writeLastHang(JsonWriter& w);
+// The member's body, for the record `h` (nothing when it holds none).
+inline void writeHang(JsonWriter& w, const HangCrumb::Report& h) {
+  if (!h.valid) return;
+  w.key("last_hang"); w.beginObject();
+  w.key("scope"); if (h.scope[0]) w.str(h.scope); else w.null();
+  w.key("section"); if (h.section[0]) w.str(h.section); else w.null();
+  w.key("phase"); w.str(HangCrumb::phaseName(h.phase));
+  w.key("loop_age_ms"); w.unum(h.loop_age_ms);
+  w.key("uptime_s"); w.unum(h.uptime_s);
+  w.endObject();
+}
 
 }  // namespace Iface

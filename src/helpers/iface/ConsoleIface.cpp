@@ -191,6 +191,7 @@ Status opStatus(OpContext& c) {
   const bool hardened = Posture::isHardened(m->host().posture(m->host().user));
   w.key("posture"); w.str(hardened ? "hardened" : "normal");
   m->lora().writeCounts(w);
+  if (!m->onLora()) writeLastHang(w);   // what the loop was doing when the last boot ended in a watchdog reset (HangCrumb.h)
   m->auth().writeStatus(w, hardened);
   m->jobs().writeStatus(w);
   m->updates().writeAttestation(w);

@@ -33,6 +33,13 @@ void NRF52Board::begin() {
 }
 
 #include "nrf.h"
+#include "HangCrumb.h"
+#include "Uptime.h"
+
+// What the loop was doing when it stopped (HangCrumb.h): in RAM the C runtime leaves alone, so a watchdog reset keeps it. The
+// .noinit output section is placed after .bss in boards/*.ld, outside the range Reset_Handler zeroes and the range it copies
+// initial values into.
+HangCrumb::Record g_hang_record __attribute__((section(".noinit")));
 
 // The hardware watchdog (Issue #641). Without it, a wedged nRF52 never recovered: a Companion held over USB stopped
 // answering even USB control requests and stayed that way until someone reset it by hand. Armed on the first
@@ -57,7 +64,9 @@ void NRF52Board::loop() {
       NRF_WDT->RREN = WDT_RREN_RR0_Enabled << WDT_RREN_RR0_Pos;
       NRF_WDT->TASKS_START = 1;
     }
+    HangCrumb::arm(g_hang_record);   // a record is live from the moment a hang can end in a reset
   }
+  HangCrumb::fed(millis(), (uint32_t)Uptime::secs(millis()));
   NRF_WDT->RR[0] = WDT_RR_RR_Reload;
 #endif
 }
@@ -72,6 +81,9 @@ uint8_t g_nrf52_shutdown_reason = 0;   // Shutdown reason
 
 static void __attribute__((constructor(101))) nrf52_early_reset_capture() {
   g_nrf52_reset_reason = NRF_POWER->RESETREAS;
+  // A watchdog or lockup reset keeps what the loop was doing (HangCrumb.h); before anything else touches the record.
+  HangCrumb::capture(g_hang_record, (g_nrf52_reset_reason & (POWER_RESETREAS_DOG_Msk | POWER_RESETREAS_LOCKUP_Msk)) != 0,
+                     (uint32_t)NRF52_WATCHDOG_SECS * 1000UL, 0x1000, 0x100000, HangCrumb::lastHang());
 #ifdef NRF52_POWER_MANAGEMENT
   g_nrf52_shutdown_reason = NRF_POWER->GPREGRET2;   // pwrmgtInit() clears both
 #else

@@ -35,4 +35,16 @@ SECTIONS
   } > RAM
 } INSERT AFTER .data;
 
+/* RAM that the startup code neither zeroes nor loads: the hang breadcrumb (src/helpers/HangCrumb.h) is kept here so that a
+   watchdog reset leaves it. After .bss, so it is outside both the range copied from flash and the range cleared. */
+SECTIONS
+{
+  .noinit (NOLOAD) :
+  {
+    . = ALIGN(4);
+    KEEP(*(.noinit*))
+    . = ALIGN(4);
+  } > RAM
+} INSERT AFTER .bss;
+
 INCLUDE "nrf52_common.ld"

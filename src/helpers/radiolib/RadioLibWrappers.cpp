@@ -1,6 +1,7 @@
 
 #define RADIOLIB_STATIC_ONLY 1
 #include "RadioLibWrappers.h"
+#include "../HangCrumb.h"
 
 #define STATE_IDLE       0
 #define STATE_RX         1
@@ -114,6 +115,7 @@ void RadioLibWrapper::loop() {
 }
 
 void RadioLibWrapper::startRecv() {
+  HangCrumb::InPhase ph(HangCrumb::PH_RADIO_RX);
   #if defined(USE_LR2021)
   _radio->standby(); // without this LR2021 can throw -706 when calling startReceive after hardware CAD when side detectors are enabled
   #endif
@@ -130,6 +132,7 @@ bool RadioLibWrapper::isInRecvMode() const {
 }
 
 int RadioLibWrapper::recvRaw(uint8_t* bytes, int sz) {
+  HangCrumb::InPhase ph(HangCrumb::PH_RADIO_RX);
   int len = 0;
   if (state & STATE_INT_READY) {
     len = _radio->getPacketLength();
@@ -168,6 +171,7 @@ uint32_t RadioLibWrapper::getEstAirtimeFor(int len_bytes) {
 }
 
 bool RadioLibWrapper::startSendRaw(const uint8_t* bytes, int len) {
+  HangCrumb::InPhase ph(HangCrumb::PH_RADIO_TX);
   _board->onBeforeTransmit();
   int err = _radio->startTransmit((uint8_t *) bytes, len);
   if (err == RADIOLIB_ERR_NONE) {
@@ -190,6 +194,7 @@ bool RadioLibWrapper::isSendComplete() {
 }
 
 void RadioLibWrapper::onSendFinished() {
+  HangCrumb::InPhase ph(HangCrumb::PH_RADIO_TX);
   _radio->finishTransmit();
   _board->onAfterTransmit();
   state = STATE_IDLE;

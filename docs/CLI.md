@@ -127,7 +127,7 @@ New commands live under `mecon.` and are tried at the place where upstream calls
 | `get mecon.cli.who` | read | `> transport=usb auth=cable remote=0 posture=normal principal=cable`, how the engine sees the caller (`mgmt=on` is appended for a flagged broker session) |
 | `get mecon.cli.check <line>` | read | `> class=write remote-limited`: the class of `<line>` and what the table says for this caller, without running it and without an audit entry |
 
-The diagnostic reads `get mecon.mem`, `get mecon.heaplow`, `get mecon.slowpass`, `get mecon.slowsections`, `get mecon.version` and `get mecon.boot` are also `read`; their replies are in the [CLI reference](CLI_REFERENCE.md).
+The diagnostic reads `get mecon.mem`, `get mecon.heaplow`, `get mecon.lasthang`, `get mecon.slowpass`, `get mecon.slowsections`, `get mecon.version` and `get mecon.boot` are also `read`; their replies are in the [CLI reference](CLI_REFERENCE.md).
 
 ## The command line over MQTT
 
