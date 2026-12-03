@@ -122,8 +122,9 @@ Status opHello(OpContext& c) {
   unsigned idx = 0;
   int next = -1;
   const bool lora = m->onLora();
-  auto add = [&](const char* cap) {
-    if (lora && !loraOpAllowed(cap)) return;   // an operation this link does not carry is not offered on it
+  // `feature`: a capability that names no operation (UPD_LORA_DEFLATE_CAPABILITY), listed on every link.
+  auto add = [&](const char* cap, bool feature = false) {
+    if (lora && !feature && !loraOpAllowed(cap)) return;   // an operation this link does not carry is not offered on it
     if (idx++ < (unsigned)from || next >= 0) return;
     if (w.size() + strlen(cap) + 3 > room) { next = (int)idx - 1; return; }
     w.str(cap);
@@ -138,6 +139,9 @@ Status opHello(OpContext& c) {
     add(cap);
   }
   for (size_t i = 1; i < sizeof(CAPABILITIES) / sizeof(CAPABILITIES[0]); i++) add(CAPABILITIES[i]);
+#ifdef UPD_LORA_DEFLATE_CAPABILITY
+  add(UPD_LORA_DEFLATE_CAPABILITY, true);   // takes a manifest that names a deflate transfer (LORA_UPDATES.md section 6)
+#endif
   if (m->hasRegions()) for (const char* rcap : REGION_CAPABILITIES) add(rcap);
   if (netProfileOpsBuilt()) for (const char* ncap : NET_CAPABILITIES) add(ncap);
   if (m->host().neighbour) for (const char* ncap : NEIGHBOUR_CAPABILITIES) add(ncap);

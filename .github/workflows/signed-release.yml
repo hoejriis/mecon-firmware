@@ -1,5 +1,7 @@
 # A signed release (docs/contract/UPDATES.md section 3.1, docs/RELEASE_KEYS.md). A version tag builds every variant on GitHub's
-# runners, signs on the F1 runner that holds release key 1, and leaves a draft pre-release with the update set attached.
+# runners, signs on the F1 runner that holds release key 1, and leaves a draft pre-release with the update set attached. Each
+# ESP32 (app) variant gets two manifests: the plain one every running image stages, and one naming its deflate transfer for
+# LoRa (docs/contract/LORA_UPDATES.md section 6), published with the transfer.
 name: Signed release
 
 on:
@@ -71,6 +73,8 @@ jobs:
           merge-multiple: true
           path: images
       - name: Manifests, signed with key 1
+        # `manifests` writes <name>.manifest.txt per variant and <name>.deflate.manifest.txt per ESP32 variant, refusing a deflate
+        # transfer that does not inflate to its image; the loop signs every one; `index` writes the transfers beside them.
         run: |
           SEED="$HOME/.mecon-release/key-1.seed"
           KEY_ID=$(python3 tools/mecon_release_key.py public "$SEED" | awk '/^key_id/{print $2}')
@@ -101,7 +105,7 @@ jobs:
         with:
           python-version: '3.13'
       - run: pip install cryptography
-      - name: Every signature checks against the published keys
+      - name: Every signature checks against the published keys, and every deflate transfer inflates to its image's digest
         run: python3 tools/mecon_release_set.py verify signed
       - name: A draft pre-release; its notes are written by hand
         env:

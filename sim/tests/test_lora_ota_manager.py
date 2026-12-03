@@ -393,6 +393,76 @@ def test_a_reboot_mid_deflate_transfer_resumes_from_the_first_frame_of_the_piece
     assert m.confirm(timeout_s=30, poll_s=0.5)["state"] == "confirmed"
 
 
+# ---- which manifest the manager offers (section 6): a release has a raw and a deflate manifest per ESP32 variant
+
+
+def release_pair(d, img):
+    """A release's two manifests of one image, as .manifest.json objects: the raw one and the one that names its deflate transfer."""
+    raw = manifest_for(d, img)
+    deflate = manifest_for(d, img, image={"size": len(img), "sha256": hashlib.sha256(img).hexdigest(), "encoding": "deflate",
+                                          "transfer_size": len(bulk.deflate_transfer(img))})
+    return ({"manifest": raw, "manifest_sig": sign(RELEASE_SEED, raw)},
+            {"manifest": deflate, "manifest_sig": sign(RELEASE_SEED, deflate)})
+
+
+class OlderHello(lom.DirectControl):
+    """The target's own interface, with update.lora.deflate taken out of hello: a target running a release from before the
+    capability, which also refuses a manifest that names an encoding."""
+
+    def request(self, op, args=None, **kw):
+        r = super().request(op, args, **kw)
+        if op == "hello" and r.get("status") == "ok":
+            r["result"]["capabilities"] = [c for c in r["result"]["capabilities"] if c != lom.DEFLATE_CAPABILITY]
+        return r
+
+
+def offered(n, d, g, name, control, img, raw, deflate):
+    """Chooses as the manager's command line does, sends what it chose through to the confirmation; the manager."""
+    meta, transfer = lom.choose_manifest(lom.target_capabilities(control), raw, deflate)
+    m = lom.Manager(Tap(g.i, d.hello["node_key"], renew_s=1.0), control, img, meta["manifest"], meta["manifest_sig"], block=8,
+                    window_s=7200, now=Clock(), frame_ms=FRAME_MS, poll_s=0.5, answer_timeout_s=12.0, log=lambda s: None,
+                    transfer=transfer)
+    m.start()
+    assert d.i.request("update.status")["result"]["job"]["job"] == m.job
+    assert m.run() == "complete"
+    d2 = finish(n, m, img, UDev)
+    m.control = lom.DirectControl(d2.i, d2.hello["node_key"], None, prefix=name + "2")
+    assert m.confirm(timeout_s=30, poll_s=0.5)["state"] == "confirmed"
+    return m
+
+
+@pytest.mark.timescale(SCALE)
+def test_a_target_that_lists_the_deflate_capability_is_sent_the_deflate_manifest(ether, nodes):
+    img = deflate_image(20000)   # one piece, mostly back-references
+    n, d, g = pair(nodes, ether, "mm", 91)
+    raw, deflate = release_pair(d, img)
+    m = offered(n, d, g, "mm", lom.DirectControl(d.i, d.hello["node_key"], None, prefix="mm"), img, raw, deflate)
+    assert (m.encoding, m.text) == ("deflate", deflate["manifest"]) and len(m.payload) < len(img) // 4
+
+
+@pytest.mark.timescale(SCALE)
+def test_a_target_that_does_not_list_it_is_sent_the_raw_manifest(ether, nodes):
+    img = image(1200)
+    n, d, g = pair(nodes, ether, "mn", 92)
+    raw, deflate = release_pair(d, img)
+    m = offered(n, d, g, "mn", OlderHello(d.i, d.hello["node_key"], None, prefix="mn"), img, raw, deflate)
+    assert (m.encoding, m.text, m.payload) == ("raw", raw["manifest"], img)
+
+
+def test_a_build_without_the_lora_update_path_does_not_list_the_capability(nodes):
+    """UPD_NO_LORA stands for a build without the path (an nRF52 build): its hello, every page, does not name it, so a manager
+    never offers it a deflate manifest. The build with the path lists it once."""
+    off = nodes("companion_standalone_nolora", "mo", seed=93, rtc=RTC)
+    declare(off, OLD)
+    d = UDev(off.start())
+    caps = lom.target_capabilities(lom.DirectControl(d.i, d.hello["node_key"], None, prefix="mo"))
+    assert "update.offer" in caps and lom.DEFLATE_CAPABILITY not in caps, caps
+    on = nodes("companion_standalone", "mp", seed=94, rtc=RTC)
+    declare(on, OLD)
+    d = UDev(on.start())
+    assert lom.target_capabilities(lom.DirectControl(d.i, d.hello["node_key"], None, prefix="mp")).count(lom.DEFLATE_CAPABILITY) == 1
+
+
 def enrolled_pair(nodes, ether, name, seed):
     """An enrolled target at the fast setting, running OLD, and the gateway beside it. `u` serves the manifest's fields."""
     n = nodes("companion_standalone", name, seed=seed, rtc=RTC, ether_path=ether.path)
@@ -447,6 +517,8 @@ def test_the_manager_stages_offers_and_reads_the_job_over_the_radio_signed(ether
     signer = lom.Signer.public_test(job_base=10)
     gw = Tap(g.i, key, renew_s=1.0)
     control = lom.LoraControl(gw, key, signer, prefix="mg")
+    # hello read over the radio, every page: the capability is listed there too, though it names no operation
+    assert lom.DEFLATE_CAPABILITY in lom.target_capabilities(control)
     m, _, clock = manager(u, g, img, "mg", gw=gw, control=control, block=4)
     m.log = lambda s: clock.skip(10 ** 5) if s.startswith("block at 0 ") else None
     m.start()

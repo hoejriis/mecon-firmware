@@ -470,8 +470,9 @@ Status opHello(OpContext& c) {
   unsigned idx = 0;
   int next = -1;
   const bool lora = m->onLora();
-  auto add = [&](const char* cap) {
-    if (lora && !loraOpAllowed(cap)) return;   // an operation or stream this link does not carry is not offered on it
+  // `feature`: a capability that names no operation (UPD_LORA_DEFLATE_CAPABILITY), listed on every link.
+  auto add = [&](const char* cap, bool feature = false) {
+    if (lora && !feature && !loraOpAllowed(cap)) return;   // an operation or stream this link does not carry is not offered on it
     if (idx++ < (unsigned)from || next >= 0) return;
     if (w.size() + strlen(cap) + 3 > room) { next = (int)idx - 1; return; }
     w.str(cap);
@@ -488,6 +489,9 @@ Status opHello(OpContext& c) {
     add(cap);
   }
   for (size_t i = hello_first; i < sizeof(CAPABILITIES) / sizeof(CAPABILITIES[0]); i++) add(CAPABILITIES[i]);
+#ifdef UPD_LORA_DEFLATE_CAPABILITY
+  add(UPD_LORA_DEFLATE_CAPABILITY, true);   // takes a manifest that names a deflate transfer (LORA_UPDATES.md section 6)
+#endif
   w.endArray();
   if (next >= 0) { w.key("next"); w.num(next); }
   return ST_OK;

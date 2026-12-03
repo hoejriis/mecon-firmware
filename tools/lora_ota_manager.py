@@ -3,6 +3,9 @@
 
     lora_ota_manager.py --gateway /dev/ttyACM0 --node <target node key, 64 hex> --image app.bin --manifest app.manifest.json
                         [--transfer app.deflate]   the deflate transfer a manifest with image.encoding "deflate" names
+    lora_ota_manager.py ... --deflate-manifest app.deflate.manifest.json --transfer app.deflate
+                                              a release's two manifests: the deflate one if the target's hello lists
+                                              update.lora.deflate, the raw --manifest otherwise
     lora_ota_manager.py ... --resume          the same manifest offered again with a later window
     lora_ota_manager.py ... --cancel          end the job and erase the target's slot
     lora_ota_manager.py vectors > test/fixtures/lora_updates_v1.json     write the fixtures
@@ -15,6 +18,9 @@ It talks to a Companion over USB (Companion frames, tools/mecon_iface.py), which
 same-manifest re-offer, reads progress with a signed `job.get` and confirms. A manifest whose image.encoding is "deflate" is
 sent as its deflate transfer (section 6): the file given with --transfer, or else the transfer this tool makes from the image,
 which has to come out at the manifest's transfer_size; either way it is inflated and checked against the image first.
+Given a release's deflate manifest as well (--deflate-manifest), it reads the target's hello, every page, and sends the deflate
+one only to a target that lists the capability update.lora.deflate; a target without it gets the raw manifest, which every
+release image stages.
 
 The gateway is trusted on its cable and is not signed to. The target's requests are signed with the member key in
 `--key` (a JSON file {"seed_hex", "issuer", "deployment_id", "authority_revision"}; the public test key by default,
@@ -45,6 +51,10 @@ BLOCK_MAX = 8
 EU_NARROW_FRAME_MS = 1460  # section 9: a full bulk frame at EU Narrow, computed
 TEST_FIXTURE = os.path.join(ROOT, "test", "fixtures", "deployment_authority_public_v1.json")
 SIGN_PREFIX = b"MECON-DEVMSG-v1\x00iface\x00"
+# What hello lists on a build that takes a manifest naming a deflate transfer (src/helpers/updates/UpdFeatures.h). A build
+# before it refuses such a manifest at staging (bad-manifest), so it is offered the raw one.
+DEFLATE_CAPABILITY = "update.lora.deflate"
+HELLO_PAGES_MAX = 16
 
 
 class ManagerError(Exception):
@@ -288,6 +298,37 @@ def transfer_of(manifest_text, image, transfer=None):
     if out != image:
         raise ManagerError("the deflate transfer does not inflate to the image")
     return enc, data
+
+
+def target_capabilities(control):
+    """Every capability the target's hello lists, page by page (DEVICE_INTERFACE: `cursor` in, `next` out). Over LoRa the
+    list is paged at about 700 bytes, and update.lora.deflate comes after the operations."""
+    caps, cursor = [], 0
+    for _ in range(HELLO_PAGES_MAX):
+        r = control.request("hello", {"cursor": cursor} if cursor else None, read=True)
+        if r.get("status") != "ok":
+            raise Refused("hello", r)
+        res = r.get("result") or {}
+        caps += res.get("capabilities") or []
+        if "next" not in res:
+            return caps
+        if not isinstance(res["next"], int) or res["next"] <= cursor:
+            raise ManagerError("hello's next page does not move on: %r after %r" % (res["next"], cursor))
+        cursor = res["next"]
+    raise ManagerError("hello lists more than %d pages" % HELLO_PAGES_MAX)
+
+
+def choose_manifest(capabilities, raw, deflate, transfer=None):
+    """(the release's .manifest.json to send, the transfer to send with it): the deflate manifest and its transfer only to a
+    target whose hello lists update.lora.deflate, the raw manifest otherwise. `raw` and `deflate` are the release's
+    {manifest, manifest_sig} objects; `deflate` may be None (a release without one)."""
+    if json.loads(raw["manifest"])["image"].get("encoding", "raw") != "raw":
+        raise ManagerError("the raw manifest names a deflate transfer: a target without %s refuses it" % DEFLATE_CAPABILITY)
+    if deflate is not None and json.loads(deflate["manifest"])["image"].get("encoding") != "deflate":
+        raise ManagerError("the deflate manifest names no deflate transfer")
+    if deflate is not None and DEFLATE_CAPABILITY in capabilities:
+        return deflate, transfer
+    return raw, None
 
 
 class Manager:
@@ -675,6 +716,8 @@ def main(argv):
     ap.add_argument("--node", required=True, help="the target's node key, 64 hex")
     ap.add_argument("--image", required=True, help="the release image")
     ap.add_argument("--manifest", required=True, help="the signed manifest, as the release's .manifest.json: {manifest, manifest_sig}")
+    ap.add_argument("--deflate-manifest", help="the release's deflate manifest (.deflate.manifest.json), sent instead of --manifest "
+                    "to a target whose hello lists " + DEFLATE_CAPABILITY)
     ap.add_argument("--transfer", help="the deflate transfer of a manifest whose image.encoding is deflate (default: made from the image)")
     ap.add_argument("--key", help="signing key file (JSON: seed_hex, issuer, deployment_id, authority_revision); default: the public test key")
     ap.add_argument("--block", type=int, default=BLOCK_MAX, help="frames per block, 1 to 8 (default 8)")
@@ -700,6 +743,12 @@ def main(argv):
         if signer is None:
             sys.exit("the radio carries signed requests only")
         control = LoraControl(gw, a.node, signer)
+    if a.deflate_manifest:
+        caps = target_capabilities(control)
+        meta, transfer = choose_manifest(caps, meta, json.load(open(a.deflate_manifest)), transfer)
+        listed = DEFLATE_CAPABILITY in caps
+        print("the target %s %s: the %s manifest" % ("lists" if listed else "does not list", DEFLATE_CAPABILITY,
+                                                     "deflate" if listed else "raw"), flush=True)
     m = Manager(gw, control, image, meta["manifest"], meta["manifest_sig"], block=a.block, window_s=int(a.window_hours * 3600),
                 frame_ms=a.frame_ms, log=lambda s: print(s, flush=True), transfer=transfer)
     try:

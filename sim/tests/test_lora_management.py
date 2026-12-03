@@ -158,6 +158,8 @@ def test_hello_over_lora_offers_only_what_this_link_carries(ether, nodes):
             break
     assert cursor is None, "the pages end"
     assert "config.apply" in caps and "identity.rotate" not in caps and not [c for c in caps if c.startswith("stream.")], caps
+    # not an operation but what the target takes: a manager offering an update over LoRa reads it here
+    assert "update.lora.deflate" in caps and "update.chunk" not in caps, caps
 
 
 def test_a_native_login_on_the_same_datagram_type_still_works(ether, nodes):
