@@ -87,8 +87,9 @@ public:
   // draw text with ellipsis if it exceeds max_width
   virtual void drawTextEllipsized(int x, int y, int max_width, const char* str) {
     char temp_str[256];  // reasonable buffer size
+    const size_t room = sizeof(temp_str) - 5;   // leaves room for the longest ellipsis, "... ", and the NUL
     size_t len = strlen(str);
-    if (len >= sizeof(temp_str)) len = sizeof(temp_str) - 1;
+    if (len > room) len = room;
     memcpy(temp_str, str, len);
     temp_str[len] = 0;
     
@@ -110,13 +111,15 @@ public:
       ellipsis = "...";   // fixed-width fonts: no space
     }
     
-    int ellipsis_width = getTextWidth(ellipsis);
-    int str_len = strlen(temp_str);
-    
-    while (str_len > 0 && getTextWidth(temp_str) > max_width - ellipsis_width) {
-      temp_str[--str_len] = 0;
+    // Cut until the text with its ellipsis fits on the row: what is printed is measured, so a line drawn here never
+    // runs past max_width (and so never wraps onto the next row).
+    const size_t ellipsis_len = strlen(ellipsis);
+    size_t cut = len;
+    for (;;) {
+      memcpy(temp_str + cut, ellipsis, ellipsis_len + 1);
+      if (cut == 0 || getTextWidth(temp_str) <= max_width) break;
+      cut--;
     }
-    strcat(temp_str, ellipsis);
     
     setCursor(x, y);
     print(temp_str);

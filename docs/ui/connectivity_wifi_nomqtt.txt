@@ -3,7 +3,7 @@
 |ExampleNode          |
 |                     |
 |Mode: Wi-Fi, Normal  |
-|Wi-Fi p0 ExNet -61dBm|
+|ExNet                |
 |IP: 192.0.2.10       |
 |MQTT: no profile     |
 |  to BLE: long press |
