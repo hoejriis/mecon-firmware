@@ -10,3 +10,10 @@
 #if !defined(UPD_LORA) && !defined(UPD_NO_LORA) && (defined(ESP_PLATFORM) || defined(SIM_FREE_HEAP))
 #define UPD_LORA 1
 #endif
+
+// The capability `hello` lists on a build that takes a deflate transfer over LoRa (docs/contract/LORA_UPDATES.md section 6): a
+// manager offers a manifest that names `image.encoding` "deflate" only to a target that lists it. It names no operation, so
+// hello lists it on every link, LoRa included.
+#ifdef UPD_LORA
+#define UPD_LORA_DEFLATE_CAPABILITY "update.lora.deflate"
+#endif

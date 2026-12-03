@@ -469,3 +469,52 @@ def test_the_manager_sends_the_transfer_a_manifest_names_and_checks_it_against_t
     m.keys, m.job_no = bulk.keys(b"k" * 16), 7
     assert bulk.check_frame(m.keys, 7, len(tr), m._frame(1)) == ("ok", 1, tr[bulk.BULK_DATA:2 * bulk.BULK_DATA]), \
         "frames carry the transfer's bytes, never the image's"
+
+
+class HelloPages:
+    """A target's hello, paged as DEVICE_INTERFACE says: `cursor` in, `next` out, `per` names a page."""
+
+    def __init__(self, caps, per=4):
+        self.caps, self.per, self.asked = caps, per, []
+
+    def request(self, op, args=None, **kw):
+        assert op == "hello" and kw.get("read") is True, "hello is a plain read"
+        cursor = (args or {}).get("cursor", 0)
+        self.asked.append(cursor)
+        page = {"capabilities": self.caps[cursor:cursor + self.per]}
+        if cursor + self.per < len(self.caps):
+            page["next"] = cursor + self.per
+        return {"status": "ok", "result": page}
+
+
+RAW = {"manifest": '{"image":{"size":1,"sha256":"aa"}}', "manifest_sig": "raw"}
+DEFLATE = {"manifest": '{"image":{"size":1,"sha256":"aa","encoding":"deflate","transfer_size":1}}', "manifest_sig": "deflate"}
+
+
+def test_the_manager_reads_every_page_of_hello_and_offers_deflate_only_to_a_target_that_lists_it():
+    ops = ["hello", "status.get", "update.manifest", "update.manifest.part", "update.offer", "update.status", "job.get"]
+    t = HelloPages(ops + [lom.DEFLATE_CAPABILITY])
+    caps = lom.target_capabilities(t)
+    assert t.asked == [0, 4] and caps[-1] == lom.DEFLATE_CAPABILITY, "the capability comes after the operations, on a later page"
+    assert lom.choose_manifest(caps, RAW, DEFLATE, b"transfer") == (DEFLATE, b"transfer")
+    older = lom.target_capabilities(HelloPages(ops))
+    assert lom.choose_manifest(older, RAW, DEFLATE, b"transfer") == (RAW, None), "a target from before gets the raw manifest"
+    assert lom.choose_manifest(caps, RAW, None, None) == (RAW, None), "a release without a deflate manifest"
+    with pytest.raises(lom.ManagerError, match="raw manifest names a deflate"):
+        lom.choose_manifest(older, DEFLATE, DEFLATE, None)   # the two given the wrong way round
+    with pytest.raises(lom.ManagerError, match="names no deflate"):
+        lom.choose_manifest(caps, RAW, RAW, None)
+
+
+def test_a_hello_whose_pages_do_not_move_on_or_that_refuses_stops_the_manager():
+    class Stuck(HelloPages):
+        def request(self, op, args=None, **kw):
+            return {"status": "ok", "result": {"capabilities": ["hello"], "next": 0}}
+
+    class Refusing(HelloPages):
+        def request(self, op, args=None, **kw):
+            return {"status": "refused", "error": "busy"}
+    with pytest.raises(lom.ManagerError, match="does not move on"):
+        lom.target_capabilities(Stuck([]))
+    with pytest.raises(lom.Refused):
+        lom.target_capabilities(Refusing([]))

@@ -171,6 +171,19 @@ The image travels as raw bytes, never as base64 or JSON, because on LoRa every b
     inflates to more or fewer bytes than it holds, a byte after a piece's stream is not zero, a frame follows the last piece,
     or the last frame leaves the image short. A stream that inflates to another image of the right size is the digest's to
     refuse (`digest-mismatch`, UPDATES section 7).
+  - **Which targets take it.** A build that takes a deflate transfer lists `update.lora.deflate` among `hello`'s capabilities.
+    It names no operation, so `hello` lists it on every link, LoRa included (on LoRa the list is paged at about 700 bytes and
+    it comes after the operations). A manager offers a manifest that names `"deflate"` only to a target that lists it, and
+    the raw manifest to any other: a target that does not list it may refuse the deflate one at staging (`bad-manifest`).
+    A build without the LoRa path (section 8) does not list it. *(On `main`, not yet in a release.)*
+  - **In a release.** The raw manifest of each variant stays as it is, so every running image can stage it. Each ESP32
+    variant (kind `app`) also gets a second signed manifest, `<variant>-<version>.deflate.manifest.json`, which is the raw
+    one with `image.encoding` `"deflate"` and `image.transfer_size` added and nothing else changed, and the transfer itself,
+    `<variant>-<version>.deflate`. The update set's index lists both in the variant's entry (UPDATES section 3.1). The
+    release workflow makes the transfer with `tools/mecon_release_set.py` (zlib, through `tools/mecon_lora_bulk.py`) and
+    refuses the release unless it inflates, as a target checks it, to the image's digest; the hosted check before the
+    draft release is made checks it again from the published files. An nRF52 variant has neither. *(From the first release
+    after this change.)*
 
 ## 7. Pause, resume, deadlines
 
@@ -261,7 +274,9 @@ So that the firmware can be built and proven without either Backend (*since v0.3
 - `tools/lora_ota_manager.py`: a standalone manager that stages, offers, sends blocks through a USB-attached Companion,
   resumes and confirms, with the public test keys; for a manifest that names deflate it sends the transfer given with
   `--transfer`, or one it makes from the image with `tools/mecon_lora_bulk.py` (zlib), and either way inflates it and checks it
-  against the image and `transfer_size` first;
+  against the image and `transfer_size` first; given a release's deflate manifest as well (`--deflate-manifest`), it reads
+  every page of the target's `hello` and sends the deflate manifest only if the target lists `update.lora.deflate`, the raw
+  one otherwise;
 - signed fixtures for the offer, the manifest parts, the bulk tag, a block answer that arrives after the next block
   has started (a stale `base`), a pause followed by a resume, a captured block answer replayed at the target as a bulk
   frame (dropped), a bulk frame offered to the manager as an answer (dropped), and frames of a wrong length, short and
@@ -275,20 +290,26 @@ So that the firmware can be built and proven without either Backend (*since v0.3
   in `sim/mutants/425_lora_ota_manager.sh`; the same for a deflate transfer (loss and reordering, a pause and a resume, a
   reboot), and the target's side of one (`sim/tests/test_update_lora_deflate.py`: a corrupt stream, a transfer that inflates
   to another image, a pause, a reboot in a piece, the manifest's fields, a push of a deflate manifest), with mutants of the
-  inflater, the kept piece and the manager in `sim/mutants/430_lora_deflate.sh`. The simulator's standalone Companion also has a test-only operation, for tests that need no radio,
+  inflater, the kept piece and the manager in `sim/mutants/430_lora_deflate.sh`; the manager's choice both ways (a target that
+  lists `update.lora.deflate` is sent the deflate manifest, one whose `hello` does not list it the raw one, and a build without
+  the path does not list it), the capability read over the radio, and the release tool's deflate manifest and transfer
+  (`tools/tests/test_mecon_release_set.py`), with their mutants in `sim/mutants/435_lora_deflate_release.sh`. The simulator's standalone Companion also has a test-only operation, for tests that need no radio,
   `update.lora.frame {"frame": <hex>}`, that hands the target one bulk frame and returns the block answer it gave, if any;
   firmware builds do not have it.
 
 ### Using the manager
 
     tools/lora_ota_manager.py --gateway <port of the Companion that relays> --node <target node key, 64 hex> \
-        --image <release image> --manifest <release .manifest.json> [--transfer <deflate transfer>] \
+        --image <release image> --manifest <release .manifest.json> \
+        [--deflate-manifest <release .deflate.manifest.json> --transfer <release .deflate>] \
         [--key <member key file>] [--block 8] \
         [--window-hours 8] [--frame-ms 1460] [--target-port <the target's own port>] [--unsigned]
     tools/lora_ota_manager.py ... --resume     # the same manifest again with a new window, after a pause or a reboot
     tools/lora_ota_manager.py ... --cancel     # ends the job and erases the target's slot
 
-It stages the manifest in parts, offers (the window is `--window-hours` from now, at most 12), sends blocks as the gateway's
+With `--deflate-manifest` it first reads the target's `hello`, every page, and says which manifest it sends: the deflate one
+with its `--transfer` if the target lists `update.lora.deflate`, else the raw `--manifest`; a resume chooses the same way, so
+it names the same manifest. It stages the manifest in parts, offers (the window is `--window-hours` from now, at most 12), sends blocks as the gateway's
 `bulk_budget_ms` allows (`--frame-ms` is the airtime of one full frame at the radio setting, 1,460 by default for EU Narrow), prints one line
 per block, stops at the window's end (exit status 3, the job paused) and, when the last block is whole, waits for the target to
 verify, activate and attest, then confirms. `--key` is a JSON file `{"seed_hex", "issuer", "deployment_id",
@@ -319,9 +340,10 @@ A Backend implements the manager side of sections 3 to 7 against the same fixtur
 9. ~~The 80% bulk ceiling of the duty window.~~ Built at 80%, in the gateway; whether it is the right figure waits for the bench.
 10. The `fast` preset's parameters: SF7 at 250 kHz or at 125 kHz (section 9), chosen on a bench measurement of
     airtime and loss beside the public preset's traffic.
-11. ~~The deflate transfer's format and how it resumes.~~ Built on `main` (sections 6 and 7): 64 KB pieces, each its own raw
-    deflate stream with a 4 KB window, starting on a frame, so a resume starts again at a piece. Open: publishing it. A
-    running image that predates `image.encoding` refuses a manifest that carries it, so a release would publish a second
-    signed manifest per ESP32 variant for LoRa beside the one it has, with the transfer as an asset and both in the update
-    set's index (UPDATES section 3.1); a manager would offer the deflate one only to a target that stages it. The release
-    workflow publishes raw manifests only.
+11. ~~The deflate transfer's format, how it resumes, and how a release publishes it.~~ Built on `main` (sections 6 and 7):
+    64 KB pieces, each its own raw deflate stream with a 4 KB window, starting on a frame, so a resume starts again at a
+    piece. A running image that predates `image.encoding` refuses a manifest that carries it, so a release keeps its raw
+    manifest per variant and adds a second signed manifest per ESP32 variant that names the deflate transfer, with the
+    transfer as an asset and both in the update set's index (section 6, "In a release"; UPDATES section 3.1). A build that
+    takes it lists `update.lora.deflate` in `hello`, and a manager offers the deflate manifest only to a target that lists it.
+    Not yet shown: a release signed this way on the signing runner, and the transfer on real radios.
