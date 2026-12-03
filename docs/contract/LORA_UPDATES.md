@@ -334,7 +334,7 @@ A Backend implements the manager side of sections 3 to 7 against the same fixtur
 **Engineering, to settle before building:**
 6. ~~`frame_bytes` and the bulk header; whether a block answer fits one reply frame.~~ Settled 2026-11-24 (section 6):
    115 bytes of image per frame in the request datagram's 132; a 22-byte binary block answer in one reply frame.
-7. ~~Durable progress on ESP32 (the slot plus `next`) against its flash wear~~ Settled: `next` is kept every 64 frames and at a pause, and a resume rewrites identical bytes. The nRF52 apply step stays open.
+7. ~~Durable progress on ESP32 (the slot plus `next`) against its flash wear~~ Settled: `next` is kept every 64 frames and at a pause, and a resume rewrites identical bytes. The nRF52 apply step is designed below ("The nRF52 apply loader").
 8. Page-level deltas against the full deflated image: benchmark on real release pairs before choosing. Deltas tie a
    transfer to one exact base version.
 9. ~~The 80% bulk ceiling of the duty window.~~ Built at 80%, in the gateway; whether it is the right figure waits for the bench.
@@ -347,3 +347,62 @@ A Backend implements the manager side of sections 3 to 7 against the same fixtur
     transfer as an asset and both in the update set's index (section 6, "In a release"; UPDATES section 3.1). A build that
     takes it lists `update.lora.deflate` in `hello`, and a manager offers the deflate manifest only to a target that lists it.
     Not yet shown: a release signed this way on the signing runner, and the transfer on real radios.
+
+### The nRF52 apply loader
+
+> **Status: designed, and its logic built and tested on the host only (`src/helpers/updates/UpdLoader.h`); not yet in any
+> build, and nothing here has run on a board.** Section 8's table and the nRF52 builds are unchanged until it ships.
+
+**Decided by the maintainer (2026-12-03):**
+- **The SenseCAP T1000-E** has no LoRa updates, in any role: it has no external flash, and too little internal room for a
+  second image.
+- **The Wio Tracker L1 Companion** has no LoRa updates: its QSPI flash holds the Companion's data.
+- **The Wio Tracker L1 Repeater and Room server** apply through a loader: a small permanent program at the base of the
+  application region, which the stock bootloader starts as the application, with the main image linked above it. The
+  image is staged, and the running image backed up, in the board's QSPI flash. The bootloader is not changed, and USB
+  recovery stays as it is.
+- **Installing the loader** takes one USB serial DFU per board, as part of its first flash with a firmware that has it.
+  The first apply cannot come over LoRa.
+
+**The record.** One 4 KB page of internal flash outside every file system, in the range the bootloader keeps across a
+DFU, written only by appending: each field is written once between two erases, a 32-bit word at a time where it can.
+
+| Offset | Field | Written by |
+|---|---|---|
+| 0 | header: magic, image length, page size, SHA-256 of the staged image, CRC-32 | the running image, when it arms |
+| 64 | marks: refused, programmed, verified, confirmed, deadline, reverting, reverted (one word each) | the loader; confirmed and deadline by the new image |
+| 128 | backup digest: SHA-256 of main's pages as backed up, magic, CRC-32 | the loader, once the backup reads back equal |
+| 192 | boot words, one per trial boot | the loader |
+| 256 | three progress tables (backup, program, revert), one word per page | the loader, after each page |
+
+The state is derived from which fields are set, and the page is read fail-closed. An erased page means nothing is armed.
+A header that does not check, a word that is neither erased nor its own value, a table with a gap, or a combination no
+sequence of steps writes, is corrupt: a torn arm, another firmware's data and a half-erased page all read so. A corrupt
+record never starts a copy; the loader starts main and leaves every region alone.
+
+**The steps.** At every reset the loader reads the record and goes on from the state it finds:
+
+| State | What the loader does |
+|---|---|
+| nothing armed, corrupt, refused, confirmed, reverted | starts main; copies nothing |
+| armed | re-hashes the stage against the record; a mismatch, an unreadable stage, or an image larger than the regions is refused before anything is written |
+| backing up | copies main's pages that the image covers into the backup, page by page; once all are copied, the backup must read back equal to main, or the apply is refused with main untouched |
+| programming | copies the stage into main, page by page; an unreadable stage page starts the revert |
+| verifying | checks main's SHA-256 against the record; a mismatch starts the revert |
+| trial | after 3 boots without a confirm, or once the trial's deadline is signalled, starts the revert; otherwise counts a boot and starts the new image |
+| reverting | copies the backup into main, page by page, then checks main against the backup digest; an unreadable backup page stops the loader before that page of main is erased, and the next reset tries again |
+
+Each page copy reads the source page, erases the target page, programs it whole in one write, then sets the page's
+progress word. The image's ragged last page is padded with 0xFF after its length. A power cut at any point leaves either
+a step not yet recorded, which is done again at the next reset, or a torn header or digest, which reads as corrupt before
+main has been written. A revert leaves main byte-identical to what it was before the apply.
+
+**Confirm and the floor.** The new image confirms by setting the confirmed mark, raises the security floor (UPDATES
+section 4) to its own version, then erases the record. On this path the floor rises only after the confirm, never on
+trial: the loader's logic answers whether the floor may rise now, and answers yes only once the record says confirmed,
+or when nothing is armed.
+
+**Shown on the host:** a power cut before, during and after every write and erase of an apply, and two cuts in one
+apply, each followed by resets until the board is steady, ends with the new image confirmed when it confirms, the old
+image byte-identical when it never confirms, and main untouched when the stage is bad or the record is corrupt.
+**Not yet shown:** a QSPI stage writer, the loader as a program, the relinked layout, and any of it on a board.
