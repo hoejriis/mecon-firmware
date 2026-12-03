@@ -946,30 +946,33 @@ TEST(Discovery, OnlyTheRequestTypeIsADiscoveryRequest) {
 }
 
 TEST(Discovery, OpenToTheCableAndAPairedPhoneInNormalOnly) {
-  EXPECT_TRUE(discoveryOpen(enrolledCtx(T_USB, A_CABLE, 0), 0x81));
-  EXPECT_TRUE(discoveryOpen(enrolledCtx(T_BLE, A_PAIRED_PIN, 0), 0x80));
-  EXPECT_FALSE(discoveryOpen(enrolledCtx(T_USB, A_CABLE, 0), 0x90)) << "a response is not a request";
-  EXPECT_FALSE(discoveryOpen(enrolledCtx(T_BLE, A_PAIRED_PIN, 0), 0xA0));
-  EXPECT_FALSE(discoveryOpen(enrolledCtx(T_BLE, A_PAIRED_PIN, 0), 0x00));
+  EXPECT_TRUE(discoveryOpen(enrolledCtx(T_USB, A_CABLE, 0), 0x81, true));
+  EXPECT_TRUE(discoveryOpen(enrolledCtx(T_BLE, A_PAIRED_PIN, 0), 0x80, true));
+  EXPECT_FALSE(discoveryOpen(enrolledCtx(T_USB, A_CABLE, 0), 0x90, true)) << "a response is not a request";
+  EXPECT_FALSE(discoveryOpen(enrolledCtx(T_BLE, A_PAIRED_PIN, 0), 0xA0, true));
+  EXPECT_FALSE(discoveryOpen(enrolledCtx(T_BLE, A_PAIRED_PIN, 0), 0x00, true));
   // every other caller
-  EXPECT_FALSE(discoveryOpen(enrolledCtx(T_TCP, A_NONE, 0), 0x80)) << "the Wi-Fi / Ethernet TCP port";
-  EXPECT_FALSE(discoveryOpen(enrolledCtx(T_BLE, A_PAIRED_DEFAULT_PIN, 0), 0x80)) << "a default PIN authenticates nobody";
-  EXPECT_FALSE(discoveryOpen(enrolledCtx(T_MQTT, A_TLS_VERIFIED, 0), 0x80));
-  EXPECT_FALSE(discoveryOpen(enrolledCtx(T_MQTT, A_TLS_UNVERIFIED, 0), 0x80));
-  EXPECT_FALSE(discoveryOpen(enrolledCtx(T_LORA, A_ADMIN, 0), 0x80));
-  EXPECT_FALSE(discoveryOpen(enrolledCtx(T_LORA, A_CONTACT_FLAG, 0), 0x80));
-  EXPECT_FALSE(discoveryOpen(enrolledCtx(T_NETCON, A_NETCON_ADMIN, 0), 0x80)) << "the Ethernet console";
-  EXPECT_FALSE(discoveryOpen(enrolledCtx(T_NETCON, A_NONE, 0), 0x80));
-  EXPECT_FALSE(discoveryOpen(enrolledCtx(T_BUTTON, A_BUTTON, 0), 0x80));
-  EXPECT_FALSE(discoveryOpen(enrolledCtx(T_NONE, A_NONE, 0), 0x80));
+  EXPECT_FALSE(discoveryOpen(enrolledCtx(T_TCP, A_NONE, 0), 0x80, true)) << "the Wi-Fi / Ethernet TCP port";
+  EXPECT_FALSE(discoveryOpen(enrolledCtx(T_BLE, A_PAIRED_DEFAULT_PIN, 0), 0x80, true)) << "a default PIN authenticates nobody";
+  EXPECT_FALSE(discoveryOpen(enrolledCtx(T_MQTT, A_TLS_VERIFIED, 0), 0x80, true));
+  EXPECT_FALSE(discoveryOpen(enrolledCtx(T_MQTT, A_TLS_UNVERIFIED, 0), 0x80, true));
+  EXPECT_FALSE(discoveryOpen(enrolledCtx(T_LORA, A_ADMIN, 0), 0x80, true));
+  EXPECT_FALSE(discoveryOpen(enrolledCtx(T_LORA, A_CONTACT_FLAG, 0), 0x80, true));
+  EXPECT_FALSE(discoveryOpen(enrolledCtx(T_NETCON, A_NETCON_ADMIN, 0), 0x80, true)) << "the Ethernet console";
+  EXPECT_FALSE(discoveryOpen(enrolledCtx(T_NETCON, A_NONE, 0), 0x80, true));
+  EXPECT_FALSE(discoveryOpen(enrolledCtx(T_BUTTON, A_BUTTON, 0), 0x80, true));
+  EXPECT_FALSE(discoveryOpen(enrolledCtx(T_NONE, A_NONE, 0), 0x80, true));
   Context liar(T_USB, A_CABLE, 0);
   liar.remote = true;                                                       // inconsistent: the untrusted row
-  EXPECT_FALSE(discoveryOpen(liar, 0x80));
-  EXPECT_FALSE(discoveryOpen(enrolledCtx(T_BLE, A_CABLE, 0), 0x80)) << "an authentication that is not BLE's";
+  EXPECT_FALSE(discoveryOpen(liar, 0x80, true));
+  EXPECT_FALSE(discoveryOpen(enrolledCtx(T_BLE, A_CABLE, 0), 0x80, true)) << "an authentication that is not BLE's";
   // Hardened keeps the enrolled table
-  EXPECT_FALSE(discoveryOpen(enrolledCtx(T_USB, A_CABLE, 1), 0x80));
-  EXPECT_FALSE(discoveryOpen(enrolledCtx(T_BLE, A_PAIRED_PIN, 1), 0x80));
-  EXPECT_FALSE(discoveryOpen(enrolledCtx(T_BLE, A_PAIRED_PIN, 7), 0x80)) << "any posture but Normal counts as Hardened";
+  EXPECT_FALSE(discoveryOpen(enrolledCtx(T_USB, A_CABLE, 1), 0x80, true));
+  EXPECT_FALSE(discoveryOpen(enrolledCtx(T_BLE, A_PAIRED_PIN, 1), 0x80, true));
+  EXPECT_FALSE(discoveryOpen(enrolledCtx(T_BLE, A_PAIRED_PIN, 7), 0x80, true)) << "any posture but Normal counts as Hardened";
+  // a corrupt record keeps its own column: no discovery, from the cable or a paired phone
+  EXPECT_FALSE(discoveryOpen(enrolledCtx(T_BLE, A_PAIRED_PIN, 0), 0x80, false));
+  EXPECT_FALSE(discoveryOpen(enrolledCtx(T_USB, A_CABLE, 0), 0x81, false));
   // and without the exception, the same frame is refused once enrolled: the exception is the only way through
   EXPECT_FALSE(decide(enrolledCtx(T_BLE, A_PAIRED_PIN, 0), C_WRITE).allow);
 }

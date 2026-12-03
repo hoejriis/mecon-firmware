@@ -4,7 +4,7 @@
 caller is refused it. A node-discovery request (control type 0x80 in the upper four bits; what the app's "Discover
 Repeaters" and "Discover Sensors" send) stays open to the cable and to a phone paired with the device's own PIN, in Normal
 posture, at most one per 10 seconds (`ERR_CODE_BAD_STATE`, 4, when sooner). Every other control type, every other
-transport and Hardened answer `ERR_CODE_NOT_PERMITTED` (7) as before.
+transport, Hardened and a corrupt record answer `ERR_CODE_NOT_PERMITTED` (7) as before.
 
 The Companion TCP port has no enrolled simulated build (the standalone build's TCP side is inert), and native frames do not
 travel over MQTT at all: those callers are covered by the native tests of Cli::discoveryOpen and, for the TCP port of a
@@ -13,6 +13,7 @@ here end to end.
 
 What this does not show: the real BLE stack and a phone running the app. That needs a board and a phone.
 """
+import os
 import struct
 import time
 
@@ -148,3 +149,21 @@ def test_a_device_with_no_record_is_unchanged(nodes):
     b = phone(n)
     assert ok(b.request(discover())), "no record: a paired phone may, in Hardened too, as before"
     assert ok(b.request(bytes([CMD_SEND_CONTROL_DATA, 0x90, 0]) + struct.pack("<I", 7))), "and any control type"
+
+
+def test_a_corrupt_record_keeps_discovery_refused(nodes):
+    """A corrupt record keeps its own column (AUTHORITY.md section 9): a paired phone reads only, the cable identifies the
+    device and may reset the record. Neither sends a discovery request."""
+    n, d = boot(nodes, "dk", PIN, seed=38)
+    assert ok(d.c.request(discover())), "intact: the cable may"
+    n.stop()
+    for f in ("mecon_dep_a", "mecon_dep_b"):
+        p = os.path.join(n.dir, f)
+        if os.path.exists(p):
+            open(p, "wb").write(b"\x00garbage")
+    n.start()
+    d.attach()
+    assert d.i.request("deployment.get")["result"] == {"state": "corrupt"}
+    b = phone(n)
+    assert refused(b.request(discover())), "corrupt record: a paired phone reads only"
+    assert refused(d.c.request(discover())), "corrupt record: the cable identifies and resets, nothing more"

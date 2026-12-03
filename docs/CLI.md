@@ -55,6 +55,7 @@ The app's "Discover Repeaters" and "Discover Sensors" send `CMD_SEND_CONTROL_DAT
 - **Who:** the cable, and a phone paired with a PIN of the device's own. The Companion TCP port (Wi-Fi, Ethernet) and BLE with a default PIN are refused with `ERR_CODE_NOT_PERMITTED` (7) and an `app-frame` audit entry, as before. MQTT, LoRa and the Ethernet console carry no Companion frames; the rule refuses them too.
 - **What:** only the discovery request. A discovery response (`0x90`) and every other control type keep the gate and are refused with 7.
 - **Posture:** Normal only. In Hardened the enrolled table holds: the request is refused with 7, from a paired phone and from the cable alike.
+- **Record:** an intact one. While the record is corrupt the request is refused with 7, from a paired phone and from the cable alike, as that column of the table in the [Management authority contract](contract/AUTHORITY.md) section 9 gives them nothing beyond reads, identification and `deployment.reset`.
 - **How often:** at most one every 10 seconds, counted per device, not per link. A request sooner than that is answered `ERR_CODE_BAD_STATE` (4) and not sent. Each one that is sent goes through the radio's duty-cycle budget like any other transmission.
 
 ## The table

@@ -1592,11 +1592,11 @@ void MyMesh::handleCmdFrame(size_t len) {
     fctx.enrolled = _iface.enrolled();
     // A command line has its own gate, with the unlock and a reason in words: a locked cable is decided there, not here.
     if (frame == Cli::FR_CLI) fctx.unlocked = true;
-    // One raw transmission stays open once enrolled: a node-discovery request from the cable or a paired phone, in Normal
-    // (Cli::discoveryOpen, docs/CLI.md), at most one per Cli::DiscoverySpacing::MIN_MS. A device with no record decides it
-    // by the table, as any write frame.
+    // One raw transmission stays open once enrolled: a node-discovery request from the cable or a paired phone, in Normal,
+    // with an intact record (Cli::discoveryOpen, docs/CLI.md), at most one per Cli::DiscoverySpacing::MIN_MS. A device with
+    // no record decides it by the table, as any write frame.
     if (frame == Cli::FR_APP_WRITE && fctx.enrolled && cmd_frame[0] == CMD_SEND_CONTROL_DATA && len >= 2 &&
-        Cli::discoveryOpen(fctx, cmd_frame[1])) {
+        Cli::discoveryOpen(fctx, cmd_frame[1], _iface.authState().state() == Dep::LS_OK)) {
       if (!_discovery_spacing.take(millis())) {
         writeErrFrame(ERR_CODE_BAD_STATE);   // too soon after the last one
         return;

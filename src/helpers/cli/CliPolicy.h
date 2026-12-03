@@ -274,10 +274,11 @@ inline bool isDiscoveryRequest(uint8_t ctl_type) { return (ctl_type & 0xF0) == C
 
 // Whether a discovery request with this first payload byte is open to this caller once the device is enrolled: only the
 // cable or a phone paired with a PIN of the device's own (never the TCP port, a default-PIN phone, MQTT, LoRa or the
-// Ethernet console, all of which resolve to other rows), and only in Normal posture. Hardened keeps the enrolled table:
-// no unsigned transmission beyond messaging.
-inline bool discoveryOpen(const Context& c, uint8_t ctl_type) {
-  if (!isDiscoveryRequest(ctl_type) || c.posture != 0) return false;
+// Ethernet console, all of which resolve to other rows), only in Normal posture, and only while the record is intact
+// (`record_intact`). Hardened keeps the enrolled table: no unsigned transmission beyond messaging. A corrupt record keeps
+// its own column (AUTHORITY.md section 9: paired BLE reads only, the cable identification and deployment.reset).
+inline bool discoveryOpen(const Context& c, uint8_t ctl_type, bool record_intact) {
+  if (!isDiscoveryRequest(ctl_type) || c.posture != 0 || !record_intact) return false;
   const Principal p = principalOf(c);
   return p == P_CABLE || p == P_PAIRED;
 }
