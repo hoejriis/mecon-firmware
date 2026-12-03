@@ -1584,7 +1584,7 @@ void MyMesh::handleCmdFrame(size_t len) {
 #endif
   const uint32_t now = getRTCClock()->getCurrentTime();
   {
-    const uint8_t frame = frameGate(len);
+    uint8_t frame = frameGate(len);
     Cli::Context fctx = serialContext();
 #ifdef ENABLE_MECON_IFACE
     // Once enrolled, an unsigned app changes no settings and only the cable factory-resets (AUTHORITY.md section 9): the
@@ -1592,6 +1592,17 @@ void MyMesh::handleCmdFrame(size_t len) {
     fctx.enrolled = _iface.enrolled();
     // A command line has its own gate, with the unlock and a reason in words: a locked cable is decided there, not here.
     if (frame == Cli::FR_CLI) fctx.unlocked = true;
+    // One raw transmission stays open once enrolled: a node-discovery request from the cable or a paired phone, in Normal
+    // (Cli::discoveryOpen, docs/CLI.md), at most one per Cli::DiscoverySpacing::MIN_MS. A device with no record decides it
+    // by the table, as any write frame.
+    if (frame == Cli::FR_APP_WRITE && fctx.enrolled && cmd_frame[0] == CMD_SEND_CONTROL_DATA && len >= 2 &&
+        Cli::discoveryOpen(fctx, cmd_frame[1])) {
+      if (!_discovery_spacing.take(millis())) {
+        writeErrFrame(ERR_CODE_BAD_STATE);   // too soon after the last one
+        return;
+      }
+      frame = Cli::FR_NONE;   // the handler sends it; the locked-cable check below needs Hardened, which is never open here
+    }
 #endif
     if (frame != Cli::FR_NONE && !Cli::allowFrame(fctx, frame, now)) {
       MESH_DEBUG_PRINTLN("command %d refused for this caller", (int)cmd_frame[0]);

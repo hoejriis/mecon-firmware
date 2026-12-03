@@ -35,7 +35,7 @@ Connectivity-mode switching (BLE or Wi-Fi, [Connectivity mode](CONNECTIVITY_MODE
 | `set posture normal confirm` | the USB / UART console only. A remote caller, a paired phone and an unauthenticated TCP client are refused, and the refusal is audited. Without `confirm` the command explains itself and changes nothing |
 | `get audit [start]` | a trusted local transport only (two entries per reply, newest first, `... next:<n>` continues) |
 
-These are the rules with no Deployment. On an enrolled device, lowering takes a signed `posture.set` ([Management authority contract](contract/AUTHORITY.md) section 9).
+These are the rules with no Deployment. On an enrolled device, lowering takes a signed `posture.set` ([Management authority contract](contract/AUTHORITY.md) section 9). On an enrolled Companion an unsigned caller is refused raw transmission ([which frames](CLI.md)), with one exception: the app's node-discovery request ("Discover Repeaters", "Discover Sensors"), from the cable or a phone paired with the device's own PIN, at most one every 10 seconds, in Normal only. In Hardened it is refused with `ERR_CODE_NOT_PERMITTED` (7) like the rest of raw transmission ([Node discovery](CLI.md#node-discovery)).
 
 The posture is one byte kept with the prefs and saved atomically, so it survives reboots and a power cut during a save: a cut while lowering leaves the device Hardened, a cut while raising leaves the previous complete prefs (Normal). Any stored value other than Normal is treated as Hardened, so a damaged byte can only make the device stricter.
 

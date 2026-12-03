@@ -444,6 +444,7 @@ private:
   Iface::MessageSent* _msg_capture = nullptr;   // a message.send in progress: onMessagePacket fills in its hash
   Iface::LoraTxTrace _lora_tx;                  // what became of the LoRa management frames queued here (#542)
   Iface::RfRoute _rf_route;                     // zero-hop or flood, per target with no known path (#542)
+  Cli::DiscoverySpacing _discovery_spacing;     // the discovery requests an enrolled device lets through unsigned
 public:
   const Iface::LoraTxTrace& loraTx() const { return _lora_tx; }
 private:

@@ -262,6 +262,42 @@ inline Verdict decide(const Context& c, uint8_t cls, uint8_t flags = 0) {
   return v;
 }
 
+// ---- node discovery on an enrolled Companion (docs/CLI.md, "Node discovery")
+// CMD_SEND_CONTROL_DATA transmits one zero-hop control packet and is a `write` frame (raw transmission), so once the device
+// holds a Deployment record an unsigned caller is refused it. One kind stays open: a node-discovery request, the control
+// type the app's "Discover Repeaters" and "Discover Sensors" send (MeshCore's CTL_TYPE_NODE_DISCOVER_REQ: 0x80 in the upper
+// four bits of the first payload byte; the low bits are the request's flags, bit 0 "prefix only"). A discovery response
+// (0x90) and every other control type keep the gate.
+const uint8_t CTL_NODE_DISCOVER_REQ = 0x80;
+
+inline bool isDiscoveryRequest(uint8_t ctl_type) { return (ctl_type & 0xF0) == CTL_NODE_DISCOVER_REQ; }
+
+// Whether a discovery request with this first payload byte is open to this caller once the device is enrolled: only the
+// cable or a phone paired with a PIN of the device's own (never the TCP port, a default-PIN phone, MQTT, LoRa or the
+// Ethernet console, all of which resolve to other rows), and only in Normal posture. Hardened keeps the enrolled table:
+// no unsigned transmission beyond messaging.
+inline bool discoveryOpen(const Context& c, uint8_t ctl_type) {
+  if (!isDiscoveryRequest(ctl_type) || c.posture != 0) return false;
+  const Principal p = principalOf(c);
+  return p == P_CABLE || p == P_PAIRED;
+}
+
+// The least time between two discovery requests let through by discoveryOpen(), so a stuck app cannot keep the channel
+// busy (each still goes through the radio's duty-cycle budget). The first is always allowed; `now_ms` is a millisecond
+// clock that may wrap.
+struct DiscoverySpacing {
+  static const uint32_t MIN_MS = 10000;
+  bool sent = false;
+  uint32_t last_ms = 0;
+  // true, and the request counts as sent at now_ms; false when the last one is less than MIN_MS ago.
+  bool take(uint32_t now_ms) {
+    if (sent && (uint32_t)(now_ms - last_ms) < MIN_MS) return false;
+    sent = true;
+    last_ms = now_ms;
+    return true;
+  }
+};
+
 // A context for the numeric callers the posture and connectivity-mode code has always used (Posture::Caller).
 inline Context contextForCaller(uint8_t caller, uint8_t posture) {
   switch (caller) {
