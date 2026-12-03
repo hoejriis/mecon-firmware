@@ -1,4 +1,5 @@
 #include "E213Display.h"
+#include "GfxTextWidth.h"
 
 #include "../../MeshCore.h"
 
@@ -200,10 +201,7 @@ void E213Display::drawXbm(int x, int y, const uint8_t *bits, int w, int h) {
 }
 
 uint16_t E213Display::getTextWidth(const char *str) {
-  int16_t x1, y1;
-  uint16_t w, h;
-  display->getTextBounds(str, 0, 0, &x1, &y1, &w, &h);
-  return w;
+  return gfxRowWidth(*display, str);   // one row, whatever the wrap setting (GfxTextWidth.h)
 }
 
 void E213Display::endFrame() {

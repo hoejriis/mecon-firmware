@@ -227,16 +227,16 @@ def test_wifi_mode_screens(nodes, wenv):
     emit("connectivity_wifi_link_lost", "Connectivity page, Wi-Fi mode, link lost", last_frame(n))
 
 
-def test_long_ssid_pushes_the_signal_strength_off_the_line(nodes, wenv):
-    wenv.set("ExampleNetwork-5G", WIFI_PW, rssi=-61)
+def test_a_long_ssid_is_cut_with_an_ellipsis(nodes, wenv):
+    wenv.set("ExampleNetwork-Upstairs", WIFI_PW, rssi=-61)
     n, c = start(nodes, "cap_long", wifi=wenv)
-    t.wifi_profile(c, 0, "ExampleNetwork-5G", WIFI_PW)
+    t.wifi_profile(c, 0, "ExampleNetwork-Upstairs", WIFI_PW)
     assert c.cli("set connectivity.mode wifi").startswith("OK")
     c = t.restart_after_switch(n)
     t.home_settled(n)
     t.wait_until(lambda: "connected" in c.cli("get wifi.status"), "the Wi-Fi link")
     go_connectivity(n)
-    assert n.ui.wait_text("Wi-Fi p0 ExampleNe")
+    assert n.ui.wait_text("ExampleNetwork-Ups...")
     settle(n)
     emit("connectivity_wifi_long_ssid", "Connectivity page, Wi-Fi mode, a network name too long for the line",
          last_frame(n))

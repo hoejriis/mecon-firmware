@@ -224,7 +224,7 @@ TEST_F(ConnModeTest, ADefaultPinIsShownAsAWarningNotAsADigit) {
   EXPECT_EQ(std::string(home).find("123456"), std::string::npos);
 }
 
-TEST_F(ConnModeTest, WifiModeScreenShowsProfileStateRssiAndIp) {
+TEST_F(ConnModeTest, WifiModeScreenShowsTheNetworkNameAndIp) {
   ConnStatus s;
   s.mode = WIFI;
   s.wifi_has_profile = true;
@@ -236,7 +236,9 @@ TEST_F(ConnModeTest, WifiModeScreenShowsProfileStateRssiAndIp) {
   strcpy(s.ip, "10.0.0.7");
   std::string t = join(s);
   EXPECT_NE(t.find("Mode: Wi-Fi, Normal"), std::string::npos) << t;
-  EXPECT_NE(t.find("Wi-Fi p1 Home -61dBm"), std::string::npos) << t;
+  EXPECT_NE(t.find("\nHome\n"), std::string::npos) << t;              // the network name alone on its line
+  EXPECT_EQ(t.find("dBm"), std::string::npos) << t;                   // no signal strength
+  EXPECT_EQ(t.find("p1"), std::string::npos) << t;                    // no profile number
   EXPECT_NE(t.find("IP: 10.0.0.7"), std::string::npos) << t;
   EXPECT_NE(t.find("MQTT: no profile"), std::string::npos) << t;
   s.mqtt_has_profile = true;
@@ -262,7 +264,8 @@ TEST_F(ConnModeTest, WifiModeScreenStatesWithoutALink) {
   s.wifi_state = "connecting";
   s.wifi_profile = 2;
   t = join(s);
-  EXPECT_NE(t.find("Wi-Fi p2 connecting"), std::string::npos) << t;
+  EXPECT_NE(t.find("Wi-Fi: connecting"), std::string::npos) << t;   // the state, without the profile number
+  EXPECT_EQ(t.find("p2"), std::string::npos) << t;
   char home[64];
   formatHome(s, home, sizeof(home));
   EXPECT_STREQ(home, "Wi-Fi: connecting");
