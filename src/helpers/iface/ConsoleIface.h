@@ -284,6 +284,8 @@ private:
   static size_t reportPageBudget(void* user);
   static uint8_t reportProduced(void* user);
   static bool reportAirtimeOk(void* user);
+  static uint32_t reportAirtimeWaitMs(void* user);
+  static bool reportCanSend(void* user, const uint8_t* to, int slot);
   static bool reportMayRead(void* user);
   static const char* reportIssuer(void* user);
   static bool reportIssuerValid(void* user, const char* issuer);

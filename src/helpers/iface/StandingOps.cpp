@@ -88,14 +88,53 @@ Status StandingService::opNow(OpContext& c, uint32_t now) {
   if ((fields & _h.produced(_h.user)) != fields) { c.error = "unsupported-field"; return ST_FAILED; }
   if ((fields & RF_PRIVATE) && (slot >= 0 || !_h.may_read_private(_h.user))) { c.error = "private"; return ST_REFUSED; }
   if (_now_sent && (uint32_t)(now - _now_ms) < NOW_GAP_MS) { c.error = "rate-limited"; return ST_BUSY; }
+  if (_held.active) { c.error = "held"; return ST_BUSY; }   // one waits at a time
+  if (_h.can_send && !_h.can_send(_h.user, has_to ? to : nullptr, slot)) { c.error = "not-sent"; return ST_BUSY; }   // never held to fail later
+  JsonWriter& w = *c.out;
+  // Airtime first, as a standing run does: a report handed to the radio with no room would wait in its queue, unbounded,
+  // with its sequence number spent, and a reboot would lose it untraced. A boot starts with the hour's window full.
+  if (!_h.airtime_ok(_h.user)) {
+    const uint32_t wait = _h.airtime_wait_ms ? _h.airtime_wait_ms(_h.user) : 0;
+    if (wait > NOW_HOLD_MS) { c.error = "duty"; return ST_BUSY; }   // nothing built, no sequence number taken
+    _held = HeldNow();
+    _held.active = true;
+    _held.fields = fields;
+    _held.has_to = has_to;
+    if (has_to) memcpy(_held.to, to, 32);
+    _held.slot = (int16_t)slot;
+    _held.from_ms = now;
+    _now_sent = true;
+    _now_ms = now;
+    w.key("duty_held"); w.boolean(true);
+    if (_h.airtime_wait_ms) { w.key("wait_s"); w.unum(wait ? (wait + 999) / 1000 : 1); }
+    w.key("fields"); writeFields(w, fields);
+    return ST_OK;
+  }
   uint32_t seq = 0;
   if (!_h.send(_h.user, fields, has_to ? to : nullptr, slot, &seq, nullptr, nullptr)) { c.error = "not-sent"; return ST_BUSY; }
   _now_sent = true;
   _now_ms = now;
-  JsonWriter& w = *c.out;
   w.key("seq"); w.unum(seq);
+  w.key("duty_held"); w.boolean(false);
   w.key("fields"); writeFields(w, fields);
   return ST_OK;
+}
+
+// A held report.now goes when the window has room, and is dropped and counted when its bound passes first, or when the
+// radio will not take it at its time. True when it was sent on this pass: a report is airtime, and a run can wait.
+bool StandingService::tickHeld(uint32_t now) {
+  if (!_held.active) return false;
+  if ((int32_t)(now - (_held.from_ms + NOW_HOLD_MS)) >= 0) {   // signed: a request stamped after this pass's time is not late
+    _held = HeldNow();
+    _now_expired++;
+    return false;
+  }
+  if (!_h.airtime_ok(_h.user)) return false;
+  uint32_t seq;
+  const bool sent = _h.send(_h.user, _held.fields, _held.has_to ? _held.to : nullptr, _held.slot, &seq, nullptr, nullptr);
+  _held = HeldNow();
+  if (!sent) _now_expired++;
+  return true;
 }
 
 Status StandingService::opPut(OpContext& c, uint32_t now) {
@@ -164,6 +203,8 @@ Status StandingService::opList(OpContext& c) {
     w.endObject();
   }
   w.endArray();
+  w.key("report_now_held"); w.boolean(_held.active);
+  w.key("report_now_expired"); w.unum(_now_expired);
   return ST_OK;
 }
 
@@ -283,6 +324,7 @@ void StandingService::schedule(Standing& s, uint32_t now, bool first) {
 void StandingService::tick(uint32_t now) {
   if (!_begun) return;
   _kept.tick(now);
+  if (tickHeld(now)) return;
   bool changed = false;
   for (Standing& s : _s) {
     if (!s.used) continue;
@@ -328,6 +370,7 @@ void StandingService::tick(uint32_t now) {
 
 void StandingService::clear() {
   for (Standing& s : _s) s = Standing();
+  _held = HeldNow();
   _kept.clear();
   if (_begun) persist();
 }

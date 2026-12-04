@@ -28,6 +28,21 @@ struct ReportHost {
   KeptStore* kept;                                           // where kept reports go; null: this board keeps none
   size_t (*page_budget)(void* user);                         // what a report.list result may fill on this link; null: 1,100 bytes
   int kept_batch;                                            // reports to a write; 0: the platform's (keptBatchFor)
+  uint32_t (*airtime_wait_ms)(void* user);                   // how long until the window has room for a report, if nothing
+                                                             // else is sent meanwhile; 0: room now. null: not known
+  bool (*can_send)(void* user, const uint8_t* to, int slot);  // this role sends to that destination now (a Companion: only its
+                                                             // bound management channel); null: any. Checked before a hold
+};
+
+// A report.now that found no airtime: what it asked for, kept in RAM until the window has room or its bound passes. Its
+// report is not built yet, so it has no sequence number: one is taken only when the report is built to go.
+struct HeldNow {
+  bool active = false;
+  uint8_t fields = 0;
+  bool has_to = false;
+  uint8_t to[32] = {0};
+  int16_t slot = -1;
+  uint32_t from_ms = 0;
 };
 
 struct Standing {
@@ -56,6 +71,9 @@ public:
   static const uint32_t HOLD_MS = 60000;     // with no airtime, a run due looks again this often
   static const uint8_t HOLDS = 5;            // and after this many looks it is skipped, until its next period
   static const uint32_t NOW_GAP_MS = 30000;   // report.now: at most one per this long, on every link
+  // report.now with no airtime waits at most this long for it (one at a time), and is then dropped and counted. An estimated
+  // wait beyond it is refused at once: ten minutes covers a 1 % band's refill after a boot, and the requester is told.
+  static const uint32_t NOW_HOLD_MS = 600000;
   static const size_t RECORD = 75;
 
   void begin(const ReportHost& h, uint32_t now);
@@ -70,6 +88,9 @@ public:
   Status opReportAck(OpContext& c);
   bool keeps() const { return _kept.available(); }
   uint32_t keptAppends() { return _kept.appends(); }
+  bool begun() const { return _begun; }
+  bool nowHeld() const { return _held.active; }
+  uint32_t nowExpired() const { return _now_expired; }   // held report.now requests dropped unsent, since boot
 
 private:
   ReportHost _h = {};
@@ -77,6 +98,9 @@ private:
   KeptReports _kept;
   bool _begun = false, _now_sent = false;
   uint32_t _now_ms = 0;
+  HeldNow _held;
+  uint32_t _now_expired = 0;
+  bool tickHeld(uint32_t now);
   bool parseTarget(OpContext& c, uint8_t* fields, uint8_t to[32], bool* has_to, int* slot);
   void schedule(Standing& s, uint32_t now, bool first);
   bool persist();

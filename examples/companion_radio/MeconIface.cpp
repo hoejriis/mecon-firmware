@@ -1310,6 +1310,7 @@ bool MeconIface::writeStream(int s, JsonWriter& w) {
       counts.rx_total = radio_driver.getPacketsRecv();
       counts.tx_total = radio_driver.getPacketsSent();
       counts.rx_errors = radio_driver.getPacketsRecvErrors();
+      if (_standing.begun()) { counts.now_known = true; counts.report_now_expired = _standing.nowExpired(); }
       writeRadio(w, *_mesh, radio_driver, counts);
       break;
     }
@@ -2079,6 +2080,13 @@ uint32_t MeconIface::reportRandom(void*) {
 bool MeconIface::reportAirtimeOk(void* user) {
   return static_cast<MeconIface*>(user)->_mesh->getRemainingTxBudget() >= radio_driver.getEstAirtimeFor((int)REPORT_MAX + 40);
 }
+// As a Repeater: a report goes on the management channel, never a public one.
+bool MeconIface::reportCanSend(void* user, const uint8_t* to, int slot) {
+  return slot >= 0 ? slot == static_cast<MeconIface*>(user)->_lora_bound_slot : to != nullptr;
+}
+uint32_t MeconIface::reportAirtimeWaitMs(void* user) {
+  return static_cast<MeconIface*>(user)->_mesh->getDutyWaitMs(radio_driver.getEstAirtimeFor((int)REPORT_MAX + 40));
+}
 
 // What a report.list result may fill: over LoRa a whole reply is LORA_MSG_MAX with its signed envelope, about 230 bytes, in it.
 size_t MeconIface::reportPageBudget(void* user) { return static_cast<MeconIface*>(user)->onLora() ? 760 : 1100; }
@@ -2199,7 +2207,7 @@ void MeconIface::loop(uint32_t now) {
 #endif
   if (!_standing_begun) {
     _standing_begun = true;
-    _standing.begin(ReportHost{reportSend, reportProduced, reportMayRead, reportIssuer, reportIssuerValid, reportRandom, reportAirtimeOk, standingStore(), this, keptStore(), reportPageBudget}, now);
+    _standing.begin(ReportHost{reportSend, reportProduced, reportMayRead, reportIssuer, reportIssuerValid, reportRandom, reportAirtimeOk, standingStore(), this, keptStore(), reportPageBudget, 0, reportAirtimeWaitMs, reportCanSend}, now);
   }
   _gap.tick(now);
   tickBatteryLevel(now, &board);
