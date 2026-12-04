@@ -32,6 +32,8 @@
 # this change, flash +3,184 to +3,536 B on the ESP32 rows with the device interface and +7,216 to +7,520 B on the nRF52 rows
 # (against the latest successful main run), static RAM +8 to +16 B. The 13 rows it put over were raised to the measured use
 # rounded up to a whole KB. WioTrackerL1_companion_radio_ble leaves cli.run out (MECON_NO_CLI_RUN): its part is full.
+# BLE debug logging left out of WioTrackerL1_companion_radio_ble (its prints went to a serial port the BLE build does not
+# otherwise use): measured 704,976 to 704,256 B flash (-720), RAM unchanged at 94,596 B; its row set to the measured use rounded up.
 # environment                             flash        ram
 Heltec_v3_companion_radio_ble           1459200     122880
 Heltec_v3_companion_radio_standalone     1848320     141312
@@ -49,7 +51,7 @@ t1000e_companion_radio_ble               617472      168960
 t1000e_companion_radio_usb               610304      164864
 t1000e_repeater                          557056      43008
 t1000e_room_server                       545792      49152
-WioTrackerL1_companion_radio_ble         706560      95232
+WioTrackerL1_companion_radio_ble         704512      95232
 WioTrackerL1_companion_radio_usb         703488      91136
 WioTrackerL1_repeater                    641024      46080
 WioTrackerL1_room_server                 627712      51200
