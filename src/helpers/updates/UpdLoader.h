@@ -9,34 +9,49 @@
 //   - the backup: the running image's pages, copied here before main is written (external flash);
 //   - main: the application the loader starts (internal flash, above the loader).
 //
-// The record is one 4 KB flash page (a Dep::FlashPage), written only by appending: every field below is written once
-// between two erases, a word at a time where it can, so a power cut at any point leaves either the old value (erased) or
-// the new one. Layout, in bytes:
+// The record is one 4 KB flash page (a Dep::FlashPage), written only by appending: nothing is overwritten between two
+// erases. Layout, in bytes:
 //      0  header, 48 bytes, written by the running image when it arms:
 //         {magic "LDR1", image length, page size, sha256 of the staged image (32), crc32 of the 44 bytes before};
 //         bytes 48-63 stay erased
-//     64  marks, 16 words: each erased or its own constant (refused, programmed, verified, confirmed, deadline,
-//         reverting, reverted); the rest stay erased
-//    128  the backup digest, 40 bytes: {sha256 of main's pages as backed up (32), magic "BKUP", crc32 of the 36 before},
-//         written once the backup is complete and read back equal to main
-//    192  boot words, 8 words: one written by the loader before each trial boot (the first 3 are used)
-//    256  three page-progress tables (backup, program, revert) of TABLE_PAGES words each: word i is written once page i
-//         of that copy is complete, with a constant that also names its table and index
+//     64  marks: 8 marks of 4 tries, one word each (refused, programmed, verified, confirmed, deadline, reverting,
+//         reverted; the eighth unused). Try a of mark m holds its own constant, which names m and a.
+//    192  the backup digest, 3 tries of 40 bytes: {sha256 of main's pages as backed up (32), magic "BKUP", crc32 of the
+//         36 before}, written once the backup is complete and read back equal to main; bytes 312-319 stay erased
+//    320  boot words, 16 slots: a log, one entry written by the loader before each trial boot (3 at most)
+//    384  three page-progress logs (backup, program, revert) of TABLE_SLOTS words each: entry k says page k of that copy
+//         is complete, with a constant that names its table and k
+//   4032  erased to the end
+//
+// A torn word. A power cut during a word's write can leave it holding any value, on the nRF52 too: the old (erased), the
+// new, or something else, including another field's valid constant. Every field is laid out so that such a word reads
+// as "that step not done", and the step is redone into the next free slot (programming only clears bits, so a torn word
+// cannot be written again to its value; one that reads erased is written again where it is):
+//   - a slot has one valid value, fixed by where it is: a mark's try by its mark and try, a log entry by its table and
+//     the count of entries before it in that log. A word that is neither erased nor that value is torn, and is skipped.
+//     A torn word that happens to equal its own value is the write completed, and the step it records was done before
+//     the write began. A torn word that equals another slot's value (the next page's entry, another table's, another
+//     mark's) is still only torn where it lies, so it never reads as more progress or another decision;
+//   - a log is entries and torn words, then erased slots; a mark is torn tries, then at most one set try, then erased;
+//   - a digest try that does not check (magic and crc) is torn: its words are written in order, so one that checks
+//     holds the digest whole;
+//   - a torn header reads CORRUPT: the arm wrote nothing else, and main is untouched.
+// Every step is idempotent until it is recorded: a page copy reads its source again, a comparison or a hash is made
+// again, and a boot word torn before main started counts no boot (a power cut came before main ran).
+//
 // The state is derived from which fields are set, never stored on its own, and the page is read fail-closed:
 //   - every byte erased: nothing is armed (NONE);
-//   - a header that does not check, a word that is neither erased nor its constant, a table with a gap, or fields that
-//     no sequence of steps writes (a mark without the one before it): CORRUPT. A torn arm, another firmware's data and a
-//     half-erased page all read so. CORRUPT never starts a copy: the loader leaves every region alone and starts main.
+//   - a header that does not check, data where nothing is written, a slot written after an erased one, more entries
+//     than the image or the trial allows, or a field (set or torn) whose step comes after one not yet done: CORRUPT. A
+//     torn arm, another firmware's data and a half-erased page all read so. CORRUPT never starts a copy: the loader
+//     leaves every region alone and starts main.
+// When every slot of a field is torn the step cannot be recorded: before main is written the apply is refused, after it
+// the backup is copied back; a mark that cannot be set otherwise (refused, reverting, reverted) halts the loader.
 //
-// A word write is taken to be atomic (the nRF52's flash controller programs 32-bit words); a power cut inside a longer
-// write (the header, the digest, a page) leaves it torn. A torn header or digest reads CORRUPT before main has been
-// written; a torn page is copied again from the progress table, since every page copy is idempotent until its table word
-// is set.
-//
-// Every page copy is: read the source page into RAM, erase the target page, program it whole in one call, then set the
-// progress word. The ragged last page of the new image is padded with 0xFF (the erased value) after the image's length.
-// The backup and the revert copy the pages the new image covers, whole, so a revert leaves main byte-identical to what
-// it was, including what lay after the old image's end.
+// Every page copy is: read the source page into RAM, erase the target page, program it whole in one call, then write
+// the progress entry. The ragged last page of the new image is padded with 0xFF (the erased value) after the image's
+// length. The backup and the revert copy the pages the new image covers, whole, so a revert leaves main byte-identical
+// to what it was, including what lay after the old image's end.
 #include <stddef.h>
 #include <stdint.h>
 #include <string.h>
@@ -60,26 +75,34 @@ public:
 const size_t REC_SIZE = 4096;
 const size_t PAGE_MIN = 256;
 const size_t PAGE_MAX = 4096;     // the loader's RAM page buffer
-const size_t TABLE_PAGES = 320;   // the largest image, in pages: 1280 KB at 4 KB pages
+const uint32_t MAX_PAGES = 256;   // the largest image, in pages: 1 MB at 4 KB pages, the nRF52840's whole flash
 const uint32_t TRIAL_BOOTS = 3;   // unconfirmed boots of a new image before the loader reverts it (the ESP32 rule)
 
 const uint32_t REC_MAGIC = 0x3152444Cu;      // "LDR1"
 const uint32_t DIGEST_MAGIC = 0x50554B42u;   // "BKUP"
 const uint32_t ERASED = 0xFFFFFFFFu;
 
-const uint32_t OFF_HEADER = 0, HEADER_LEN = 48, HEADER_AREA = 64;
-const uint32_t OFF_MARKS = 64, MARK_SLOTS = 16;
-const uint32_t OFF_DIGEST = 128, DIGEST_LEN = 40, DIGEST_AREA = 64;
-const uint32_t OFF_BOOTS = 192, BOOT_SLOTS = 8;
-const uint32_t OFF_TABLES = 256;
-
 enum Mark { M_REFUSED = 0, M_PROGRAMMED, M_VERIFIED, M_CONFIRMED, M_DEADLINE, M_REVERTING, M_REVERTED, M_COUNT };
 enum Table { T_BACKUP = 0, T_PROGRAM, T_REVERT, T_COUNT };
 
-inline uint32_t markWord(uint32_t m) { return 0x4B4D4C00u | m; }                     // "\0LMK" + index
-inline uint32_t bootWord(uint32_t i) { return 0x544F4200u | i; }                     // "\0BOT" + index
-inline uint32_t progressWord(uint32_t t, uint32_t i) { return 0x50000000u | (t << 16) | i; }
-inline uint32_t tableOff(uint32_t t, uint32_t i) { return OFF_TABLES + (t * TABLE_PAGES + i) * 4; }
+const uint32_t OFF_HEADER = 0, HEADER_LEN = 48, HEADER_AREA = 64;
+const uint32_t OFF_MARKS = 64, MARK_SLOTS = 8, MARK_TRIES = 4;
+const uint32_t OFF_DIGEST = 192, DIGEST_LEN = 40, DIGEST_TRIES = 3, DIGEST_AREA = 128;
+const uint32_t OFF_BOOTS = 320, BOOT_SLOTS = 16;
+const uint32_t OFF_TABLES = 384, TABLE_SLOTS = 304;
+const uint32_t OFF_END = OFF_TABLES + T_COUNT * TABLE_SLOTS * 4;
+static_assert(OFF_MARKS + MARK_SLOTS * MARK_TRIES * 4 == OFF_DIGEST, "marks");
+static_assert(DIGEST_TRIES * DIGEST_LEN <= DIGEST_AREA && OFF_DIGEST + DIGEST_AREA == OFF_BOOTS, "digest");
+static_assert(OFF_BOOTS + BOOT_SLOTS * 4 == OFF_TABLES, "boots");
+static_assert(OFF_END <= REC_SIZE && TABLE_SLOTS > MAX_PAGES, "tables");
+
+inline uint32_t markWord(uint32_t m, uint32_t a) { return 0x4B4D0000u | (m << 8) | a; }   // "MK", mark, try
+inline uint32_t bootWord(uint32_t k) { return 0x544F4200u | k; }                          // "\0BOT" + entry
+inline uint32_t progressWord(uint32_t t, uint32_t k) { return 0x50000000u | (t << 16) | k; }
+inline uint32_t markOff(uint32_t m, uint32_t a) { return OFF_MARKS + (m * MARK_TRIES + a) * 4; }
+inline uint32_t digestOff(uint32_t a) { return OFF_DIGEST + a * DIGEST_LEN; }
+inline uint32_t bootOff(uint32_t j) { return OFF_BOOTS + j * 4; }
+inline uint32_t tableOff(uint32_t t, uint32_t j) { return OFF_TABLES + (t * TABLE_SLOTS + j) * 4; }
 
 enum State {
   NONE,          // nothing armed
@@ -106,11 +129,49 @@ struct Record {
   uint32_t done[T_COUNT];
   uint32_t boots;
   bool mark[M_COUNT];
+  // Where each field's next write goes (a try or a slot; -1 when none is left), what holds any word at all (set or
+  // torn), and the torn words seen.
+  int32_t next_mark[M_COUNT];
+  int32_t next_digest;
+  int32_t next_boot;
+  int32_t next_table[T_COUNT];
+  bool touched_mark[M_COUNT];
+  bool touched_digest, touched_boots;
+  bool touched_table[T_COUNT];
+  uint32_t torn;
 };
 
 inline bool recWord(Dep::FlashPage& p, uint32_t off, uint32_t* w) { return p.read(off, w, 4); }
 
 inline State corrupt(Record* r) { r->state = CORRUPT; return CORRUPT; }
+
+// A log: slots written in order, entry k holding base + k. Entries and torn words, then erased slots. A word that is
+// neither erased nor the next entry's value is torn: skipped, its step not done. False for what no sequence writes: a
+// word after an erased slot, or a word after the most entries the log can hold.
+struct Log {
+  uint32_t done, torn;
+  int32_t next;
+  bool touched;
+};
+inline bool scanLog(Dep::FlashPage& p, uint32_t off, uint32_t slots, uint32_t base, uint32_t most, Log* l) {
+  l->done = 0;
+  l->torn = 0;
+  l->next = -1;
+  l->touched = false;
+  for (uint32_t j = 0; j < slots; j++) {
+    uint32_t w;
+    if (!recWord(p, off + j * 4, &w)) return false;
+    if (w == ERASED) {
+      if (l->next < 0) l->next = (int32_t)j;
+      continue;
+    }
+    if (l->next >= 0 || l->done >= most) return false;
+    l->touched = true;
+    if (w == base + l->done) l->done++;
+    else l->torn++;
+  }
+  return true;
+}
 
 // The record as stored, fail closed.
 inline State recordRead(Dep::FlashPage& p, Record* r) {
@@ -138,80 +199,93 @@ inline State recordRead(Dep::FlashPage& p, Record* r) {
   r->length = hw[1];
   r->page_size = ps;
   r->pages = (r->length + ps - 1) / ps;
-  if (r->pages > TABLE_PAGES) return corrupt(r);
+  if (r->pages > MAX_PAGES) return corrupt(r);
   memcpy(r->sha, h + 12, 32);
 
-  for (uint32_t m = 0; m < MARK_SLOTS; m++) {
-    if (!recWord(p, OFF_MARKS + m * 4, &w)) return corrupt(r);
-    if (w == ERASED) continue;
-    if (m >= M_COUNT || w != markWord(m)) return corrupt(r);
-    r->mark[m] = true;
-  }
-
-  uint8_t d[DIGEST_AREA];
-  if (!p.read(OFF_DIGEST, d, sizeof(d))) return corrupt(r);
-  bool d_erased = true;
-  for (uint32_t i = 0; i < DIGEST_AREA; i++)
-    if (d[i] != 0xFF) d_erased = false;
-  if (!d_erased) {
-    uint32_t dm, dc;
-    memcpy(&dm, d + 32, 4);
-    memcpy(&dc, d + 36, 4);
-    if (dm != DIGEST_MAGIC || dc != Dep::markerCrc32(d, 36)) return corrupt(r);
-    for (uint32_t i = DIGEST_LEN; i < DIGEST_AREA; i++)
-      if (d[i] != 0xFF) return corrupt(r);
-    r->digest_set = true;
-    memcpy(r->digest, d, 32);
-  }
-
-  bool ended = false;   // the boot words: a run of set ones, then erased ones
-  for (uint32_t i = 0; i < BOOT_SLOTS; i++) {
-    if (!recWord(p, OFF_BOOTS + i * 4, &w)) return corrupt(r);
-    if (w == ERASED) { ended = true; continue; }
-    if (ended || w != bootWord(i) || i >= TRIAL_BOOTS) return corrupt(r);
-    r->boots = i + 1;
-  }
-  for (uint32_t i = OFF_BOOTS + BOOT_SLOTS * 4; i < OFF_TABLES; i += 4) {
-    if (!recWord(p, i, &w) || w != ERASED) return corrupt(r);
-  }
-
-  for (uint32_t t = 0; t < T_COUNT; t++) {   // each table: a run of set words no longer than the image, then erased
-    ended = false;
-    for (uint32_t i = 0; i < TABLE_PAGES; i++) {
-      if (!recWord(p, tableOff(t, i), &w)) return corrupt(r);
-      if (w == ERASED) { ended = true; continue; }
-      if (ended || w != progressWord(t, i) || i >= r->pages) return corrupt(r);
-      r->done[t] = i + 1;
+  for (uint32_t m = 0; m < MARK_SLOTS; m++) {   // each mark: torn tries, at most one set, then erased
+    bool set = false, touched = false;
+    int32_t next = -1;
+    for (uint32_t a = 0; a < MARK_TRIES; a++) {
+      if (!recWord(p, markOff(m, a), &w)) return corrupt(r);
+      if (w == ERASED) {
+        if (next < 0) next = (int32_t)a;
+        continue;
+      }
+      if (next >= 0 || set || m >= M_COUNT) return corrupt(r);
+      touched = true;
+      if (w == markWord(m, a)) set = true;
+      else r->torn++;   // a write a power cut stopped: not set; the next try is written
+    }
+    if (m < M_COUNT) {
+      r->mark[m] = set;
+      r->touched_mark[m] = touched;
+      r->next_mark[m] = set ? -1 : next;
     }
   }
 
-  // Only the combinations a sequence of steps writes.
+  r->next_digest = -1;
+  for (uint32_t a = 0; a < DIGEST_TRIES; a++) {   // torn tries, at most one that checks, then erased
+    uint8_t d[DIGEST_LEN];
+    if (!p.read(digestOff(a), d, sizeof(d))) return corrupt(r);
+    bool d_erased = true;
+    for (uint32_t i = 0; i < DIGEST_LEN; i++)
+      if (d[i] != 0xFF) d_erased = false;
+    if (d_erased) {
+      if (r->next_digest < 0) r->next_digest = (int32_t)a;
+      continue;
+    }
+    if (r->next_digest >= 0 || r->digest_set) return corrupt(r);
+    r->touched_digest = true;
+    uint32_t dm, dc;
+    memcpy(&dm, d + 32, 4);
+    memcpy(&dc, d + 36, 4);
+    if (dm == DIGEST_MAGIC && dc == Dep::markerCrc32(d, 36)) {
+      r->digest_set = true;
+      memcpy(r->digest, d, 32);
+    } else {
+      r->torn++;   // the comparison is made again and the digest written into the next try
+    }
+  }
+  if (r->digest_set) r->next_digest = -1;
+  for (uint32_t i = OFF_DIGEST + DIGEST_TRIES * DIGEST_LEN; i < OFF_DIGEST + DIGEST_AREA; i += 4) {
+    if (!recWord(p, i, &w) || w != ERASED) return corrupt(r);
+  }
+
+  Log l;
+  if (!scanLog(p, OFF_BOOTS, BOOT_SLOTS, bootWord(0), TRIAL_BOOTS, &l)) return corrupt(r);
+  r->boots = l.done;
+  r->next_boot = l.next;
+  r->touched_boots = l.touched;
+  r->torn += l.torn;
+  for (uint32_t t = 0; t < T_COUNT; t++) {
+    if (!scanLog(p, tableOff(t, 0), TABLE_SLOTS, progressWord(t, 0), r->pages, &l)) return corrupt(r);
+    r->done[t] = l.done;
+    r->next_table[t] = l.next;
+    r->touched_table[t] = l.touched;
+    r->torn += l.torn;
+  }
+  for (uint32_t i = OFF_END; i < REC_SIZE; i += 4) {
+    if (!recWord(p, i, &w) || w != ERASED) return corrupt(r);
+  }
+
+  // Only what a sequence of steps writes: a field holds a word (set or torn) only once the step before it is done.
   const bool* mk = r->mark;
+  const bool* tm = r->touched_mark;
   const uint32_t n = r->pages;
-  const bool later = r->digest_set || r->done[T_PROGRAM] || r->done[T_REVERT] || r->boots || mk[M_PROGRAMMED] ||
-                     mk[M_VERIFIED] || mk[M_CONFIRMED] || mk[M_DEADLINE] || mk[M_REVERTING] || mk[M_REVERTED];
-  if (mk[M_REFUSED]) {
-    if (later) return corrupt(r);
-    r->state = REFUSED;
-    return REFUSED;
-  }
-  if (!r->digest_set) {
-    if (later) return corrupt(r);
-    r->state = r->done[T_BACKUP] == 0 ? ARMED : BACKING_UP;
-    return r->state;
-  }
-  if (r->done[T_BACKUP] != n) return corrupt(r);
-  if (mk[M_PROGRAMMED] && r->done[T_PROGRAM] != n) return corrupt(r);
-  if (mk[M_VERIFIED] && !mk[M_PROGRAMMED]) return corrupt(r);
-  if ((r->boots || mk[M_DEADLINE] || mk[M_CONFIRMED]) && !mk[M_VERIFIED]) return corrupt(r);
+  if (r->touched_digest && r->done[T_BACKUP] != n) return corrupt(r);
+  if ((r->touched_table[T_PROGRAM] || tm[M_REVERTING]) && !r->digest_set) return corrupt(r);
+  if (tm[M_PROGRAMMED] && r->done[T_PROGRAM] != n) return corrupt(r);
+  if (tm[M_VERIFIED] && !mk[M_PROGRAMMED]) return corrupt(r);
+  if ((r->touched_boots || tm[M_DEADLINE] || tm[M_CONFIRMED]) && !mk[M_VERIFIED]) return corrupt(r);
+  if (r->touched_table[T_REVERT] && !mk[M_REVERTING]) return corrupt(r);
+  if (tm[M_REVERTED] && (!mk[M_REVERTING] || r->done[T_REVERT] != n)) return corrupt(r);
+  if (mk[M_REFUSED] && r->digest_set) return corrupt(r);
   if (mk[M_CONFIRMED] && (mk[M_DEADLINE] || mk[M_REVERTING])) return corrupt(r);
-  if (mk[M_REVERTING]) {
-    if (mk[M_REVERTED] && r->done[T_REVERT] != n) return corrupt(r);
-    r->state = mk[M_REVERTED] ? REVERTED : REVERTING;
-    return r->state;
-  }
-  if (r->done[T_REVERT] || mk[M_REVERTED]) return corrupt(r);
-  if (mk[M_CONFIRMED]) r->state = CONFIRMED;
+
+  if (mk[M_REFUSED]) r->state = REFUSED;
+  else if (!r->digest_set) r->state = r->done[T_BACKUP] == 0 ? ARMED : BACKING_UP;
+  else if (mk[M_REVERTING]) r->state = mk[M_REVERTED] ? REVERTED : REVERTING;
+  else if (mk[M_CONFIRMED]) r->state = CONFIRMED;
   else if (mk[M_VERIFIED]) r->state = TRIAL;
   else if (mk[M_PROGRAMMED]) r->state = VERIFYING;
   else r->state = PROGRAMMING;
@@ -229,7 +303,11 @@ inline bool putWord(Dep::FlashPage& p, uint32_t off, uint32_t v) {
   uint32_t back;
   return recWord(p, off, &back) && back == v;
 }
-inline bool putMark(Dep::FlashPage& p, Mark m) { return putWord(p, OFF_MARKS + m * 4, markWord(m)); }
+// A mark into its next free try; false when every try is torn.
+inline bool putMark(Dep::FlashPage& p, const Record& r, Mark m) {
+  const int32_t a = r.next_mark[m];
+  return a >= 0 && putWord(p, markOff(m, (uint32_t)a), markWord(m, (uint32_t)a));
+}
 
 // --- The running (main) image's side ---
 
@@ -252,7 +330,7 @@ inline bool confirm(Dep::FlashPage& p) {
   const State s = recordRead(p, &r);
   if (s == CONFIRMED) return true;
   if (s != TRIAL || r.mark[M_DEADLINE]) return false;
-  return putMark(p, M_CONFIRMED) && recordState(p) == CONFIRMED;
+  return putMark(p, r, M_CONFIRMED) && recordState(p) == CONFIRMED;
 }
 
 // The trial's deadline passed unconfirmed: the loader reverts at the next boot.
@@ -260,7 +338,7 @@ inline bool signalDeadline(Dep::FlashPage& p) {
   Record r;
   const State s = recordRead(p, &r);
   if (s != TRIAL) return false;
-  return r.mark[M_DEADLINE] || putMark(p, M_DEADLINE);
+  return r.mark[M_DEADLINE] || putMark(p, r, M_DEADLINE);
 }
 
 // Ends an apply: after a confirm (and the floor raised), a revert, a refusal, or over a corrupt record.
@@ -310,22 +388,32 @@ inline bool fits(const Record& r, Region& stage, Region& backup, Region& main) {
 }
 
 // Copies one page: the source is read before the target is erased, so an unreadable source leaves the target alone.
-// The progress word follows the copy. pad_from: bytes from here on in the page are set to 0xFF (the ragged end).
+// The progress entry (`word` at `word_off`) follows the copy. pad_from: bytes from here on in the page are set to 0xFF
+// (the ragged end).
 inline bool copyPage(Region& from, Region& to, uint32_t page, uint32_t ps, uint32_t pad_from, uint8_t* buf,
-                     Dep::FlashPage& rec, uint32_t table, bool* source_unreadable) {
+                     Dep::FlashPage& rec, uint32_t word_off, uint32_t word, bool* source_unreadable) {
   *source_unreadable = false;
   if (!from.read(page * ps, buf, ps)) { *source_unreadable = true; return false; }
   if (pad_from < ps) memset(buf + pad_from, 0xFF, ps - pad_from);
   if (!to.erasePage(page)) return false;
   if (!to.programPage(page, buf)) return false;
-  return putWord(rec, tableOff(table, page), progressWord(table, page));
+  return putWord(rec, word_off, word);
+}
+
+// The next page of table t: its index, and where and what its entry is. False when every slot left is torn.
+inline bool nextPage(const Record& r, uint32_t t, uint32_t* page, uint32_t* off, uint32_t* word) {
+  if (r.next_table[t] < 0) return false;
+  *page = r.done[t];
+  *off = tableOff(t, (uint32_t)r.next_table[t]);
+  *word = progressWord(t, r.done[t]);
+  return true;
 }
 
 // Runs at every reset, before main. Returns once main may start (or must not); every step is recorded first, so a power
 // cut anywhere resumes from the record at the next reset.
 inline Outcome boot(Dep::FlashPage& rec, Region& stage, Region& backup, Region& main) {
   static uint8_t buf[PAGE_MAX];
-  const uint32_t limit = T_COUNT * TABLE_PAGES + 32;   // every step sets a field, so this is never reached
+  const uint32_t limit = REC_SIZE / 4 + 8;   // every step writes at least one word of the page: never reached
   for (uint32_t step = 0; step < limit; step++) {
     Record r;
     const State s = recordRead(rec, &r);
@@ -342,31 +430,34 @@ inline Outcome boot(Dep::FlashPage& rec, Region& stage, Region& backup, Region& 
     const uint32_t ps = r.page_size;
     if (!fits(r, stage, backup, main)) {
       if (s == ARMED) {
-        if (!putMark(rec, M_REFUSED)) return {HALT, s};
+        if (!putMark(rec, r, M_REFUSED)) return {HALT, s};
         continue;
       }
       return {HALT, s};   // the layout changed under an apply already started: touch nothing
     }
     bool unreadable = false;
+    uint32_t pg, off, word;
     switch (s) {
       case ARMED:   // the stage must still be the image that was armed
-        if (!shaEquals(stage, r.length, r.sha, buf, ps)) {
-          if (!putMark(rec, M_REFUSED)) return {HALT, s};
+      case BACKING_UP:
+        if (s == ARMED && !shaEquals(stage, r.length, r.sha, buf, ps)) {
+          if (!putMark(rec, r, M_REFUSED)) return {HALT, s};
           continue;
         }
-        if (!copyPage(main, backup, 0, ps, ps, buf, rec, T_BACKUP, &unreadable)) return {HALT, s};
-        continue;
-      case BACKING_UP:
         if (r.done[T_BACKUP] < r.pages) {
-          if (!copyPage(main, backup, r.done[T_BACKUP], ps, ps, buf, rec, T_BACKUP, &unreadable)) return {HALT, s};
+          if (!nextPage(r, T_BACKUP, &pg, &off, &word)) {   // every slot torn: main is untouched, so refuse
+            if (!putMark(rec, r, M_REFUSED)) return {HALT, s};
+            continue;
+          }
+          if (!copyPage(main, backup, pg, ps, ps, buf, rec, off, word, &unreadable)) return {HALT, s};
           continue;
         }
         {   // the backup must read back equal to main before main is written
           uint8_t dig[32];
           const uint32_t n = r.pages * ps;
           if (!regionSha(main, n, dig, buf, ps)) return {HALT, s};
-          if (!shaEquals(backup, n, dig, buf, ps)) {
-            if (!putMark(rec, M_REFUSED)) return {HALT, s};
+          if (!shaEquals(backup, n, dig, buf, ps) || r.next_digest < 0) {
+            if (!putMark(rec, r, M_REFUSED)) return {HALT, s};
             continue;
           }
           uint8_t d[DIGEST_LEN];
@@ -375,38 +466,45 @@ inline Outcome boot(Dep::FlashPage& rec, Region& stage, Region& backup, Region& 
           memcpy(d + 32, &dm, 4);
           const uint32_t dc = Dep::markerCrc32(d, 36);
           memcpy(d + 36, &dc, 4);
-          if (!rec.write(OFF_DIGEST, d, sizeof(d))) return {HALT, s};
+          if (!rec.write(digestOff((uint32_t)r.next_digest), d, sizeof(d))) return {HALT, s};
         }
         continue;
       case PROGRAMMING:
         if (r.done[T_PROGRAM] < r.pages) {
-          const uint32_t pg = r.done[T_PROGRAM];
+          if (!nextPage(r, T_PROGRAM, &pg, &off, &word)) {   // every slot torn: the backup is whole, so revert
+            if (!putMark(rec, r, M_REVERTING)) return {HALT, s};
+            continue;
+          }
           const uint32_t pad = r.length - pg * ps;   // > 0; at least ps except on the last page
-          if (!copyPage(stage, main, pg, ps, pad, buf, rec, T_PROGRAM, &unreadable)) {
-            if (unreadable && putMark(rec, M_REVERTING)) continue;   // main is not yet written past this page
+          if (!copyPage(stage, main, pg, ps, pad, buf, rec, off, word, &unreadable)) {
+            if (unreadable && putMark(rec, r, M_REVERTING)) continue;   // main is not yet written past this page
             return {HALT, s};
           }
           continue;
         }
-        if (!putMark(rec, M_PROGRAMMED)) return {HALT, s};
+        if (!putMark(rec, r, r.next_mark[M_PROGRAMMED] >= 0 ? M_PROGRAMMED : M_REVERTING)) return {HALT, s};
         continue;
-      case VERIFYING:
-        if (!putMark(rec, shaEquals(main, r.length, r.sha, buf, ps) ? M_VERIFIED : M_REVERTING)) return {HALT, s};
+      case VERIFYING: {
+        const bool ok = r.next_mark[M_VERIFIED] >= 0 && shaEquals(main, r.length, r.sha, buf, ps);
+        if (!putMark(rec, r, ok ? M_VERIFIED : M_REVERTING)) return {HALT, s};
         continue;
+      }
       case TRIAL:
-        if (r.mark[M_DEADLINE] || r.boots >= TRIAL_BOOTS) {
-          if (!putMark(rec, M_REVERTING)) return {HALT, s};
+        // every boot slot torn: the boots cannot be counted, so the trial ends rather than run on uncounted
+        if (r.mark[M_DEADLINE] || r.boots >= TRIAL_BOOTS || r.next_boot < 0) {
+          if (!putMark(rec, r, M_REVERTING)) return {HALT, s};
           continue;
         }
-        if (!putWord(rec, OFF_BOOTS + r.boots * 4, bootWord(r.boots))) return {HALT, s};
+        if (!putWord(rec, bootOff((uint32_t)r.next_boot), bootWord(r.boots))) return {HALT, s};
         return {BOOT_MAIN, TRIAL};
       case REVERTING:
         if (r.done[T_REVERT] < r.pages) {
-          if (!copyPage(backup, main, r.done[T_REVERT], ps, ps, buf, rec, T_REVERT, &unreadable)) return {HALT, s};
+          if (!nextPage(r, T_REVERT, &pg, &off, &word)) return {HALT, s};
+          if (!copyPage(backup, main, pg, ps, ps, buf, rec, off, word, &unreadable)) return {HALT, s};
           continue;
         }
         if (!shaEquals(main, r.pages * ps, r.digest, buf, ps)) return {HALT, s};
-        if (!putMark(rec, M_REVERTED)) return {HALT, s};
+        if (!putMark(rec, r, M_REVERTED)) return {HALT, s};
         continue;
       default:
         return {HALT, s};

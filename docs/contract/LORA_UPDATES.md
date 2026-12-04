@@ -365,20 +365,45 @@ A Backend implements the manager side of sections 3 to 7 against the same fixtur
   The first apply cannot come over LoRa.
 
 **The record.** One 4 KB page of internal flash outside every file system, in the range the bootloader keeps across a
-DFU, written only by appending: each field is written once between two erases, a 32-bit word at a time where it can.
+DFU, written only by appending: nothing in it is written twice between two erases.
 
 | Offset | Field | Written by |
 |---|---|---|
 | 0 | header: magic, image length, page size, SHA-256 of the staged image, CRC-32 | the running image, when it arms |
-| 64 | marks: refused, programmed, verified, confirmed, deadline, reverting, reverted (one word each) | the loader; confirmed and deadline by the new image |
-| 128 | backup digest: SHA-256 of main's pages as backed up, magic, CRC-32 | the loader, once the backup reads back equal |
-| 192 | boot words, one per trial boot | the loader |
-| 256 | three progress tables (backup, program, revert), one word per page | the loader, after each page |
+| 64 | marks: refused, programmed, verified, confirmed, deadline, reverting, reverted; 4 tries of one word each | the loader; confirmed and deadline by the new image |
+| 192 | backup digest: SHA-256 of main's pages as backed up, magic, CRC-32; 3 tries | the loader, once the backup reads back equal |
+| 320 | boot log, 16 slots: one entry per trial boot | the loader, before it starts the new image |
+| 384 | three progress logs (backup, program, revert), 304 slots each: one entry per page copied | the loader, after each page |
+
+An image covers at most 256 pages (1 MB at 4 KB pages). Every slot has one valid value, fixed by where it is: a mark's
+try names its mark and try; a log entry names its log and how many entries come before it in that log, so entry k of the
+program log says page k is in main.
+
+**Torn words.** A power cut while a 32-bit word is being written can leave it holding any value, not only the old
+(erased) or the new one; on the nRF52 this is undefined, and the value can even be another field's valid one. Such a word
+reads as "that step not done":
+- a word that is neither erased nor the value its slot expects is torn, and skipped. The step is done again and recorded
+  in the next free slot (a word cannot be written twice). Each page copy can be repeated, a comparison or a hash made
+  again, and a mark set into its next try.
+- a torn word is never read as more than its own slot: one that holds the next page's entry, another log's entry or
+  another mark's value is still only a torn slot where it lies. One that happens to hold its own value is the write
+  completed, and its step was done before the write began.
+- a boot word torn before the new image starts counts no boot, since the image never ran. When every boot slot is torn
+  the trial ends and the revert starts, so the trial can neither run on uncounted nor end before 3 counted boots
+  (unless 13 slots are torn).
+- a digest try is written word by word in order and checked by its magic and CRC-32: one that checks holds the digest
+  whole; one that does not is torn, and the backup is compared with main again before the next try is written.
+- a torn header (the arm) reads as corrupt: nothing else is written yet and main is untouched.
+
+When every slot or try of a field is torn the step cannot be recorded. Before main is written, the apply is refused.
+Once programming has begun, the backup is copied back. A refused, reverting or reverted mark whose 4 tries are all torn
+stops the loader without starting main.
 
 The state is derived from which fields are set, and the page is read fail-closed. An erased page means nothing is armed.
-A header that does not check, a word that is neither erased nor its own value, a table with a gap, or a combination no
-sequence of steps writes, is corrupt: a torn arm, another firmware's data and a half-erased page all read so. A corrupt
-record never starts a copy; the loader starts main and leaves every region alone.
+A header that does not check, data where nothing is written, a slot written after an erased one, more entries than the
+image or the trial allows, or a field (set or torn) whose step comes after one not yet done, is corrupt: no sequence of
+steps writes these. A torn arm, another firmware's data and a half-erased page all read so. A corrupt record never starts
+a copy; the loader starts main and leaves every region alone.
 
 **The steps.** At every reset the loader reads the record and goes on from the state it finds:
 
@@ -393,9 +418,9 @@ record never starts a copy; the loader starts main and leaves every region alone
 | reverting | copies the backup into main, page by page, then checks main against the backup digest; an unreadable backup page stops the loader before that page of main is erased, and the next reset tries again |
 
 Each page copy reads the source page, erases the target page, programs it whole in one write, then sets the page's
-progress word. The image's ragged last page is padded with 0xFF after its length. A power cut at any point leaves either
-a step not yet recorded, which is done again at the next reset, or a torn header or digest, which reads as corrupt before
-main has been written. A revert leaves main byte-identical to what it was before the apply.
+progress entry. The image's ragged last page is padded with 0xFF after its length. A power cut at any point leaves either
+a step not yet recorded or torn, which is done again at the next reset, or a torn header, which reads as corrupt before
+anything else is written. A revert leaves main byte-identical to what it was before the apply.
 
 **Confirm and the floor.** The new image confirms by setting the confirmed mark, raises the security floor (UPDATES
 section 4) to its own version, then erases the record. On this path the floor rises only after the confirm, never on
@@ -404,5 +429,10 @@ or when nothing is armed.
 
 **Shown on the host:** a power cut before, during and after every write and erase of an apply, and two cuts in one
 apply, each followed by resets until the board is steady, ends with the new image confirmed when it confirms, the old
-image byte-identical when it never confirms, and main untouched when the stage is bad or the record is corrupt.
-**Not yet shown:** a QSPI stage writer, the loader as a program, the relinked layout, and any of it on a board.
+image byte-identical when it never confirms, and main untouched when the stage is bad or the record is corrupt. The same
+holds when the cut leaves the word it tears holding a random value, all zeros, the next valid word, another field's
+valid word, the erased value or its own value, at every word of every record write, and for two such cuts in one apply:
+the loader never starts a main that is neither image, and the record reads corrupt only after a torn arm or a torn
+erase.
+**Not yet shown:** a QSPI stage writer, the loader as a program, the relinked layout, and any of it on a board. A torn
+erase of the record is modelled as half the page erased; a torn erase that leaves other values is not yet modelled.

@@ -10,26 +10,86 @@ using namespace Ldr;
 // --- In-memory flash with a power switch ---
 
 // Every write, program and erase in the world counts as one operation. A cut at operation N ends that operation in one
-// of three ways, and from then on every access fails until the power comes back.
-enum CutMode { CUT_BEFORE, CUT_TORN, CUT_AFTER };
+// of four ways, and from then on every access fails until the power comes back.
+//   CUT_BEFORE: not done. CUT_AFTER: done. CUT_TORN: half done; a record write keeps its first half of words, and a
+//   single word is not written. CUT_WORD: a record write keeps the words before `tear_word` and leaves that one holding
+//   `torn` (any value: what a power cut leaves in a word on the nRF52); a page program or erase is half done and the
+//   rest of the page left holding random bytes.
+enum CutMode { CUT_BEFORE, CUT_TORN, CUT_AFTER, CUT_WORD };
+// The value a torn word is left holding.
+enum TornValue {
+  TV_RANDOM,   // neither erased, nor the word written, nor any field's constant
+  TV_ZERO,
+  TV_NEXT,     // the next valid word: the next entry of the same log, the next try of the same mark
+  TV_OTHER,    // a valid word of another field: another table's entry, another mark (verified, or confirmed)
+  TV_ERASED,   // as if not written
+  TV_SAME,     // the word written, whole
+  TV_COUNT
+};
+static const char* tvName(int v) {
+  static const char* n[] = {"random", "zero", "next", "other", "erased", "same"};
+  return n[v];
+}
+
 struct Power {
   long ops = 0;
   long cut_at = 0;   // 0: no cut
   CutMode mode = CUT_BEFORE;
+  TornValue tv = TV_RANDOM;
+  uint32_t tear_word = 0;   // CUT_WORD: the word of a record write the cut tears
+  uint32_t rng = 1;
   bool dead = false;
-  // 0: apply the operation; 1: apply half of it; 2: skip it. Dead afterwards in cases 1 and 2, and after case 0 for
+  // what the cut hit: a record write (its offset and words), a record erase, or a region
+  bool cut_record_write = false, cut_record_erase = false;
+  uint32_t cut_off = 0, cut_words = 0;
+  // 0: apply the operation; 1: apply part of it; 2: skip it. Dead afterwards in cases 1 and 2, and after case 0 for
   // CUT_AFTER. -1: the power is already off.
   int begin() {
     if (dead) return -1;
     ops++;
     if (cut_at && ops == cut_at) {
       dead = true;
-      return mode == CUT_BEFORE ? 2 : mode == CUT_TORN ? 1 : 0;
+      return mode == CUT_BEFORE ? 2 : (mode == CUT_TORN || mode == CUT_WORD) ? 1 : 0;
     }
     return 0;
   }
+  uint32_t next() {
+    rng ^= rng << 13; rng ^= rng >> 17; rng ^= rng << 5;
+    return rng;
+  }
   void restore() { dead = false; cut_at = 0; }
 };
+
+static bool isConstant(uint32_t w) {
+  return (w & 0xFFFF0000u) == 0x4B4D0000u || (w & 0xFFFFFF00u) == 0x544F4200u || (w & 0xFFF00000u) == 0x50000000u ||
+         w == REC_MAGIC || w == DIGEST_MAGIC;
+}
+
+// A valid word of another field than v's.
+static uint32_t otherField(uint32_t v) {
+  if ((v & 0xFFF00000u) == 0x50000000u) return progressWord((((v >> 16) & 0xF) + 1) % T_COUNT, v & 0xFFFF);
+  if ((v & 0xFFFF0000u) == 0x4B4D0000u) {
+    const uint32_t m = (v >> 8) & 0xFF;
+    return markWord(m == M_VERIFIED ? M_CONFIRMED : M_VERIFIED, v & 0xFF);
+  }
+  if ((v & 0xFFFFFF00u) == 0x544F4200u) return progressWord(T_PROGRAM, v & 0xFF);
+  return progressWord(T_BACKUP, 0);
+}
+
+static uint32_t tornValue(Power* pw, uint32_t v) {
+  switch (pw->tv) {
+    case TV_ZERO: return 0;
+    case TV_NEXT: return v + 1;
+    case TV_OTHER: return otherField(v);
+    case TV_ERASED: return ERASED;
+    case TV_SAME: return v;
+    default: {
+      uint32_t x;
+      do { x = pw->next(); } while (x == ERASED || x == v || isConstant(x));
+      return x;
+    }
+  }
+}
 
 class FakeRegion : public Region {
 public:
@@ -54,6 +114,7 @@ public:
     if (a < 0 || a == 2) return false;
     erases++;
     std::fill(b.begin() + page * ps, b.begin() + page * ps + (a == 1 ? ps / 2 : ps), 0xFF);
+    if (a == 1 && pw->mode == CUT_WORD) garbage(page);
     return a == 0 && !pw->dead;
   }
   bool programPage(uint32_t page, const void* buf) override {
@@ -64,7 +125,11 @@ public:
     const uint8_t* s = static_cast<const uint8_t*>(buf);
     const size_t k = a == 1 ? ps / 2 : ps;
     for (size_t i = 0; i < k; i++) b[page * ps + i] &= s[i];   // programming only clears bits
+    if (a == 1 && pw->mode == CUT_WORD) garbage(page);
     return a == 0 && !pw->dead;
+  }
+  void garbage(uint32_t page) {   // the torn half of a page holds anything
+    for (size_t i = ps / 2; i < ps; i++) b[page * ps + i] = (uint8_t)pw->next();
   }
 };
 
@@ -85,16 +150,35 @@ public:
     const int a = pw->begin();
     if (a < 0 || a == 2) return false;
     writes++;
+    if (pw->dead) {
+      pw->cut_record_write = true;
+      pw->cut_off = off;
+      pw->cut_words = (uint32_t)(n / 4);
+    }
     const uint8_t* s = static_cast<const uint8_t*>(buf);
+    if (a == 1 && pw->mode == CUT_WORD) {   // the words before the torn one, whole; the torn one, anything
+      const uint32_t t = pw->tear_word < n / 4 ? pw->tear_word : (uint32_t)(n / 4 - 1);
+      for (size_t i = 0; i < t * 4; i++) b[off + i] &= s[i];
+      uint32_t v, cur;
+      memcpy(&v, s + t * 4, 4);
+      memcpy(&cur, b.data() + off + t * 4, 4);
+      const uint32_t x = cur & tornValue(pw, v);
+      memcpy(b.data() + off + t * 4, &x, 4);
+      return false;
+    }
     // a word is programmed whole: a torn write stores its first half of words (none of a single word)
     const size_t k = a == 1 ? (n / 4 / 2) * 4 : n;
     for (size_t i = 0; i < k; i++) b[off + i] &= s[i];
+    if (a == 0 && !pw->dead && stop && recordState(*this) == stop_state) pw->dead = true;
     return a == 0 && !pw->dead;
   }
+  bool stop = false;   // the power goes once a write brings the record to stop_state
+  State stop_state = NONE;
   bool erase() override {
     const int a = pw->begin();
     if (a < 0 || a == 2) return false;
     erases++;
+    if (pw->dead) pw->cut_record_erase = true;
     std::fill(b.begin(), b.begin() + (a == 1 ? b.size() / 2 : b.size()), 0xFF);
     return a == 0 && !pw->dead;
   }
@@ -246,6 +330,109 @@ static void sweep(Policy pol, size_t ps, size_t pages, size_t len, int* scenario
       }
     }
   }
+}
+
+// The torn-word sweep: a cut at every operation leaves the word it tears holding each kind of value in turn (every word
+// of a longer record write in turn), then resets until the board is steady. Allowed: the new image confirmed, the old
+// image restored byte-identical, or main untouched. Never a main that is neither image, never a HALT, and CORRUPT only
+// where the cut tore the arm (the header) or the erase that ends the apply.
+struct TornCounts {
+  int scenarios = 0, adversarial = 0, record_words = 0;
+};
+
+static void tornSweep(Policy pol, size_t ps, size_t pages, size_t len, TornCounts* c) {
+  const long total = opsWithoutCut(pol, ps, pages, len);
+  ASSERT_GT(total, 20);
+  for (long n = 1; n <= total; n++) {
+    for (int tv = 0; tv < TV_COUNT; tv++) {
+      const int seeds = tv == TV_RANDOM ? 3 : 1;
+      for (int seed = 1; seed <= seeds; seed++) {
+        uint32_t words = 1;
+        for (uint32_t tw = 0; tw < words; tw++) {
+          World w(ps, pages, len);
+          w.pw.tv = (TornValue)tv;
+          w.pw.tear_word = tw;
+          w.pw.rng = 0x9E3779B9u * (uint32_t)(n * 7 + seed) + tw;
+          const ApplyRun r = sweepOne(w, pol, n, CUT_WORD);
+          if (w.pw.cut_record_write && w.pw.cut_words > words) words = w.pw.cut_words;
+          const bool header = w.pw.cut_record_write && w.pw.cut_off == OFF_HEADER;
+          const bool boot_word = w.pw.cut_record_write && w.pw.cut_off >= OFF_BOOTS && w.pw.cut_off < OFF_TABLES;
+          SCOPED_TRACE(testing::Message() << "cut at op " << n << " of " << total << ", torn " << tvName(tv) << " seed "
+                                          << seed << " word " << tw << (w.pw.cut_record_write ? " record" : "")
+                                          << " off " << w.pw.cut_off);
+          c->scenarios++;
+          if (tv == TV_ZERO || tv == TV_NEXT || tv == TV_OTHER) c->adversarial++;
+          if (w.pw.cut_record_write) c->record_words++;
+          EXPECT_FALSE(r.booted_other) << "the loader started a main that was neither image";
+          EXPECT_EQ(0, r.halts_powered);
+          EXPECT_EQ(NONE, r.final_state) << "the apply ends with the record cleared";
+          EXPECT_FALSE(r.floor_rose_unconfirmed) << "the floor may not rise on trial";
+          EXPECT_LE(r.trial_runs, (int)TRIAL_BOOTS);
+          if (r.saw_corrupt) EXPECT_TRUE(header || w.pw.cut_record_erase) << "CORRUPT for a torn step";
+          if (pol == CONFIRMS) {
+            if (!header) EXPECT_EQ(F_NEW, r.final_main) << "the new image, confirmed";
+            else EXPECT_NE(F_OTHER, r.final_main);
+            if (r.final_main == F_NEW) EXPECT_TRUE(r.new_floor_rose);
+          } else {
+            EXPECT_EQ(F_OLD, r.final_main) << "the old image, byte-identical";
+            EXPECT_FALSE(r.new_floor_rose);
+            // a torn boot word counts no boot: only one that holds its own value counts, as if written whole
+            if (!r.saw_corrupt) EXPECT_EQ((int)TRIAL_BOOTS - (boot_word && tv == TV_SAME ? 1 : 0), r.trial_runs);
+          }
+        }
+      }
+    }
+  }
+}
+
+TEST(LoaderSweep, ATornWordAtEveryOperationEndsConfirmedRestoredOrUntouched) {
+  TornCounts c;
+  tornSweep(CONFIRMS, 256, 16, 2000, &c);
+  tornSweep(NEVER_CONFIRMS, 256, 16, 2000, &c);
+  tornSweep(CONFIRMS, 4096, 4, 3 * 4096, &c);
+  tornSweep(NEVER_CONFIRMS, 4096, 4, 3 * 4096, &c);
+  EXPECT_GT(c.adversarial, 0);
+  printf("[ sweep ] torn word: %d scenarios, %d with an adversarial value, %d tearing a record write\n", c.scenarios,
+         c.adversarial, c.record_words);
+}
+
+TEST(LoaderSweep, TwoTornWordsInOneApply) {
+  const long total = opsWithoutCut(NEVER_CONFIRMS);
+  int n = 0;
+  for (long a = 1; a <= total; a++) {
+    for (long gap : {1L, 2L, 3L, 5L}) {
+      for (TornValue tv : {TV_RANDOM, TV_ZERO, TV_NEXT, TV_OTHER}) {
+        World w;
+        w.pw.cut_at = a;
+        w.pw.mode = CUT_WORD;
+        w.pw.tv = tv;
+        w.pw.rng = (uint32_t)(a * 31 + gap);
+        w.arm();
+        int new_runs = 0;
+        bool second = false;
+        for (int b = 0; b < 40; b++) {
+          if (w.pw.dead) {
+            w.pw.restore();
+            if (!second) { second = true; w.pw.cut_at = w.pw.ops + gap; w.pw.mode = CUT_WORD; }
+          }
+          const Outcome o = w.boot();
+          if (w.pw.dead) continue;
+          ASSERT_EQ(BOOT_MAIN, o.action) << "cuts at " << a << " and +" << gap << " " << tvName(tv);
+          ASSERT_TRUE(w.mainIsNew() || w.mainIsOld()) << "cuts at " << a << " and +" << gap << " " << tvName(tv);
+          if (w.mainIsNew()) new_runs++;
+          const State s = recordState(w.rec);
+          if (w.mainIsOld() && s != ARMED && s != NONE) clear(w.rec);
+        }
+        if (w.pw.dead) w.pw.restore();
+        n++;
+        EXPECT_TRUE(w.mainIsOld()) << "cuts at " << a << " and +" << gap << " " << tvName(tv);
+        EXPECT_LE(new_runs, (int)TRIAL_BOOTS);
+        EXPECT_EQ(NONE, recordState(w.rec));
+      }
+    }
+  }
+  EXPECT_GT(n, 100);
+  printf("[ sweep ] two torn words: %d scenarios\n", n);
 }
 
 TEST(LoaderSweep, WithoutACutTheNewImageIsConfirmed) {
@@ -652,19 +839,25 @@ static void armAnd(World& w, uint32_t off, uint32_t v) {
 TEST(Record, FieldsNoStepWritesAreCorrupt) {
   struct Case { const char* what; uint32_t off; uint32_t v; };
   const Case cases[] = {
-    {"a mark that is not its constant", OFF_MARKS + M_PROGRAMMED * 4, 0x12345678},
-    {"an unknown mark", OFF_MARKS + 12 * 4, markWord(12)},
-    {"programmed without a backup", OFF_MARKS + M_PROGRAMMED * 4, markWord(M_PROGRAMMED)},
-    {"confirmed without a trial", OFF_MARKS + M_CONFIRMED * 4, markWord(M_CONFIRMED)},
-    {"reverted without a backup", OFF_MARKS + M_REVERTED * 4, markWord(M_REVERTED)},
-    {"a boot before verify", OFF_BOOTS, bootWord(0)},
+    {"a programmed mark, even torn, before the program", markOff(M_PROGRAMMED, 0), 0x12345678},
+    {"an unknown mark", markOff(7, 0), markWord(7, 0)},
+    {"programmed without a backup", markOff(M_PROGRAMMED, 0), markWord(M_PROGRAMMED, 0)},
+    {"confirmed without a trial", markOff(M_CONFIRMED, 0), markWord(M_CONFIRMED, 0)},
+    {"a torn confirm without a trial", markOff(M_CONFIRMED, 0), 0},
+    {"reverted without a backup", markOff(M_REVERTED, 0), markWord(M_REVERTED, 0)},
+    {"reverting without a backup", markOff(M_REVERTING, 0), markWord(M_REVERTING, 0)},
+    {"a mark's second try with its first erased", markOff(M_REFUSED, 1), markWord(M_REFUSED, 1)},
+    {"a boot before verify", bootOff(0), bootWord(0)},
+    {"a torn boot word before verify", bootOff(0), 0},
     {"a gap in the backup table", tableOff(T_BACKUP, 1), progressWord(T_BACKUP, 1)},
-    {"a progress word of another table", tableOff(T_BACKUP, 0), progressWord(T_PROGRAM, 0)},
-    {"a progress word of another page", tableOff(T_BACKUP, 0), progressWord(T_BACKUP, 1)},
     {"program progress without a backup", tableOff(T_PROGRAM, 0), progressWord(T_PROGRAM, 0)},
+    {"a torn program word without a backup", tableOff(T_PROGRAM, 0), 0},
+    {"a torn revert word without reverting", tableOff(T_REVERT, 0), 0x12345678},
     {"data after the header", 48, 0},
-    {"data after the boot words", OFF_BOOTS + BOOT_SLOTS * 4, 0},
-    {"a torn digest", OFF_DIGEST, 0x01020304},
+    {"data after the digest tries", OFF_DIGEST + DIGEST_TRIES * DIGEST_LEN, 0},
+    {"data after the tables", OFF_END, 0},
+    {"a digest, even torn, before the backup is whole", OFF_DIGEST, 0x01020304},
+    {"a second digest try with the first erased", digestOff(1), 0},
   };
   for (const Case& c : cases) {
     World w;
@@ -688,7 +881,10 @@ TEST(Record, AFourthBootWordIsCorrupt) {
   ASSERT_TRUE(w.arm());
   for (int i = 0; i < 3; i++) ASSERT_EQ(TRIAL, w.boot().state);
   const uint32_t v = bootWord(3);
-  memcpy(w.rec.b.data() + OFF_BOOTS + 12, &v, 4);
+  memcpy(w.rec.b.data() + bootOff(3), &v, 4);
+  EXPECT_EQ(CORRUPT, recordState(w.rec));
+  const uint32_t z = 0;   // nor a torn one: no boot word is written after the third
+  memcpy(w.rec.b.data() + bootOff(3), &z, 4);
   EXPECT_EQ(CORRUPT, recordState(w.rec));
 }
 
@@ -723,6 +919,236 @@ TEST(Record, EachStateOnTheWayIsReadBack) {
   ASSERT_EQ(REVERTED, Ldr::boot(spy, w.stage, w.backup, w.main).state);
   const std::vector<State> want = {ARMED, BACKING_UP, PROGRAMMING, VERIFYING, TRIAL, REVERTING, REVERTED};
   EXPECT_EQ(want, spy.seen);
+}
+
+static void expectCorruptAndInertKeepMain(World& w) {
+  EXPECT_EQ(CORRUPT, recordState(w.rec));
+  const std::vector<uint8_t> main_before = w.main.b;
+  const int ops = w.main.erases + w.main.programs + w.backup.erases + w.backup.programs;
+  const Outcome o = w.boot();
+  EXPECT_EQ(BOOT_MAIN, o.action);
+  EXPECT_EQ(CORRUPT, o.state);
+  EXPECT_EQ(ops, w.main.erases + w.main.programs + w.backup.erases + w.backup.programs);
+  EXPECT_EQ(main_before, w.main.b);
+  EXPECT_FALSE(mayFloorRise(w.rec));
+  EXPECT_FALSE(w.arm()) << "never armed over";
+}
+
+// --- Torn words, field by field ---
+
+// Runs the apply until a write brings the record to `s`, then stops there with the power back.
+static void runTo(World& w, State s) {
+  w.rec.stop = true;
+  w.rec.stop_state = s;
+  if (recordState(w.rec) == NONE) w.arm();
+  if (!w.pw.dead) w.boot();
+  w.pw.restore();
+  w.rec.stop = false;
+  ASSERT_EQ(s, recordState(w.rec));
+}
+
+static void put(World& w, uint32_t off, uint32_t v) { memcpy(w.rec.b.data() + off, &v, 4); }
+static uint32_t at(World& w, uint32_t off) {
+  uint32_t v;
+  memcpy(&v, w.rec.b.data() + off, 4);
+  return v;
+}
+
+// The values a torn word may hold that are not its own: each must read as the step not done.
+static std::vector<uint32_t> tornValues(uint32_t v) {
+  return {0u, v + 1, otherField(v), 0x12345678u, v & 0x0000FFFFu, v ^ 0x80000000u};
+}
+
+TEST(Torn, AProgressWordIsSkippedAndThePageCopiedAgainIntoTheNextSlot) {
+  struct Case { Table t; State s; };
+  for (const Case c : {Case{T_BACKUP, BACKING_UP}, Case{T_PROGRAM, PROGRAMMING}, Case{T_REVERT, REVERTING}}) {
+    for (size_t k = 0; k < tornValues(0).size(); k++) {
+      World w;
+      if (c.t == T_REVERT) {
+        runTo(w, TRIAL);
+        ASSERT_TRUE(signalDeadline(w.rec));
+      }
+      runTo(w, c.s);
+      Record r;
+      recordRead(w.rec, &r);
+      const uint32_t done = r.done[c.t];
+      const int32_t slot = r.next_table[c.t];
+      ASSERT_GE(slot, 0);
+      const uint32_t tv = tornValues(progressWord(c.t, done))[k];
+      put(w, tableOff(c.t, (uint32_t)slot), tv);   // the next entry's write, torn
+      ASSERT_EQ(c.s, recordRead(w.rec, &r)) << c.t << " " << std::hex << tv;
+      EXPECT_EQ(done, r.done[c.t]) << "a torn entry is no progress";
+      EXPECT_EQ(1u, r.torn);
+      EXPECT_EQ(slot + 1, r.next_table[c.t]) << "the entry goes into the next slot";
+      const Outcome o = w.boot();
+      ASSERT_EQ(BOOT_MAIN, o.action);
+      recordRead(w.rec, &r);
+      EXPECT_EQ(r.pages, r.done[c.t]);
+      EXPECT_EQ(tv, at(w, tableOff(c.t, (uint32_t)slot))) << "the torn word is left as it is";
+      EXPECT_EQ(progressWord(c.t, done), at(w, tableOff(c.t, (uint32_t)slot + 1)));
+      if (c.t == T_REVERT) {
+        EXPECT_EQ(REVERTED, o.state);
+        EXPECT_TRUE(w.mainIsOld());
+      } else {
+        EXPECT_EQ(TRIAL, o.state);
+        EXPECT_TRUE(w.mainIsNew());
+      }
+    }
+  }
+}
+
+TEST(Torn, AMarkIsNotSetAndIsWrittenIntoItsNextTry) {
+  for (uint32_t tv : tornValues(markWord(M_VERIFIED, 0))) {
+    World w;
+    runTo(w, VERIFYING);
+    put(w, markOff(M_VERIFIED, 0), tv);
+    Record r;
+    ASSERT_EQ(VERIFYING, recordRead(w.rec, &r)) << std::hex << tv;
+    EXPECT_FALSE(r.mark[M_VERIFIED]);
+    EXPECT_EQ(1, r.next_mark[M_VERIFIED]);
+    EXPECT_EQ(TRIAL, w.boot().state);
+    EXPECT_EQ(markWord(M_VERIFIED, 1), at(w, markOff(M_VERIFIED, 1)));
+    EXPECT_TRUE(w.mainIsNew());
+  }
+}
+
+TEST(Torn, ARevertMarkTornIntoAnotherMarksValueIsNotThatMark) {
+  // main fails its hash: the loader writes reverting, torn into verified's and confirmed's own values
+  for (uint32_t tv : {markWord(M_VERIFIED, 0), markWord(M_CONFIRMED, 0), markWord(M_REVERTING, 1), 0u}) {
+    World w;
+    runTo(w, VERIFYING);
+    w.main.b[100] ^= 0x01;
+    put(w, markOff(M_REVERTING, 0), tv);
+    Record r;
+    ASSERT_EQ(VERIFYING, recordRead(w.rec, &r)) << std::hex << tv;
+    EXPECT_FALSE(r.mark[M_VERIFIED]);
+    EXPECT_FALSE(r.mark[M_REVERTING]);
+    const Outcome o = w.boot();
+    EXPECT_EQ(REVERTED, o.state) << "verified again, it fails again, and reverts";
+    EXPECT_TRUE(w.mainIsOld());
+  }
+}
+
+TEST(Torn, ABootWordCountsNoBootAndTheTrialStillEnds) {
+  World w;
+  runTo(w, TRIAL);
+  ASSERT_EQ(TRIAL, w.boot().state);   // boot 1
+  Record r;
+  recordRead(w.rec, &r);
+  put(w, bootOff((uint32_t)r.next_boot), bootWord(1) + 1);   // boot 2's word, torn into boot 3's value
+  recordRead(w.rec, &r);
+  EXPECT_EQ(1u, r.boots) << "a torn boot word counts no boot";
+  int runs = 1;
+  for (;;) {
+    const Outcome o = w.boot();
+    if (o.state != TRIAL) {
+      EXPECT_EQ(REVERTED, o.state);
+      break;
+    }
+    runs++;
+    ASSERT_LE(runs, 3);
+  }
+  EXPECT_EQ(3, runs) << "three boots that ran, then the revert";
+  EXPECT_TRUE(w.mainIsOld());
+
+  // every boot slot torn: the trial cannot be counted, so it ends rather than run on
+  World v;
+  runTo(v, TRIAL);
+  for (uint32_t j = 0; j < BOOT_SLOTS; j++) put(v, bootOff(j), 0);
+  ASSERT_EQ(TRIAL, recordRead(v.rec, &r));
+  EXPECT_EQ(-1, r.next_boot);
+  EXPECT_EQ(REVERTED, v.boot().state);
+  EXPECT_TRUE(v.mainIsOld());
+}
+
+TEST(Torn, ADigestIsMadeAgainIntoTheNextTry) {
+  World base;
+  runTo(base, PROGRAMMING);
+  Record good;
+  recordRead(base.rec, &good);
+  ASSERT_TRUE(good.digest_set);
+  const std::vector<uint8_t> rec = base.rec.b;
+  for (uint32_t k = 0; k < DIGEST_LEN / 4; k++) {   // torn at each word: the ones before whole, the rest erased
+    for (uint32_t tv : {0u, 0x12345678u, DIGEST_MAGIC, ERASED - 1}) {
+      World w;
+      w.rec.b = rec;
+      w.backup.b = base.backup.b;
+      for (uint32_t i = k * 4; i < DIGEST_LEN; i++) w.rec.b[OFF_DIGEST + i] = 0xFF;
+      uint32_t own;
+      memcpy(&own, rec.data() + OFF_DIGEST + k * 4, 4);
+      if (tv == own) continue;
+      put(w, OFF_DIGEST + k * 4, tv);
+      Record r;
+      ASSERT_EQ(BACKING_UP, recordRead(w.rec, &r)) << k << " " << std::hex << tv;
+      EXPECT_FALSE(r.digest_set);
+      EXPECT_EQ(1, r.next_digest);
+      EXPECT_EQ(TRIAL, w.boot().state);
+      recordRead(w.rec, &r);
+      EXPECT_EQ(0, memcmp(r.digest, good.digest, 32));
+      EXPECT_EQ(0, memcmp(w.rec.b.data() + digestOff(1), rec.data() + OFF_DIGEST, DIGEST_LEN));
+    }
+  }
+}
+
+TEST(Torn, WhenEveryTryIsTornTheApplyEndsSafely) {
+  {   // the backup's entries: refused, main untouched
+    World w;
+    ASSERT_TRUE(w.arm());
+    for (uint32_t j = 0; j < TABLE_SLOTS; j++) put(w, tableOff(T_BACKUP, j), 0);
+    EXPECT_EQ(ARMED, recordState(w.rec));
+    EXPECT_EQ(REFUSED, w.boot().state);
+    EXPECT_EQ(0, w.main.erases + w.main.programs);
+  }
+  {   // the digest: refused, main untouched
+    World w;
+    runTo(w, PROGRAMMING);
+    for (uint32_t i = 0; i < DIGEST_TRIES * DIGEST_LEN; i++) w.rec.b[OFF_DIGEST + i] = 0;
+    EXPECT_EQ(BACKING_UP, recordState(w.rec));
+    EXPECT_EQ(REFUSED, w.boot().state);
+    EXPECT_EQ(0, w.main.erases + w.main.programs);
+    EXPECT_TRUE(w.mainIsOld());
+  }
+  {   // the program's entries, part way through: reverted
+    World w;
+    runTo(w, PROGRAMMING);
+    Record r;
+    for (int i = 0; i < 3; i++) {   // three pages programmed
+      w.rec.stop = true;
+      w.rec.stop_state = PROGRAMMING;
+      w.boot();
+      w.pw.restore();
+    }
+    w.rec.stop = false;
+    recordRead(w.rec, &r);
+    ASSERT_EQ(3u, r.done[T_PROGRAM]);
+    for (uint32_t j = (uint32_t)r.next_table[T_PROGRAM]; j < TABLE_SLOTS; j++) put(w, tableOff(T_PROGRAM, j), 0);
+    EXPECT_EQ(REVERTED, w.boot().state);
+    EXPECT_TRUE(w.mainIsOld());
+  }
+  {   // verified's tries: reverted rather than trial an image whose hash was never recorded
+    World w;
+    runTo(w, VERIFYING);
+    for (uint32_t a = 0; a < MARK_TRIES; a++) put(w, markOff(M_VERIFIED, a), 0);
+    EXPECT_EQ(VERIFYING, recordState(w.rec));
+    EXPECT_EQ(REVERTED, w.boot().state);
+    EXPECT_TRUE(w.mainIsOld());
+  }
+  {   // reverting's tries: the loader halts, main is not started
+    World w;
+    runTo(w, TRIAL);
+    ASSERT_TRUE(signalDeadline(w.rec));
+    for (uint32_t a = 0; a < MARK_TRIES; a++) put(w, markOff(M_REVERTING, a), 0);
+    EXPECT_EQ(TRIAL, recordState(w.rec));
+    EXPECT_EQ(HALT, w.boot().action);
+  }
+}
+
+TEST(Torn, ACorruptRecordIsNeverReadAsNothingArmed) {
+  // what no step writes stays corrupt and inert, torn words or not
+  World w;
+  runTo(w, PROGRAMMING);
+  put(w, tableOff(T_PROGRAM, 1), progressWord(T_PROGRAM, 0));   // after an erased slot
+  expectCorruptAndInertKeepMain(w);
 }
 
 int main(int argc, char** argv) {
