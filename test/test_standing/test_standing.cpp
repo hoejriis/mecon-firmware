@@ -365,6 +365,146 @@ TEST_F(KeptOps, TheRingOverflowShowsInDroppedAndInTheCursors) {
   EXPECT_NE(kcall(s, "report.list", R"({"after":10})").find(R"("dropped":0)"), std::string::npos);
 }
 
+// ---- report.now and the duty window: airtime first, a bounded hold, and a sequence number only for a report that is built
+
+namespace {
+
+bool g_air = true;
+uint32_t g_wait_ms = 0;
+uint32_t g_now_at = 1000000;
+bool nAir(void*) { return g_air; }
+uint32_t nWait(void*) { return g_wait_ms; }
+Status oNowT(OpContext& c) { return S(c)->opNow(c, g_now_at); }
+const OpEntry NOPS[] = {{"report.now", oNowT, PRIV_WRITE, false}, {"standing.list", ::oList, PRIV_READ, false}};
+const char* NOW = R"({"fields":["health"],"to":"abababababababababababababababababababababababababababababababab"})";
+
+std::string ncall(StandingService& s, const std::string& op, const std::string& args = "") {
+  Dispatcher d(NOPS, sizeof(NOPS) / sizeof(NOPS[0]), allow, nullptr, &s);
+  const std::string m = R"({"v":1,"id":"q","op":")" + op + "\"" + (args.empty() ? "" : R"(,"args":)" + args) + "}";
+  std::vector<char> out(1000);
+  const int n = d.handle(m.data(), m.size(), out.data(), out.size(), nullptr);
+  return n < 0 ? "<overflow>" : std::string(out.data(), n);
+}
+
+struct NowDuty : ::testing::Test {
+  RamStore store;
+  StandingService s;
+  void SetUp() override {
+    g_seq = 0; g_send_ok = true; g_priv = true; g_who = ""; g_air = true; g_wait_ms = 0; g_now_at = 1000000;
+    s.begin(ReportHost{kSend, kProduced, kPriv, kWho, hValid, hRandom, nAir, &store, nullptr, nullptr, nullptr, 0, nWait}, 1000);
+  }
+};
+
+}  // namespace
+
+TEST_F(NowDuty, WithRoomItIsBuiltAndSentAtOnce) {
+  const std::string r = ncall(s, "report.now", NOW);
+  EXPECT_NE(r.find(R"("status":"ok")"), std::string::npos) << r;
+  EXPECT_NE(r.find(R"("seq":1,"duty_held":false)"), std::string::npos) << r;
+  EXPECT_EQ(g_seq, 1u);
+}
+
+TEST_F(NowDuty, WithNoRoomItIsHeldUnbuiltAndSentWhenRoomComes) {
+  g_air = false;
+  g_wait_ms = 40500;
+  const std::string r = ncall(s, "report.now", NOW);
+  EXPECT_NE(r.find(R"("status":"ok")"), std::string::npos) << r;
+  EXPECT_NE(r.find(R"("duty_held":true,"wait_s":41)"), std::string::npos) << r;
+  EXPECT_EQ(r.find("\"seq\""), std::string::npos) << "nothing is built, so it has no sequence number yet: " << r;
+  EXPECT_EQ(g_seq, 0u) << "no sequence number taken";
+  EXPECT_NE(ncall(s, "standing.list").find(R"("report_now_held":true,"report_now_expired":0)"), std::string::npos) << ncall(s, "standing.list");
+  s.tick(g_now_at + 1000);
+  s.tick(g_now_at + 40000);
+  EXPECT_EQ(g_seq, 0u) << "still no room: still held";
+  g_air = true;
+  s.tick(g_now_at + 41000);
+  EXPECT_EQ(g_seq, 1u) << "room came: built and sent now";
+  s.tick(g_now_at + 42000);
+  EXPECT_EQ(g_seq, 1u) << "once";
+  EXPECT_NE(ncall(s, "standing.list").find(R"("report_now_held":false,"report_now_expired":0)"), std::string::npos) << ncall(s, "standing.list");
+}
+
+TEST_F(NowDuty, AHeldRequestExpiresAtItsBoundCountedAndUnnumbered) {
+  g_air = false;
+  g_wait_ms = 30000;
+  ASSERT_NE(ncall(s, "report.now", NOW).find(R"("duty_held":true)"), std::string::npos);
+  s.tick(g_now_at + StandingService::NOW_HOLD_MS - 1);
+  EXPECT_NE(ncall(s, "standing.list").find(R"("report_now_held":true)"), std::string::npos) << "not yet";
+  s.tick(g_now_at + StandingService::NOW_HOLD_MS);
+  EXPECT_NE(ncall(s, "standing.list").find(R"("report_now_held":false,"report_now_expired":1)"), std::string::npos) << ncall(s, "standing.list");
+  g_air = true;
+  s.tick(g_now_at + StandingService::NOW_HOLD_MS + 1000);
+  EXPECT_EQ(g_seq, 0u) << "dropped, never sent late, and no sequence number spent";
+}
+
+TEST_F(NowDuty, ARequestStampedAfterTheLoopsTimeIsNotExpiredAtOnce) {
+  g_air = false;
+  g_wait_ms = 30000;
+  ASSERT_NE(ncall(s, "report.now", NOW).find(R"("duty_held":true)"), std::string::npos);
+  s.tick(g_now_at - 40);   // the loop read its time before the request was stamped
+  EXPECT_NE(ncall(s, "standing.list").find(R"("report_now_held":true,"report_now_expired":0)"), std::string::npos) << ncall(s, "standing.list");
+}
+
+TEST_F(NowDuty, AWaitBeyondTheBoundIsRefusedAndTakesNoSequenceNumber) {
+  g_air = false;
+  g_wait_ms = StandingService::NOW_HOLD_MS + 1;
+  const std::string r = ncall(s, "report.now", NOW);
+  EXPECT_NE(r.find(R"("status":"busy")"), std::string::npos) << r;
+  EXPECT_NE(r.find(R"("error":"duty")"), std::string::npos) << r;
+  EXPECT_NE(ncall(s, "standing.list").find(R"("report_now_held":false,"report_now_expired":0)"), std::string::npos);
+  g_air = true;
+  s.tick(g_now_at + 1000);
+  EXPECT_EQ(g_seq, 0u) << "nothing held, nothing built";
+  g_now_at += 1000;
+  EXPECT_NE(ncall(s, "report.now", NOW).find(R"("seq":1,)"), std::string::npos) << "a refusal is not a request taken: no rate limit, and the next number is 1";
+}
+
+TEST_F(NowDuty, OneIsHeldAtATime) {
+  g_air = false;
+  g_wait_ms = 30000;
+  ASSERT_NE(ncall(s, "report.now", NOW).find(R"("duty_held":true)"), std::string::npos);
+  g_now_at += 10000;
+  EXPECT_NE(ncall(s, "report.now", NOW).find(R"("error":"rate-limited")"), std::string::npos);
+  g_now_at += StandingService::NOW_GAP_MS;
+  const std::string r = ncall(s, "report.now", NOW);
+  EXPECT_NE(r.find(R"("status":"busy")"), std::string::npos) << r;
+  EXPECT_NE(r.find(R"("error":"held")"), std::string::npos) << r;
+  EXPECT_EQ(g_seq, 0u);
+}
+
+TEST_F(NowDuty, ARadioThatWillNotTakeItWhenRoomComesCountsItAsExpired) {
+  g_air = false;
+  g_wait_ms = 30000;
+  ASSERT_NE(ncall(s, "report.now", NOW).find(R"("duty_held":true)"), std::string::npos);
+  g_air = true;
+  g_send_ok = false;
+  s.tick(g_now_at + 31000);
+  EXPECT_NE(ncall(s, "standing.list").find(R"("report_now_held":false,"report_now_expired":1)"), std::string::npos) << ncall(s, "standing.list");
+}
+
+bool nNoChannel(void*, const uint8_t* to, int slot) { return slot < 0 && to; }
+
+TEST_F(NowDuty, ADestinationTheRoleCannotSendToIsRefusedBeforeAnyHold) {
+  StandingService b;
+  b.begin(ReportHost{kSend, kProduced, kPriv, kWho, hValid, hRandom, nAir, &store, nullptr, nullptr, nullptr, 0, nWait, nNoChannel}, 1000);
+  g_air = false;
+  g_wait_ms = 30000;
+  const std::string r = ncall(b, "report.now", R"({"fields":["health"],"slot":0})");
+  EXPECT_NE(r.find(R"("error":"not-sent")"), std::string::npos) << "answered now, not held to fail later: " << r;
+  EXPECT_NE(ncall(b, "standing.list").find(R"("report_now_held":false,"report_now_expired":0)"), std::string::npos) << ncall(b, "standing.list");
+  EXPECT_NE(ncall(b, "report.now", NOW).find(R"("duty_held":true)"), std::string::npos) << "a node key it can send to is held as before";
+}
+
+TEST_F(NowDuty, TheDeploymentGoingDropsAHeldRequest) {
+  g_air = false;
+  g_wait_ms = 30000;
+  ASSERT_NE(ncall(s, "report.now", NOW).find(R"("duty_held":true)"), std::string::npos);
+  s.clear();
+  g_air = true;
+  s.tick(g_now_at + 31000);
+  EXPECT_EQ(g_seq, 0u);
+}
+
 int main(int argc, char** argv) {
   ::testing::InitGoogleTest(&argc, argv);
   return RUN_ALL_TESTS();

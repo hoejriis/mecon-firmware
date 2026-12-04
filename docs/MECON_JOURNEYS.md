@@ -133,9 +133,9 @@ A node with no IP link sends a small signed report over LoRa. The manager can as
 
 | Operation | What it does | Defined in |
 |---|---|---|
-| `report.now` | Sends one compact report to `to` (a node key) or to `slot`, and returns its `seq`. At most once in 30 s | [OPERATIONS](contract/OPERATIONS.md) section 5.1; [TELEMETRY](contract/TELEMETRY.md), compact reports |
+| `report.now` | Sends one compact report to `to` (a node key) or to `slot`, and returns its `seq`. With no airtime, answers `duty_held` with `wait_s` and no `seq`, and sends it when room comes, within 10 minutes. At most once in 30 s | [OPERATIONS](contract/OPERATIONS.md) section 5.1; [TELEMETRY](contract/TELEMETRY.md), compact reports |
 | `standing.put` | Sends that report every `every_s` while the manager is away, with `runs` and `durable`. The same `id` replaces | [OPERATIONS](contract/OPERATIONS.md) section 5.1 |
-| `standing.list` | Each instruction, with `runs_left`, and since boot `runs`, `failed` and `skipped` | [OPERATIONS](contract/OPERATIONS.md) section 5.1 |
+| `standing.list` | Each instruction, with `runs_left`, and since boot `runs`, `failed` and `skipped`; `report_now_held` and `report_now_expired` | [OPERATIONS](contract/OPERATIONS.md) section 5.1 |
 | `standing.remove` | Removes one by `id` | [OPERATIONS](contract/OPERATIONS.md) section 5.1 |
 | `report.list`, `report.ack` | *(Since v0.3.21.)* Collect the reports a `keep` instruction kept, and release them | [OPERATIONS](contract/OPERATIONS.md) section 5.1 |
 | `status.get` | `lora`, and on a Companion `rf` and `lora_tx` | [LORA_MANAGEMENT](contract/LORA_MANAGEMENT.md) section 7 |
@@ -170,7 +170,7 @@ Layout 0x1E, version 1, little-endian: fields, boot u32, seq u32, time u32 (0 wh
 |---|---|
 | At most 4 standing instructions | [OPERATIONS](contract/OPERATIONS.md) section 5.1 |
 | `every_s` from 900 s to 30 days, jitter up to a tenth of the period and at most 5 minutes | [OPERATIONS](contract/OPERATIONS.md) section 5.1 |
-| `report.now` at most once in 30 s, else `busy` / `rate-limited` | [TELEMETRY](contract/TELEMETRY.md), compact reports |
+| `report.now` at most once in 30 s, else `busy` / `rate-limited`. One held for airtime at a time (`busy` / `held`), for at most 10 minutes, then dropped and counted in `report_now_expired`. A wait estimated over 10 minutes is `busy` / `duty` | [TELEMETRY](contract/TELEMETRY.md), compact reports |
 | A full report is at most 113 bytes (129 with the optional `counters`), signed with the node key. A boot that cannot sign sends none | [TELEMETRY](contract/TELEMETRY.md), compact reports |
 | Every report goes through the duty window like any transmission. The window is seeded at the limit after boot and drains over an hour, so a reboot cannot exceed the limit | [TELEMETRY](contract/TELEMETRY.md), `radio` |
 | A management message over LoRa is at most 1,024 bytes (8 frames). A `standing.put` request is several frames | [LORA_MANAGEMENT](contract/LORA_MANAGEMENT.md) section 4 |

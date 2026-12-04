@@ -373,6 +373,8 @@ private:
   static bool reportIssuerValid(void* user, const char* issuer);
   static uint32_t reportRandom(void* user);
   static bool reportAirtimeOk(void* user);
+  static uint32_t reportAirtimeWaitMs(void* user);
+  static bool reportCanSend(void* user, const uint8_t* to, int slot);
   Iface::LoraLink _lora, _rf;
   Link _lora_link;
   bool _on_lora = false, _lora_channel = false;

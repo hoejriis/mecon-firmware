@@ -28,12 +28,16 @@
 # rounded up to a whole KB. The nRF52 rows grew 224 to 256 B (the manifest's two optional fields) and had room.
 # The repeated block answer's repeat count (src/helpers/iface/LoraTransfer.cpp): measured by CI, the V3 Repeater +128 B and the V4
 # standalone Companion +16 B over their rows; those two rows were raised to the measured use rounded up to a whole KB.
+# report.now held for airtime (src/helpers/iface/StandingOps.cpp, Dispatcher::getDutyWaitMs, the report hosts): measured by the
+# target-boards workflow against main, flash +852 to +868 B on the Heltec Repeaters and Room servers and +1,264 / +1,288 B on the
+# standalone Companions, which also carry their own host glue; the six rows over budget were raised to the measured use rounded up to a whole KB.
 # cli.run, one signed console line (src/helpers/iface/CliRunOps.cpp, Issue #701): measured by the target-boards workflow on
 # this change, flash +3,184 to +3,536 B on the ESP32 rows with the device interface and +7,216 to +7,520 B on the nRF52 rows
 # (against the latest successful main run), static RAM +8 to +16 B. The 13 rows it put over were raised to the measured use
 # rounded up to a whole KB. WioTrackerL1_companion_radio_ble leaves cli.run out (MECON_NO_CLI_RUN): its part is full.
 # BLE debug logging left out of WioTrackerL1_companion_radio_ble (its prints went to a serial port the BLE build does not
-# otherwise use): measured 704,976 to 704,256 B flash (-720), RAM unchanged at 94,596 B; its row set to the measured use rounded up.
+# otherwise use): measured 704,976 to 704,256 B flash (-720), RAM unchanged at 94,596 B. With main's report.now change merged in,
+# measured 705,408 B flash and 94,652 B RAM; its row is set to that flash use rounded up to a whole KB.
 # environment                             flash        ram
 Heltec_v3_companion_radio_ble           1459200     122880
 Heltec_v3_companion_radio_standalone     1848320     141312
@@ -51,7 +55,7 @@ t1000e_companion_radio_ble               617472      168960
 t1000e_companion_radio_usb               610304      164864
 t1000e_repeater                          557056      43008
 t1000e_room_server                       545792      49152
-WioTrackerL1_companion_radio_ble         704512      95232
+WioTrackerL1_companion_radio_ble         705536      95232
 WioTrackerL1_companion_radio_usb         703488      91136
 WioTrackerL1_repeater                    641024      46080
 WioTrackerL1_room_server                 627712      51200
