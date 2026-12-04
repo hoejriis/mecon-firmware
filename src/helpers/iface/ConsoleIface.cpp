@@ -1,5 +1,6 @@
 #include "ConsoleIface.h"
 #include "AuditOps.h"
+#include "CliRunOps.h"
 #include "../HeapFloor.h"
 #include "../HeapWatch.h"
 #include <helpers/esp32/NativeUsbTx.h>
@@ -57,7 +58,7 @@ const char* const CAPABILITIES[] = {"hello", "status.get", "config.schema", "con
                                     "channel.list", "channel.get", "channel.put", "channel.remove", "mgmt.channel.get",
                                     "mgmt.channel.bind", "mgmt.channel.rotate", "mgmt.channel.unbind", "job.get", "job.list",
                                     "job.ack", "job.cancel", "job.confirm", "update.manifest", "update.status",
-                                    "update.offer", "update.chunk"
+                                    "update.offer", "update.chunk", "cli.run"
 #ifdef UPD_LORA
                                     , "update.manifest.part"
 #endif
@@ -81,6 +82,7 @@ const char* const REGION_CAPABILITIES[] = {"region.list", "region.put", "region.
                                            "region.default"};
 
 Status opAuditListW(OpContext& c) { return opAuditList(c, ConsoleIface::streamAllow, self(c)); }
+Status opCliRunW(OpContext& c) { return self(c)->cliRunOp(c); }
 Status opNetClear(OpContext& c) {
   NetProfileHost h = self(c)->netHost();
   return opNetProfileClear(c, h);
@@ -842,6 +844,8 @@ const OpEntry OPS[] = {
 #endif
   {"advert.send", opAdvertSend, PRIV_WRITE, true},
   {"packet.transmit", opPacketTransmit, PRIV_WRITE, true},
+  // One console line, signed (CliRunOps.h): the handler refuses an unsigned caller, the line is decided by the table.
+  {"cli.run", opCliRunW, PRIV_WRITE, true},
   {"device.reboot", opDeviceReboot, PRIV_REBOOT, true},
   {"device.reset", opDeviceResetW, PRIV_DESTRUCTIVE, true},
   {"audit.list", opAuditListW, PRIV_READ, false},   // the posture class is checked in the handler
@@ -1271,6 +1275,16 @@ bool ConsoleIface::jobClasses(void* user, uint8_t cls) {
 bool ConsoleIface::cliRun(void* user, const char* line, char* reply, size_t cap) {
   ConsoleIface* s = static_cast<ConsoleIface*>(user);
   return s->_host.run(s->_host.user, line, reply, cap);
+}
+
+// cli.run: the line is decided as the role's console decides it for this caller (Cli::withServerCaller: the signed
+// principal while a signed request runs, the broker session's context over MQTT), and run by the role's handler.
+Status ConsoleIface::cliRunOp(OpContext& c) {
+  const ConfigHost ch = configHost();
+  CliRunHost h = {cliRun, this, Cli::ROLE_REPEATER,
+                  Cli::withServerCaller(Cli::Context(Cli::T_USB, Cli::A_CABLE, postureNow())), ch.keys, ch.nkeys,
+                  _auth.signingIssuer(), _host.clock_s ? _host.clock_s(_host.user) : 0};
+  return opCliRun(c, h);
 }
 
 bool ConsoleIface::cliAllow(void* user, const char* line) {

@@ -26,7 +26,8 @@
 
 namespace Posture {
 
-enum Event : uint8_t { EV_POSTURE_SET = 1, EV_REFUSED = 2, EV_LOGIN_FAILED = 3, EV_FACTORY_RESET = 4, EV_MODE_SET = 5, EV_LOW_MEM = 6, EV_UNLOCK = 7, EV_CLOCK_BACK = 8 };
+enum Event : uint8_t { EV_POSTURE_SET = 1, EV_REFUSED = 2, EV_LOGIN_FAILED = 3, EV_FACTORY_RESET = 4, EV_MODE_SET = 5, EV_LOW_MEM = 6, EV_UNLOCK = 7, EV_CLOCK_BACK = 8,
+                    EV_CLI_RUN = 9 };   // a signed cli.run line ran (its masked line is in the cli.run record, not here)
 enum Caller : uint8_t { CALLER_CABLE = 1, CALLER_BLE = 2, CALLER_NET = 3, CALLER_REMOTE_ADMIN = 4, CALLER_REMOTE_CLI = 5, CALLER_BUTTON = 6, CALLER_MQTT = 7, CALLER_SYSTEM = 8 };
 enum What : uint8_t {
   W_NONE = 0, W_CLI = 1, W_KEY_EXPORT = 2, W_KEY_IMPORT = 3, W_SET_PIN = 4, W_FACTORY_RESET = 5, W_POSTURE = 6,
@@ -169,6 +170,7 @@ public:
       case EV_LOW_MEM: return "low-mem";
       case EV_UNLOCK: return "unlock";
       case EV_CLOCK_BACK: return "clock-back";
+      case EV_CLI_RUN: return "cli-run";
     }
     return "?";
   }

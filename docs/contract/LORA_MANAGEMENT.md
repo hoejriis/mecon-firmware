@@ -46,7 +46,8 @@ Every role carries both paths. A Repeater or Room server holds a single manageme
   not listed for a path answers `unknown-op` there, and `hello` on that link leaves it out. `update.lora.deflate`, which
   names what a build takes rather than an operation ([LoRa updates](LORA_UPDATES.md) section 6), is listed on every link.
 - **Never over LoRa:** a write-only setting such as a password, refused by key (`not-over-lora`), and every `secret`-class operation, on either path, since key material never goes on the air,
-  whatever the encryption. Also every sensitive operation of AUTHORITY section 7.1, and so no link-nonce handshake in
+  whatever the encryption. Also `cli.run`, a free console line that can carry a password and can change the radio the link
+  runs on ([OPERATIONS](OPERATIONS.md), "A console line, signed"). Also every sensitive operation of AUTHORITY section 7.1, and so no link-nonce handshake in
   this version: it would add a round trip and per-peer state on the slowest link, and can be added later without
   changing anything else.
 - **Point to point only:** every listed operation whose result lists or reveals state (section 3.2). `deployment.reset`

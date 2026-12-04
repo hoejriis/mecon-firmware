@@ -29,7 +29,8 @@
         "mode",
         "low-mem",
         "unlock",
-        "clock-back"
+        "clock-back",
+        "cli-run"
       ]
     },
     "caller": {

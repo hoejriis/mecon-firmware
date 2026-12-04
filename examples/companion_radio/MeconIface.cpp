@@ -20,6 +20,7 @@
 #include <helpers/CryptoRNG.h>
 #include <helpers/iface/IfaceConfig.h>
 #include <helpers/iface/AuditOps.h>
+#include <helpers/iface/CliRunOps.h>
 #include <helpers/iface/Streams.h>
 #include <helpers/iface/Observe.h>
 #include <helpers/updates/UpdB64.h>
@@ -59,6 +60,9 @@ const char* const CAPABILITIES[] = {"hello", "status.get", "config.schema", "con
                                     "inbox.list", "inbox.ack", "message.deliver", "lora.trace",
                                     "identity.delegate.put", "identity.delegate.delete", "identity.delegate.list",
                                     "scope.default.get", "scope.default.set", "scope.default.clear", "audit.list"
+#ifndef MECON_NO_CLI_RUN   // compiled out where the flash is full (the Wio Tracker L1 BLE Companion)
+                                    , "cli.run"
+#endif
 #ifdef UPD_LORA
                                     , "update.manifest.part"
 #endif
@@ -86,6 +90,7 @@ Status opDeviceReboot(OpContext& c);
 Status opDeviceResetW(OpContext& c);
 Status opBleBonds(OpContext& c);
 Status opAuditListW(OpContext& c);
+Status opCliRunW(OpContext& c);
 Status opNetClear(OpContext& c);
 Status opNetAnchor(OpContext& c);
 Status opBlePin(OpContext& c);
@@ -217,6 +222,10 @@ const OpEntry OPS[] = {
   {"ble.bonds", opBleBonds, PRIV_READ, false},
   // The posture class (the CLI's `get audit`, the logs stream) is checked in the handler, as for sub.start logs.
   {"audit.list", opAuditListW, PRIV_READ, false},
+#ifndef MECON_NO_CLI_RUN
+  // One console line, signed (CliRunOps.h): the handler refuses an unsigned caller, the line is decided by the table.
+  {"cli.run", opCliRunW, PRIV_WRITE, true},
+#endif
 #if defined(ENABLE_WIFI_INTERFACE) || defined(ENABLE_MQTT)
   {"net.profile.clear", opNetClear, PRIV_WRITE, true},
 #endif
@@ -423,6 +432,9 @@ Status opDeviceResetW(OpContext& c) {
 }
 
 Status opAuditListW(OpContext& c) { return opAuditList(c, MeconIface::streamAllow, self(c)); }
+#ifndef MECON_NO_CLI_RUN
+Status opCliRunW(OpContext& c) { return self(c)->cliRunOp(c); }
+#endif
 Status opNetClear(OpContext& c) {
   NetProfileHost h = self(c)->netHost();
   return opNetProfileClear(c, h);
@@ -1013,6 +1025,19 @@ bool MeconIface::cliRun(void* user, const char* line, char* reply, size_t cap) {
   memset(buf, 0, sizeof(buf));
   return known;
 }
+
+#ifndef MECON_NO_CLI_RUN
+// cli.run: the line is decided with the context MyMesh::handleCommand gives it, the caller of this request with the
+// device's posture, its record and whether the record holds a local unlock secret.
+Iface::Status MeconIface::cliRunOp(Iface::OpContext& c) {
+  Cli::Context ctx = _ctx;
+  ctx.posture = postureNow(); ctx.enrolled = _auth.enrolled(); ctx.has_unlock_secret = _auth.hasUnlockSecret();
+  Iface::CliRunHost h = {cliRun, this, Cli::ROLE_COMPANION, ctx, Iface::KEYS, Iface::NKEYS, _auth.signingIssuer(),
+                         _mesh->getRTCClock()->getCurrentTime()};
+  return Iface::opCliRun(c, h);
+}
+
+#endif
 
 bool MeconIface::cliAllow(void* user, const char* line) {
   const Cli::Resolved r = Cli::resolve(line, Cli::ROLE_COMPANION);

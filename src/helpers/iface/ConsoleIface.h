@@ -152,6 +152,7 @@ public:
   // From the role's logTx / logTxFail: a packet went on the air, or the radio refused it.
   void onRawTx(const mesh::Packet* p, bool ok);
   Status rawTransmit(OpContext& c);   // the packet.transmit operation
+  Status cliRunOp(OpContext& c);      // the cli.run operation (CliRunOps.h)
   const LoraLink& lora() const { return _lora; }
   bool onLora() const { return _on_lora; }
   typedef bool (*EventPublishFn)(const char* stream, const char* payload, size_t len);
