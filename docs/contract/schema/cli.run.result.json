@@ -1,0 +1,15 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/hoejriis/mecon-firmware/docs/contract/schema/cli.run.result.json",
+  "title": "Result of cli.run",
+  "description": "One console line, run as the Deployment member who signed the request: the line's class in the CLI privilege table, whether it ran or the console did not know it, and the console's reply. The reply is the text the console would print, with any secret argument the line carried replaced by ***, at most 512 bytes: a longer one is cut and ends in \" [cut]\", and truncated is true. A refused line has no result: the envelope is refused and its error is the console's reason (OPERATIONS.md, \"A console line, signed\").",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["class", "status", "reply", "truncated"],
+  "properties": {
+    "class": {"enum": ["read", "write", "secret", "posture", "destructive", "reboot", "private", "update"]},
+    "status": {"enum": ["ran", "unknown-command"]},
+    "reply": {"type": "string", "maxLength": 512},
+    "truncated": {"type": "boolean"}
+  }
+}

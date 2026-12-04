@@ -2,28 +2,134 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/hoejriis/mecon-firmware/docs/contract/schema/audit.list.result.json",
   "title": "Result of audit.list",
-  "description": "The audit ring's entries, newest first, up to `limit` (at most 8) a page from the cursor, as the CLI's get audit gives them and in the logs stream's names. ts is null while the entry's clock was not set. next is the cursor of the next page, null on the last.",
-  "type": "object",
-  "additionalProperties": false,
-  "required": ["total", "entries", "next"],
-  "properties": {
-    "total": {"type": "integer", "minimum": 0, "maximum": 32},
-    "entries": {
-      "type": "array",
-      "maxItems": 8,
-      "items": {
-        "type": "object",
-        "additionalProperties": false,
-        "required": ["ts", "event", "caller", "what", "count"],
-        "properties": {
-          "ts": {"type": ["integer", "null"]},
-          "event": {"type": "string"},
-          "caller": {"type": "string"},
-          "what": {"type": "string"},
-          "count": {"type": "integer", "minimum": 1, "maximum": 255}
+  "description": "The audit ring's entries, newest first, up to `limit` (at most 8) a page from the cursor, as the CLI's get audit gives them and in the logs stream's names. ts is null while the entry's clock was not set. next is the cursor of the next page, null on the last. With {\"kind\":\"cli.run\"}: the record of cli.run lines instead, newest first, up to 4 a page: when, the caller's transport, the signing member (null for an unsigned caller), the line's class, its outcome (ran, unknown-command, or the refusal's code) and the line with every secret argument replaced by ***. The record is kept in RAM and starts empty at each boot.",
+  "oneOf": [
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "total",
+        "entries",
+        "next"
+      ],
+      "properties": {
+        "total": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 32
+        },
+        "entries": {
+          "type": "array",
+          "maxItems": 8,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "ts",
+              "event",
+              "caller",
+              "what",
+              "count"
+            ],
+            "properties": {
+              "ts": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "event": {
+                "type": "string"
+              },
+              "caller": {
+                "type": "string"
+              },
+              "what": {
+                "type": "string"
+              },
+              "count": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 255
+              }
+            }
+          }
+        },
+        "next": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 1
         }
       }
     },
-    "next": {"type": ["integer", "null"], "minimum": 1}
-  }
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "total",
+        "lines",
+        "next"
+      ],
+      "properties": {
+        "total": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4
+        },
+        "lines": {
+          "type": "array",
+          "maxItems": 4,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "ts",
+              "caller",
+              "issuer",
+              "class",
+              "outcome",
+              "line"
+            ],
+            "properties": {
+              "ts": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "caller": {
+                "type": "string"
+              },
+              "issuer": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "pattern": "^[0-9a-f]{16}$"
+              },
+              "class": {
+                "type": "string"
+              },
+              "outcome": {
+                "type": "string"
+              },
+              "line": {
+                "type": "string",
+                "maxLength": 162
+              }
+            }
+          }
+        },
+        "next": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 1
+        }
+      }
+    }
+  ]
 }
