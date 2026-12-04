@@ -17,7 +17,11 @@ Status opAuditList(OpContext& c, bool (*allow)(void* user, uint8_t cls), void* u
   char kind[12] = "ring";
   const int kt = c.req->args >= 0 ? jsonFind(d, c.req->args, "kind") : -1;
   if (kt >= 0 && !jsonGetString(d, kt, kind, sizeof(kind), CS_NAME, 1)) return ST_INVALID;
+#ifndef MECON_NO_CLI_RUN
   const bool lines = strcmp(kind, "cli.run") == 0;
+#else
+  const bool lines = false;   // no cli.run in this build, so no record of it: the kind is invalid
+#endif
   if (!lines && strcmp(kind, "ring") != 0) return ST_INVALID;
   int64_t cursor = 0;
   const int ct = c.req->args >= 0 ? jsonFind(d, c.req->args, "cursor") : -1;
@@ -26,7 +30,9 @@ Status opAuditList(OpContext& c, bool (*allow)(void* user, uint8_t cls), void* u
   int64_t limit = page;
   const int lt = c.req->args >= 0 ? jsonFind(d, c.req->args, "limit") : -1;
   if (lt >= 0 && !jsonGetInt(d, lt, 1, page, &limit)) return ST_INVALID;
+#ifndef MECON_NO_CLI_RUN
   if (lines) return writeCliRunLog(c, cursor, limit);
+#endif
   const Posture::AuditRing& r = Posture::audit();
   const unsigned total = r.n;
   JsonWriter& w = *c.out;

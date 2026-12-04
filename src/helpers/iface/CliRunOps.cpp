@@ -1,5 +1,7 @@
 #include "CliRunOps.h"
 
+#ifndef MECON_NO_CLI_RUN   // compiled out where the flash is full
+
 #include <new>
 #include <stdio.h>
 #include <stdlib.h>
@@ -237,3 +239,5 @@ Status opCliRun(OpContext& c, const CliRunHost& h) {
 }
 
 }  // namespace Iface
+
+#endif  // MECON_NO_CLI_RUN
