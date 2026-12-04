@@ -50,3 +50,4 @@ mutate loader_halted_boots_any_main $F '  if (!r.digest_set) return true;
   return shaEquals(main, r.length, r.sha, buf, PAGE_MAX) ||' $T
 mutate loader_halted_never_reached $F '  if (r->halts >= HALT_TRIES || (r->touched_halts && r->next_halt < 0)) r->state = HALTED;' '  if (r->halts > HALT_TRIES) r->state = HALTED;' $T
 mutate loader_revert_copies_over_old_main $F '          if (shaEquals(main, r.pages * ps, r.digest, buf, ps)) {   // main already holds the old pages: nothing to copy' '          if (false) {' $T
+mutate loader_floor_rises_after_clearing_halted $F '  if (s != CONFIRMED) boot.floor_held = true;   // before anything is written: the hold does not depend on the clear' '  if (s != CONFIRMED && s != HALTED) boot.floor_held = true;' $T

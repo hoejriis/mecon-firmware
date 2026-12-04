@@ -395,6 +395,17 @@ inline bool mayFloorRise(Dep::FlashPage& p) {
   return s == CONFIRMED || s == NONE;
 }
 
+// What the running image keeps in RAM for one boot. clear() over any record but a confirmed one holds the floor until
+// the next reset: the image running then was never confirmed on the loader path (halted, reverted, refused, corrupt, or
+// being cleared, which cannot say whether a confirm came first), and the erased record it leaves would otherwise read
+// as a USB install. A record being cleared after a confirm had its floor raised before the cleared mark was written.
+struct Boot {
+  bool floor_held = false;
+};
+
+// The floor question the running image asks: the record's answer, unless this boot cleared an unconfirmed apply.
+inline bool mayFloorRise(Dep::FlashPage& p, const Boot& boot) { return !boot.floor_held && mayFloorRise(p); }
+
 // --- The loader's side ---
 
 enum Action {
@@ -445,11 +456,13 @@ inline Outcome halt(Dep::FlashPage& rec, const Record& r, State s, Region& main,
 // a corrupt record; never during a trial, which ends by confirm or revert. The cleared mark first: from then on the
 // loader copies nothing. Then the stage's and the backup's first pages are erased, so that an earlier step left by a
 // torn erase of the record finds neither source checking. Then the record page is erased. True once it reads erased.
-inline bool clear(Dep::FlashPage& p, Region& stage, Region& backup) {
+// Over any record but a confirmed one it holds the floor for this boot (Boot).
+inline bool clear(Dep::FlashPage& p, Region& stage, Region& backup, Boot& boot) {
   Record r;
   const State s = recordRead(p, &r);
   if (s == NONE) return true;
   if (s == TRIAL) return false;
+  if (s != CONFIRMED) boot.floor_held = true;   // before anything is written: the hold does not depend on the clear
   const int32_t a = r.next_mark[M_CLEARED];   // -1 when already set, or when the header does not check
   if (s != CLEARING && a >= 0 && !putWord(p, markOff(M_CLEARED, (uint32_t)a), markWord(M_CLEARED, (uint32_t)a)))
     return false;

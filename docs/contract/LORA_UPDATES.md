@@ -429,6 +429,13 @@ section 4) to its own version, then ends the apply (below). On this path the flo
 on trial: the loader's logic answers whether the floor may rise now, and answers yes only once the record says
 confirmed, or when nothing is armed.
 
+When the running image ends an apply that was never confirmed (halted, reverted, refused, corrupt, or being cleared,
+which cannot show whether a confirm came first), the floor is held for the rest of that boot: the answer is no even
+though the erased record would otherwise read like a USB install. The floor rises only after the confirm of an image
+the loader applied, or for a USB install with no loader record at all. A record being cleared after a confirm had its
+floor raised before the cleared mark was written. The hold lasts until the next reset; at later boots the erased record
+answers as a USB install does.
+
 **Ending an apply.** The running image ends an apply after a confirm, a revert, a refusal, a halt, or over a corrupt
 record; never during a trial, which ends by confirm or revert. In this order:
 1. it sets the cleared mark. A record whose header checks and whose cleared tries hold any word at all, whole, torn or
@@ -452,7 +459,11 @@ without starting main; the next reset tries again. After 3 entries, or when ever
 untouched, since it is first written only once the backup digest is recorded; the new image by its SHA-256; or the old
 one by the backup digest). Otherwise it stays in the bootloader's USB DFU. An entry the flash refuses to take ends the
 retries at once, the same way. So a board never resets in a loop: at most 3 retries, then main or USB recovery. A torn
-halt entry counts no retry. The running image ends a halted apply like any other. What the loader program does for a
+halt entry counts no retry.
+
+**Required of the layout:** the USB recovery package (serial DFU and UF2) writes the record page erased. Without that, a
+halted record whose main is not whole would send a board back to DFU after every USB install, since the installed image
+is neither image the record names. The running image ends a halted apply like any other. What the loader program does for a
 halt (how it resets, how it enters DFU) comes with the program itself.
 
 **Shown on the host:** a power cut before, during and after every write and erase of an apply, and two cuts in one

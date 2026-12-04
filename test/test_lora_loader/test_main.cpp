@@ -307,7 +307,9 @@ struct World {
   }
   bool arm() { return Ldr::arm(rec, (uint32_t)image.size(), (uint32_t)ps, image_sha); }
   Outcome boot() { return Ldr::boot(rec, stage, backup, main); }
-  bool clear() { return Ldr::clear(rec, stage, backup); }
+  Boot run;   // the running image's RAM for the current boot
+  bool clear() { return Ldr::clear(rec, stage, backup, run); }
+  void reset() { run = Boot(); }
   int mainOps() const { return main.erases + main.programs; }
   bool mainIsOld() const { return main.b == old_main; }
   bool mainIsNew() const { return main.b == new_main; }
@@ -334,20 +336,21 @@ struct ApplyRun {
 
 // The running image's side of one boot: what main does once the loader starts it.
 static void runMain(World& w, Policy pol, ApplyRun& out) {
+  w.reset();
   const State s = recordState(w.rec);
   if (w.pw.dead) return;
   if (s == CORRUPT) out.saw_corrupt = true;
   if (s == REFUSED) out.saw_refused = true;
   if (w.mainIsNew()) {
     if (s == TRIAL) out.trial_runs++;
-    if (s == TRIAL && mayFloorRise(w.rec)) out.floor_rose_unconfirmed = true;
+    if (s == TRIAL && mayFloorRise(w.rec, w.run)) out.floor_rose_unconfirmed = true;
     if (pol == NEVER_CONFIRMS) {
-      if (mayFloorRise(w.rec)) out.new_floor_rose = true;
+      if (mayFloorRise(w.rec, w.run)) out.new_floor_rose = true;
       return;
     }
     if (s == TRIAL && !confirm(w.rec)) return;
     if (w.pw.dead) return;
-    if (mayFloorRise(w.rec)) out.new_floor_rose = true;   // the caller raises its floor here
+    if (mayFloorRise(w.rec, w.run)) out.new_floor_rose = true;   // the caller raises its floor here
     if (w.pw.dead) return;
     out.ended = true;
     w.clear();
@@ -1332,7 +1335,9 @@ TEST(Clear, TheMarkComesFirstThenBothSourcesAreSpoiledThenTheRecordIsErased) {
   } stage(16, 256, &w.pw), backup(16, 256, &w.pw);
   stage.b = w.stage.b; stage.ops = &ops;
   backup.b = w.backup.b; backup.ops = &ops; backup.tag = 'b';
-  ASSERT_TRUE(Ldr::clear(spy, stage, backup));
+  Boot boot;
+  ASSERT_TRUE(Ldr::clear(spy, stage, backup, boot));
+  EXPECT_FALSE(boot.floor_held) << "a confirmed apply's floor is not held";
   ASSERT_EQ(4u, ops.size());
   EXPECT_EQ('w', ops[0].what);
   EXPECT_EQ(markOff(M_CLEARED, 0), ops[0].at) << "the cleared mark first";
@@ -1761,6 +1766,63 @@ TEST(Loader, OnlyTheArmedImageRunsOnTrial) {
   const Outcome o = w.boot();
   EXPECT_EQ(REVERTED, o.state);
   EXPECT_TRUE(w.mainIsOld());
+}
+
+// --- The floor after an apply ends ---
+
+TEST(Floor, ClearingAnUnconfirmedApplyHoldsTheFloorForThatBoot) {
+  for (int e = 0; e < E_COUNT; e++) {
+    World w;
+    endApply(w, (Ending)e);
+    ASSERT_FALSE(testing::Test::HasFatalFailure());
+    w.reset();
+    const bool confirmed = e == E_CONFIRMED;
+    ASSERT_TRUE(w.clear()) << endingName(e);
+    EXPECT_EQ(NONE, recordState(w.rec));
+    EXPECT_EQ(confirmed, mayFloorRise(w.rec, w.run)) << endingName(e) << ": only a confirmed apply lets the floor rise";
+    EXPECT_EQ(!confirmed, w.run.floor_held) << endingName(e);
+  }
+}
+
+TEST(Floor, AHaltedNewImageClearedDoesNotRaiseTheFloor) {
+  World w;
+  endApply(w, E_HALTED);
+  ASSERT_TRUE(w.mainIsNew()) << "the unconfirmed new image runs";
+  w.reset();
+  EXPECT_FALSE(mayFloorRise(w.rec, w.run)) << "halted";
+  ASSERT_TRUE(w.clear());
+  EXPECT_FALSE(mayFloorRise(w.rec, w.run)) << "cleared this boot: still held";
+}
+
+TEST(Floor, ACorruptOrPartlyClearedRecordHoldsTheFloorToo) {
+  World c;   // corrupt
+  c.rec.b[500] = 0;
+  ASSERT_TRUE(c.clear());
+  EXPECT_FALSE(mayFloorRise(c.rec, c.run));
+  World r;   // a revert whose clear was cut after the cleared mark: CLEARING at the next boot
+  endApply(r, E_REVERTED);
+  r.pw.cut_at = r.pw.ops + 1;
+  r.pw.mode = CUT_AFTER;
+  EXPECT_FALSE(r.clear());
+  r.pw.restore();
+  r.reset();
+  ASSERT_EQ(CLEARING, recordState(r.rec));
+  ASSERT_TRUE(r.clear());
+  EXPECT_FALSE(mayFloorRise(r.rec, r.run));
+}
+
+TEST(Floor, AUsbInstallWithNoRecordAndAConfirmedApplyMayRaiseIt) {
+  World u;   // a USB install: no loader record at all, nothing cleared
+  u.reset();
+  EXPECT_TRUE(mayFloorRise(u.rec, u.run));
+  EXPECT_TRUE(u.clear()) << "nothing to clear";
+  EXPECT_TRUE(mayFloorRise(u.rec, u.run)) << "clearing an erased record holds nothing";
+  World c;
+  endApply(c, E_CONFIRMED);
+  c.reset();
+  EXPECT_TRUE(mayFloorRise(c.rec, c.run)) << "confirmed";
+  ASSERT_TRUE(c.clear());
+  EXPECT_TRUE(mayFloorRise(c.rec, c.run));
 }
 
 int main(int argc, char** argv) {
