@@ -1499,6 +1499,7 @@ bool ConsoleIface::writeStream(int s, JsonWriter& w) {
     case SID_RADIO: {
       RadioCounts counts;
       if (_host.radio_counts) _host.radio_counts(_host.user, &counts);
+      if (_standing.begun()) { counts.now_known = true; counts.report_now_expired = _standing.nowExpired(); }
       writeRadio(w, *_host.dispatcher, *_host.radio, counts);
       break;
     }
@@ -1572,7 +1573,7 @@ void ConsoleIface::setReportSend(ReportSendFn fn, void* user, SnapStore* store, 
   _report_send = fn;
   _report_user = user;
   _standing.begin(ReportHost{reportSend, reportProduced, reportMayRead, reportIssuer, reportIssuerValid, reportRandom, reportAirtimeOk, store, this,
-                             kept, reportPageBudget},
+                             kept, reportPageBudget, 0, reportAirtimeWaitMs, reportCanSend},
                   millis());
 }
 
@@ -1595,6 +1596,17 @@ bool ConsoleIface::reportAirtimeOk(void* user) {
   ConsoleIface* s = static_cast<ConsoleIface*>(user);
   if (!s->_host.dispatcher || !s->_host.radio) return true;
   return s->_host.dispatcher->getRemainingTxBudget() >= s->_host.radio->getEstAirtimeFor((int)REPORT_MAX + 40);
+}
+
+// A channel report goes on the bound management channel: none bound, none sent.
+bool ConsoleIface::reportCanSend(void* user, const uint8_t* to, int slot) {
+  return slot >= 0 ? static_cast<ConsoleIface*>(user)->_lora_key_ok : to != nullptr;
+}
+
+uint32_t ConsoleIface::reportAirtimeWaitMs(void* user) {
+  ConsoleIface* s = static_cast<ConsoleIface*>(user);
+  if (!s->_host.dispatcher || !s->_host.radio) return 0;
+  return s->_host.dispatcher->getDutyWaitMs(s->_host.radio->getEstAirtimeFor((int)REPORT_MAX + 40));
 }
 
 uint32_t ConsoleIface::reportRandom(void*) {

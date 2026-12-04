@@ -1,17 +1,47 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/hoejriis/mecon-firmware/docs/contract/schema/report.now.result.json",
-  "title": "Result of report.now: the compact report that went out",
+  "title": "Result of report.now: the compact report that went out, or the request held for airtime",
   "type": "object",
-  "required": [
-    "seq",
-    "fields"
+  "oneOf": [
+    {
+      "required": [
+        "seq",
+        "duty_held",
+        "fields"
+      ],
+      "properties": {
+        "duty_held": {
+          "const": false
+        }
+      }
+    },
+    {
+      "required": [
+        "duty_held",
+        "fields"
+      ],
+      "properties": {
+        "duty_held": {
+          "const": true
+        }
+      }
+    }
   ],
   "properties": {
     "seq": {
       "type": "integer",
       "minimum": 0,
-      "description": "The report's sequence number on the air."
+      "description": "The report's sequence number on the air. Only when it went: a held request has none yet."
+    },
+    "duty_held": {
+      "type": "boolean",
+      "description": "true: the duty window had no room, and the request waits on the device (at most 600 s) for it; nothing is built or numbered yet."
+    },
+    "wait_s": {
+      "type": "integer",
+      "minimum": 1,
+      "description": "With duty_held: the estimated wait, if nothing else is sent meanwhile."
     },
     "fields": {
       "type": "array",
