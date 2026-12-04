@@ -1,5 +1,6 @@
 // The nRF52 apply loader's logic (src/helpers/updates/UpdLoader.h): the record page read fail-closed, the copy, backup
-// and revert state machine, and a power cut after every write and erase.
+// and revert state machine, a power cut after every write and erase, the clear that ends an apply (a torn erase of the
+// record included), and what HALT does.
 #include <gtest/gtest.h>
 #include <string.h>
 #include <vector>
@@ -62,7 +63,7 @@ struct Power {
 
 static bool isConstant(uint32_t w) {
   return (w & 0xFFFF0000u) == 0x4B4D0000u || (w & 0xFFFFFF00u) == 0x544F4200u || (w & 0xFFF00000u) == 0x50000000u ||
-         w == REC_MAGIC || w == DIGEST_MAGIC;
+         (w & 0xFFFFFF00u) == 0x544C4800u || w == REC_MAGIC || w == DIGEST_MAGIC;
 }
 
 // A valid word of another field than v's.
@@ -73,6 +74,7 @@ static uint32_t otherField(uint32_t v) {
     return markWord(m == M_VERIFIED ? M_CONFIRMED : M_VERIFIED, v & 0xFF);
   }
   if ((v & 0xFFFFFF00u) == 0x544F4200u) return progressWord(T_PROGRAM, v & 0xFF);
+  if ((v & 0xFFFFFF00u) == 0x544C4800u) return bootWord(v & 0xFF);
   return progressWord(T_BACKUP, 0);
 }
 
@@ -133,12 +135,83 @@ public:
   }
 };
 
+// How a torn erase of the record page leaves it. On the nRF52 a page erase cut by a power loss leaves its words
+// undefined: any word may hold its old value, the erased value, or anything else.
+enum ErasePattern {
+  EP_HALF,               // the first half erased, the rest as it was
+  EP_SNAPSHOT,           // the page exactly as it read after an earlier write: an earlier step, resurrected whole
+  EP_SNAPSHOT_CLEARED,   // an earlier step, with the cleared mark's word(s) as before the erase (or torn)
+  EP_WORDS,              // each word kept, erased, random or zero
+  EP_KEEP_OR_ERASE,      // each word kept or erased: any subset of the page's history
+  EP_OTHER_FIELDS,       // each written word kept, erased, or turned into another field's valid value or the next one
+  EP_COUNT
+};
+static const char* epName(int e) {
+  static const char* n[] = {"half", "snapshot", "snapshot+cleared", "words", "keep-or-erase", "other-fields"};
+  return n[e];
+}
+
 class FakePage : public Dep::FlashPage {
 public:
   std::vector<uint8_t> b = std::vector<uint8_t>(REC_SIZE, 0xFF);
   Power* pw;
   int writes = 0, erases = 0;
+  std::vector<std::vector<uint8_t>> history;   // the page after each write since the last erase
+  bool tear_erase = false;                     // the next erase is cut, leaving the page as `pattern` says
+  ErasePattern pattern = EP_HALF;
+  size_t snap = 0;                             // EP_SNAPSHOT*: 0 the erased page, k the page after write k
+  bool snap_torn_clear = false;                // EP_SNAPSHOT_CLEARED: the cleared word left torn rather than whole
+  uint32_t erng = 1;
   explicit FakePage(Power* p) : pw(p) {}
+  uint32_t rnd() {
+    erng ^= erng << 13; erng ^= erng >> 17; erng ^= erng << 5;
+    return erng;
+  }
+  uint32_t word(const std::vector<uint8_t>& v, uint32_t off) const {
+    uint32_t w;
+    memcpy(&w, v.data() + off, 4);
+    return w;
+  }
+  void setWord(uint32_t off, uint32_t w) { memcpy(b.data() + off, &w, 4); }
+  void tornErase() {
+    const std::vector<uint8_t> pre = b;
+    switch (pattern) {
+      case EP_HALF:
+        std::fill(b.begin(), b.begin() + b.size() / 2, 0xFF);
+        break;
+      case EP_SNAPSHOT:
+      case EP_SNAPSHOT_CLEARED:
+        if (snap == 0 || snap > history.size()) std::fill(b.begin(), b.end(), 0xFF);
+        else b = history[snap - 1];
+        if (pattern == EP_SNAPSHOT_CLEARED) {
+          for (uint32_t a = 0; a < MARK_TRIES; a++) {
+            const uint32_t off = markOff(M_CLEARED, a);
+            const uint32_t w = word(pre, off);
+            if (w == ERASED) continue;
+            uint32_t x = w;
+            if (snap_torn_clear) do { x = rnd(); } while (x == ERASED || x == w);
+            setWord(off, x);
+          }
+        }
+        break;
+      default:
+        for (uint32_t off = 0; off < REC_SIZE; off += 4) {
+          const uint32_t w = word(pre, off), r = rnd();
+          uint32_t x = w;
+          if (pattern == EP_WORDS) {
+            const uint32_t k = r % 8;
+            x = k < 4 ? w : k < 6 ? ERASED : k == 6 ? rnd() : 0;
+          } else if (pattern == EP_KEEP_OR_ERASE) {
+            x = (r & 1) ? w : ERASED;
+          } else if (w != ERASED) {
+            const uint32_t k = r % 4;
+            x = k == 0 ? w : k == 1 ? ERASED : k == 2 ? otherField(w) : w + 1;
+          }
+          setWord(off, x);
+        }
+    }
+    history.assign(1, b);
+  }
   size_t size() const override { return b.size(); }
   bool read(uint32_t off, void* buf, size_t n) override {
     if (pw->dead || off + n > b.size()) return false;
@@ -164,11 +237,13 @@ public:
       memcpy(&cur, b.data() + off + t * 4, 4);
       const uint32_t x = cur & tornValue(pw, v);
       memcpy(b.data() + off + t * 4, &x, 4);
+      history.push_back(b);
       return false;
     }
     // a word is programmed whole: a torn write stores its first half of words (none of a single word)
     const size_t k = a == 1 ? (n / 4 / 2) * 4 : n;
     for (size_t i = 0; i < k; i++) b[off + i] &= s[i];
+    history.push_back(b);
     if (a == 0 && !pw->dead && stop && recordState(*this) == stop_state) pw->dead = true;
     return a == 0 && !pw->dead;
   }
@@ -178,8 +253,16 @@ public:
     const int a = pw->begin();
     if (a < 0 || a == 2) return false;
     erases++;
+    if (tear_erase) {
+      tear_erase = false;
+      pw->dead = true;
+      pw->cut_record_erase = true;
+      tornErase();
+      return false;
+    }
     if (pw->dead) pw->cut_record_erase = true;
     std::fill(b.begin(), b.begin() + (a == 1 ? b.size() / 2 : b.size()), 0xFF);
+    if (a == 0) history.clear();
     return a == 0 && !pw->dead;
   }
 };
@@ -224,6 +307,8 @@ struct World {
   }
   bool arm() { return Ldr::arm(rec, (uint32_t)image.size(), (uint32_t)ps, image_sha); }
   Outcome boot() { return Ldr::boot(rec, stage, backup, main); }
+  bool clear() { return Ldr::clear(rec, stage, backup); }
+  int mainOps() const { return main.erases + main.programs; }
   bool mainIsOld() const { return main.b == old_main; }
   bool mainIsNew() const { return main.b == new_main; }
 };
@@ -242,6 +327,7 @@ struct ApplyRun {
   bool floor_rose_unconfirmed = false;
   bool new_floor_rose = false;
   bool saw_corrupt = false;
+  bool saw_refused = false;
   int halts_powered = 0;             // HALT with the power on
   long ops = 0;
 };
@@ -251,6 +337,7 @@ static void runMain(World& w, Policy pol, ApplyRun& out) {
   const State s = recordState(w.rec);
   if (w.pw.dead) return;
   if (s == CORRUPT) out.saw_corrupt = true;
+  if (s == REFUSED) out.saw_refused = true;
   if (w.mainIsNew()) {
     if (s == TRIAL) out.trial_runs++;
     if (s == TRIAL && mayFloorRise(w.rec)) out.floor_rose_unconfirmed = true;
@@ -263,7 +350,7 @@ static void runMain(World& w, Policy pol, ApplyRun& out) {
     if (mayFloorRise(w.rec)) out.new_floor_rose = true;   // the caller raises its floor here
     if (w.pw.dead) return;
     out.ended = true;
-    clear(w.rec);
+    w.clear();
     return;
   }
   if (w.mainIsOld()) {
@@ -272,23 +359,32 @@ static void runMain(World& w, Policy pol, ApplyRun& out) {
       if (!out.ended) w.arm();
       return;
     }
-    out.ended = true;   // reverted, refused or corrupt: the old image ends the apply
-    clear(w.rec);
+    out.ended = true;   // reverted, refused, corrupt or being cleared: the old image ends the apply
+    w.clear();
   }
 }
 
-// Arms with the old image running, then resets until the board is steady.
-static ApplyRun sweepOne(World& w, Policy pol, long cut_at, CutMode mode) {
+// Arms with the old image running, then resets until the board is steady. `gaps`: further cuts, each that many
+// operations after the power came back from the one before.
+static ApplyRun sweepOne(World& w, Policy pol, long cut_at, CutMode mode, const std::vector<long>& gaps = {}) {
   ApplyRun out;
+  size_t more = 0;
   w.pw.cut_at = cut_at;
   w.pw.mode = mode;
   w.arm();
-  for (int b = 0; b < 30; b++) {
-    if (w.pw.dead) w.pw.restore();   // the reset after the cut
+  for (int b = 0; b < 40; b++) {
+    if (w.pw.dead) {   // the reset after the cut
+      w.pw.restore();
+      if (more < gaps.size()) {
+        w.pw.cut_at = w.pw.ops + gaps[more++];
+        w.pw.mode = mode;
+      }
+    }
     const Outcome o = w.boot();
     if (w.pw.dead) continue;
     if (o.state == CORRUPT) out.saw_corrupt = true;
-    if (o.action == HALT) { out.halts_powered++; continue; }
+    if (o.state == REFUSED) out.saw_refused = true;
+    if (o.action != BOOT_MAIN) { out.halts_powered++; continue; }
     if (!w.mainIsNew() && !w.mainIsOld()) { out.booted_other = true; continue; }
     runMain(w, pol, out);
   }
@@ -421,7 +517,7 @@ TEST(LoaderSweep, TwoTornWordsInOneApply) {
           ASSERT_TRUE(w.mainIsNew() || w.mainIsOld()) << "cuts at " << a << " and +" << gap << " " << tvName(tv);
           if (w.mainIsNew()) new_runs++;
           const State s = recordState(w.rec);
-          if (w.mainIsOld() && s != ARMED && s != NONE) clear(w.rec);
+          if (w.mainIsOld() && s != ARMED && s != NONE) w.clear();
         }
         if (w.pw.dead) w.pw.restore();
         n++;
@@ -497,7 +593,7 @@ TEST(LoaderSweep, TwoCutsInOneApply) {
         ASSERT_TRUE(w.mainIsNew() || w.mainIsOld()) << "cuts at " << a << " and +" << gap;
         if (w.mainIsNew()) new_runs++;
         const State s = recordState(w.rec);
-        if (w.mainIsOld() && s != ARMED && s != NONE) clear(w.rec);
+        if (w.mainIsOld() && s != ARMED && s != NONE) w.clear();
       }
       if (w.pw.dead) w.pw.restore();
       n++;
@@ -533,7 +629,7 @@ TEST(Loader, AStageThatDoesNotMatchTheRecordIsRefusedBeforeAnyWrite) {
   EXPECT_EQ(0, w.backup.erases + w.backup.programs);
   EXPECT_TRUE(w.mainIsOld());
   EXPECT_FALSE(mayFloorRise(w.rec));
-  EXPECT_TRUE(clear(w.rec));
+  EXPECT_TRUE(w.clear());
 }
 
 TEST(Loader, AnUnreadableStageIsRefused) {
@@ -604,7 +700,7 @@ TEST(Loader, TheBackupHoldsMainsPagesBeforeMainIsWritten) {
   EXPECT_TRUE(watched.ok);
 }
 
-TEST(Loader, AnUnreadableBackupDuringARevertErasesNoMoreOfMain) {
+TEST(Loader, AnUnreadableBackupStopsTheRevertBeforeAnyPageOfMainIsErased) {
   World w;
   ASSERT_TRUE(w.arm());
   ASSERT_EQ(TRIAL, w.boot().state);
@@ -612,16 +708,16 @@ TEST(Loader, AnUnreadableBackupDuringARevertErasesNoMoreOfMain) {
   w.backup.unreadable_page = 3;
   const int erases_before = w.main.erases;
   const Outcome o = w.boot();
-  EXPECT_EQ(HALT, o.action) << "main is half restored: not to be started";
+  EXPECT_EQ(HALT, o.action) << "the revert's source does not read: not started";
   EXPECT_EQ(REVERTING, o.state);
-  EXPECT_EQ(3, w.main.erases - erases_before) << "pages 0-2 restored, page 3 never erased";
+  EXPECT_EQ(0, w.main.erases - erases_before) << "the backup is checked whole before main is touched";
   Record r;
   recordRead(w.rec, &r);
-  EXPECT_EQ(3u, r.done[T_REVERT]);
-  // page 3 and on still hold the new image
-  EXPECT_EQ(0, memcmp(w.main.b.data() + 3 * 256, w.new_main.data() + 3 * 256, 256 * 5));
+  EXPECT_EQ(0u, r.done[T_REVERT]);
+  EXPECT_EQ(1u, r.halts);
+  EXPECT_TRUE(w.mainIsNew());
   EXPECT_EQ(HALT, w.boot().action) << "still unreadable at the next reset";
-  EXPECT_EQ(3, w.main.erases - erases_before);
+  EXPECT_EQ(0, w.main.erases - erases_before);
   w.backup.unreadable_page = -1;   // the chip reads again
   const Outcome o2 = w.boot();
   EXPECT_EQ(BOOT_MAIN, o2.action);
@@ -735,7 +831,7 @@ TEST(Loader, TheFloorRisesOnlyAfterConfirm) {
   EXPECT_TRUE(mayFloorRise(w.rec));
   EXPECT_EQ(CONFIRMED, w.boot().state) << "a confirmed record boots main and copies nothing";
   EXPECT_TRUE(w.mainIsNew());
-  ASSERT_TRUE(clear(w.rec));
+  ASSERT_TRUE(w.clear());
   EXPECT_EQ(NONE, recordState(w.rec));
   EXPECT_TRUE(mayFloorRise(w.rec));
 }
@@ -840,7 +936,6 @@ TEST(Record, FieldsNoStepWritesAreCorrupt) {
   struct Case { const char* what; uint32_t off; uint32_t v; };
   const Case cases[] = {
     {"a programmed mark, even torn, before the program", markOff(M_PROGRAMMED, 0), 0x12345678},
-    {"an unknown mark", markOff(7, 0), markWord(7, 0)},
     {"programmed without a backup", markOff(M_PROGRAMMED, 0), markWord(M_PROGRAMMED, 0)},
     {"confirmed without a trial", markOff(M_CONFIRMED, 0), markWord(M_CONFIRMED, 0)},
     {"a torn confirm without a trial", markOff(M_CONFIRMED, 0), 0},
@@ -855,7 +950,7 @@ TEST(Record, FieldsNoStepWritesAreCorrupt) {
     {"a torn revert word without reverting", tableOff(T_REVERT, 0), 0x12345678},
     {"data after the header", 48, 0},
     {"data after the digest tries", OFF_DIGEST + DIGEST_TRIES * DIGEST_LEN, 0},
-    {"data after the tables", OFF_END, 0},
+    {"a halt entry after an erased slot", haltOff(1), haltWord(0)},
     {"a digest, even torn, before the backup is whole", OFF_DIGEST, 0x01020304},
     {"a second digest try with the first erased", digestOff(1), 0},
   };
@@ -1139,7 +1234,11 @@ TEST(Torn, WhenEveryTryIsTornTheApplyEndsSafely) {
     ASSERT_TRUE(signalDeadline(w.rec));
     for (uint32_t a = 0; a < MARK_TRIES; a++) put(w, markOff(M_REVERTING, a), 0);
     EXPECT_EQ(TRIAL, recordState(w.rec));
-    EXPECT_EQ(HALT, w.boot().action);
+    for (uint32_t i = 0; i < HALT_TRIES; i++) EXPECT_EQ(HALT, w.boot().action) << i;
+    const Outcome o = w.boot();   // the retries end: the new image is whole, so it starts
+    EXPECT_EQ(HALTED, o.state);
+    EXPECT_EQ(BOOT_MAIN, o.action);
+    EXPECT_TRUE(w.mainIsNew());
   }
 }
 
@@ -1149,6 +1248,513 @@ TEST(Torn, ACorruptRecordIsNeverReadAsNothingArmed) {
   runTo(w, PROGRAMMING);
   put(w, tableOff(T_PROGRAM, 1), progressWord(T_PROGRAM, 0));   // after an erased slot
   expectCorruptAndInertKeepMain(w);
+}
+
+// --- Three cuts in one apply ---
+
+// Every operation of the apply (the clear that ends it included) as the first cut, then two more cuts a few operations
+// after the power comes back each time, in each cut mode. Sampled: the second and third cuts at 1, 2, 3, 5 and 8
+// operations after the reset, not at every later operation.
+TEST(LoaderSweep, ThreeCutsInOneApply) {
+  struct Kind { CutMode mode; TornValue tv; };
+  const Kind kinds[] = {{CUT_TORN, TV_RANDOM}, {CUT_WORD, TV_RANDOM}, {CUT_WORD, TV_ZERO}, {CUT_WORD, TV_NEXT},
+                        {CUT_WORD, TV_OTHER}};
+  const long gaps[] = {1, 2, 3, 5, 8};
+  int n = 0, refused = 0, corrupt = 0, kept_old = 0;
+  for (Policy pol : {NEVER_CONFIRMS, CONFIRMS}) {
+    const long total = opsWithoutCut(pol);
+    for (long a = 1; a <= total; a++) {
+      for (long g1 : gaps) {
+        for (long g2 : gaps) {
+          for (const Kind& k : kinds) {
+            World w;
+            w.pw.tv = k.tv;
+            w.pw.rng = (uint32_t)(a * 131 + g1 * 17 + g2 * 5 + k.tv) | 1u;
+            const ApplyRun r = sweepOne(w, pol, a, k.mode, {g1, g2});
+            SCOPED_TRACE(testing::Message() << (pol == CONFIRMS ? "confirms" : "never confirms") << ", cuts at " << a
+                                            << ", +" << g1 << ", +" << g2 << ", " << (k.mode == CUT_TORN ? "torn" : "word")
+                                            << " " << tvName(k.tv));
+            n++;
+            if (r.saw_refused) refused++;
+            if (r.saw_corrupt) corrupt++;
+            EXPECT_FALSE(r.booted_other) << "the loader started a main that was neither image";
+            EXPECT_EQ(0, r.halts_powered);
+            EXPECT_EQ(NONE, r.final_state) << "the apply ends with the record cleared";
+            EXPECT_FALSE(r.floor_rose_unconfirmed);
+            EXPECT_LE(r.trial_runs, (int)TRIAL_BOOTS);
+            if (pol == CONFIRMS) {
+              // the new image confirmed with the floor raised, or the old one kept whole with the floor where it was: a
+              // torn arm, three torn tries of the backup digest (refused), or three cuts that each stopped the confirm
+              EXPECT_NE(F_OTHER, r.final_main);
+              if (r.final_main == F_NEW) EXPECT_TRUE(r.new_floor_rose);
+              else EXPECT_FALSE(r.new_floor_rose) << "never the old image back over a raised floor";
+              if (r.final_main == F_OLD) kept_old++;
+            } else {
+              EXPECT_EQ(F_OLD, r.final_main) << "the old image, byte-identical";
+              EXPECT_FALSE(r.new_floor_rose);
+            }
+          }
+        }
+      }
+    }
+  }
+  EXPECT_GT(n, 1000);
+  printf("[ sweep ] three cuts: %d scenarios (%d refused, %d with a corrupt record on the way, %d confirming ones that kept "
+         "the old image)\n", n, refused, corrupt, kept_old);
+}
+
+// --- Ending an apply: the clear, and a torn erase of the record ---
+
+TEST(Clear, TheMarkComesFirstThenBothSourcesAreSpoiledThenTheRecordIsErased) {
+  World w;
+  runTo(w, TRIAL);
+  ASSERT_TRUE(confirm(w.rec));
+  struct Op { char what; uint32_t at; };
+  std::vector<Op> ops;
+  struct SpyPage : FakePage {
+    using FakePage::FakePage;
+    std::vector<Op>* ops = nullptr;
+    bool write(uint32_t off, const void* buf, size_t n) override { ops->push_back({'w', off}); return FakePage::write(off, buf, n); }
+    bool erase() override { ops->push_back({'e', 0}); return FakePage::erase(); }
+  } spy(&w.pw);
+  spy.b = w.rec.b;
+  spy.ops = &ops;
+  struct SpyRegion : FakeRegion {
+    using FakeRegion::FakeRegion;
+    std::vector<Op>* ops = nullptr;
+    char tag = 's';
+    bool erasePage(uint32_t page) override { ops->push_back({tag, page}); return FakeRegion::erasePage(page); }
+  } stage(16, 256, &w.pw), backup(16, 256, &w.pw);
+  stage.b = w.stage.b; stage.ops = &ops;
+  backup.b = w.backup.b; backup.ops = &ops; backup.tag = 'b';
+  ASSERT_TRUE(Ldr::clear(spy, stage, backup));
+  ASSERT_EQ(4u, ops.size());
+  EXPECT_EQ('w', ops[0].what);
+  EXPECT_EQ(markOff(M_CLEARED, 0), ops[0].at) << "the cleared mark first";
+  EXPECT_EQ('s', ops[1].what);
+  EXPECT_EQ(0u, ops[1].at);
+  EXPECT_EQ('b', ops[2].what);
+  EXPECT_EQ(0u, ops[2].at);
+  EXPECT_EQ('e', ops[3].what) << "the record last";
+  EXPECT_EQ(NONE, recordState(spy));
+  EXPECT_TRUE(stageFree(spy));
+  for (size_t i = 0; i < 256; i++) ASSERT_EQ(0xFF, stage.b[i]);
+  for (size_t i = 0; i < 256; i++) ASSERT_EQ(0xFF, backup.b[i]);
+}
+
+TEST(Clear, ACutAfterTheMarkReadsClearingAndTheLoaderTouchesNothing) {
+  for (int cut = 1; cut <= 3; cut++) {   // after the mark; after the stage's page; after the backup's page
+    World w;
+    runTo(w, TRIAL);
+    ASSERT_TRUE(confirm(w.rec));
+    w.pw.cut_at = w.pw.ops + cut;
+    w.pw.mode = CUT_AFTER;
+    EXPECT_FALSE(w.clear());
+    w.pw.restore();
+    Record r;
+    ASSERT_EQ(CLEARING, recordRead(w.rec, &r)) << cut;
+    EXPECT_FALSE(stageFree(w.rec)) << "the stage is not free until the record reads erased";
+    EXPECT_FALSE(mayFloorRise(w.rec));
+    EXPECT_FALSE(confirm(w.rec));
+    EXPECT_FALSE(w.arm());
+    const int writes = w.rec.writes, regions = w.mainOps() + w.backup.erases + w.backup.programs + w.stage.erases;
+    const Outcome o = w.boot();
+    EXPECT_EQ(BOOT_MAIN, o.action);
+    EXPECT_EQ(CLEARING, o.state);
+    EXPECT_EQ(writes, w.rec.writes);
+    EXPECT_EQ(regions, w.mainOps() + w.backup.erases + w.backup.programs + w.stage.erases);
+    EXPECT_TRUE(w.clear()) << "the clear is done again";
+    EXPECT_EQ(NONE, recordState(w.rec));
+  }
+}
+
+TEST(Clear, AnyWordInTheClearedTriesReadsClearing) {
+  for (uint32_t tv : {markWord(M_CLEARED, 0), 0u, 0x12345678u, markWord(M_VERIFIED, 0), progressWord(T_PROGRAM, 3),
+                      markWord(M_CLEARED, 1)}) {
+    for (uint32_t a = 0; a < MARK_TRIES; a++) {
+      World w;
+      runTo(w, PROGRAMMING);
+      put(w, markOff(M_CLEARED, a), tv);
+      EXPECT_EQ(CLEARING, recordState(w.rec)) << std::hex << tv << " try " << a;
+      EXPECT_EQ(CLEARING, w.boot().state);
+      EXPECT_FALSE(stageFree(w.rec));
+    }
+  }
+  World v;   // without a header that checks, it stays corrupt (another firmware's page)
+  put(v, markOff(M_CLEARED, 0), markWord(M_CLEARED, 0));
+  EXPECT_EQ(CORRUPT, recordState(v.rec));
+}
+
+TEST(Clear, NeverDuringATrialAndAlwaysOverEveryEndedRecord) {
+  World w;
+  runTo(w, TRIAL);
+  const int erases = w.stage.erases + w.backup.erases;
+  EXPECT_FALSE(w.clear()) << "a trial ends by confirm or revert";
+  EXPECT_EQ(TRIAL, recordState(w.rec));
+  EXPECT_EQ(erases, w.stage.erases + w.backup.erases);
+  World c;   // a corrupt record: no mark can be read into it; spoiled and erased all the same
+  c.rec.b = bytes(REC_SIZE, 5);
+  EXPECT_TRUE(c.clear());
+  EXPECT_EQ(NONE, recordState(c.rec));
+  World e;   // nothing armed: nothing to do, the stage is left alone
+  EXPECT_TRUE(e.clear());
+  EXPECT_EQ(0, e.stage.erases + e.backup.erases);
+}
+
+TEST(Clear, TheStageIsFreeOnlyWhenTheRecordReadsErased) {
+  for (State st : {ARMED, BACKING_UP, PROGRAMMING, VERIFYING, TRIAL}) {
+    World w;
+    runTo(w, st);
+    EXPECT_FALSE(stageFree(w.rec)) << st;
+  }
+  World t;
+  runTo(t, TRIAL);
+  ASSERT_TRUE(signalDeadline(t.rec));
+  ASSERT_EQ(REVERTED, t.boot().state);
+  EXPECT_FALSE(stageFree(t.rec));
+  put(t, markOff(M_CLEARED, 0), markWord(M_CLEARED, 0));
+  ASSERT_EQ(CLEARING, recordState(t.rec));
+  EXPECT_FALSE(stageFree(t.rec));
+  World c;
+  c.rec.b[200] = 0;
+  EXPECT_FALSE(stageFree(c.rec)) << "corrupt";
+  World n;
+  EXPECT_TRUE(stageFree(n.rec));
+}
+
+// How the apply ended before the running image clears it.
+enum Ending { E_CONFIRMED, E_REVERTED, E_REFUSED, E_HALTED, E_COUNT };
+static const char* endingName(int e) {
+  static const char* n[] = {"confirmed", "reverted", "refused", "halted"};
+  return n[e];
+}
+
+static void endApply(World& w, Ending e) {
+  switch (e) {
+    case E_CONFIRMED:
+      runTo(w, TRIAL);
+      ASSERT_TRUE(confirm(w.rec));
+      ASSERT_TRUE(w.mainIsNew());
+      break;
+    case E_REVERTED:
+      ASSERT_TRUE(w.arm());
+      for (uint32_t i = 0; i < TRIAL_BOOTS; i++) ASSERT_EQ(TRIAL, w.boot().state);
+      ASSERT_EQ(REVERTED, w.boot().state);
+      ASSERT_TRUE(w.mainIsOld());
+      break;
+    case E_REFUSED:
+      w.stage.b[300] ^= 0x01;
+      ASSERT_TRUE(w.arm());
+      ASSERT_EQ(REFUSED, w.boot().state);
+      ASSERT_TRUE(w.mainIsOld());
+      break;
+    default:   // the revert's source cannot be read, three resets running
+      runTo(w, TRIAL);
+      ASSERT_TRUE(signalDeadline(w.rec));
+      w.backup.unreadable_page = 2;
+      for (uint32_t i = 0; i < HALT_TRIES; i++) ASSERT_EQ(HALT, w.boot().action);
+      ASSERT_EQ(HALTED, w.boot().state);
+      w.backup.unreadable_page = -1;
+      ASSERT_TRUE(w.mainIsNew());
+  }
+}
+
+struct EraseCounts {
+  int scenarios = 0, clearing = 0, resurrected = 0, corrupt = 0, halted = 0, stage_overwritten = 0;
+};
+
+// The running image clears the ended apply and the erase of the record is cut, leaving the page as `pattern` says.
+// Then resets until steady: the running image ends whatever the record reads, and writes the stage again only once
+// stageFree() says so. Optionally the stage is first overwritten with an unrelated image. Never may main be written
+// again, nor a main that is not whole be started, nor the retries run on.
+static void tornEraseOne(size_t ps, size_t pages, size_t len, Ending e, ErasePattern ep, size_t snap, bool torn_clear,
+                         uint32_t seed, bool overwrite_stage, EraseCounts* c) {
+  World w(ps, pages, len, 3);
+  endApply(w, e);
+  if (testing::Test::HasFatalFailure()) return;
+  const Policy pol = e == E_CONFIRMED ? CONFIRMS : NEVER_CONFIRMS;
+  w.rec.tear_erase = true;
+  w.rec.pattern = ep;
+  w.rec.snap = snap;
+  w.rec.snap_torn_clear = torn_clear;
+  w.rec.erng = seed * 2654435761u | 1u;
+  EXPECT_FALSE(w.clear());
+  ASSERT_TRUE(w.pw.dead);
+  w.pw.restore();
+  const std::vector<uint8_t> main0 = w.main.b;
+  const int main_ops = w.mainOps();
+  const std::vector<uint8_t> unrelated = bytes(w.stage.b.size(), 777 + seed);
+  if (overwrite_stage) w.stage.b = unrelated;
+  const State after = recordState(w.rec);
+  c->scenarios++;
+  if (overwrite_stage) c->stage_overwritten++;
+  if (after == CLEARING) c->clearing++;
+  else if (after == CORRUPT) c->corrupt++;
+  else if (after != NONE) c->resurrected++;
+  SCOPED_TRACE(testing::Message() << endingName(e) << ", " << epName(ep) << " snap " << snap << (torn_clear ? " torn" : "")
+                                  << " seed " << seed << (overwrite_stage ? ", stage overwritten" : "") << ", reads "
+                                  << after);
+  // A torn erase that left the cleared mark, whole or torn, over a header that checks: the loader touches nothing.
+  if (ep == EP_SNAPSHOT_CLEARED && snap >= 1) {
+    EXPECT_EQ(CLEARING, after);
+    const int writes = w.rec.writes, regions = w.mainOps() + w.backup.erases + w.backup.programs;
+    const Outcome o = w.boot();
+    EXPECT_EQ(BOOT_MAIN, o.action);
+    EXPECT_EQ(CLEARING, o.state);
+    EXPECT_EQ(writes, w.rec.writes) << "the loader writes nothing over a cleared record";
+    EXPECT_EQ(regions, w.mainOps() + w.backup.erases + w.backup.programs);
+  }
+  int halts = 0, dfu = 0;
+  bool old_on_trial = false, reused = false, saw_halted = false;
+  for (int b = 0; b < 40; b++) {
+    const Outcome o = w.boot();
+    if (o.state == HALTED) saw_halted = true;
+    if (o.action == HALT) { halts++; continue; }
+    if (o.action == DFU) { dfu++; continue; }
+    const State s = recordState(w.rec);
+    if (s == TRIAL) {
+      if (!w.mainIsNew()) old_on_trial = true;
+      if (pol == CONFIRMS) confirm(w.rec);
+      continue;
+    }
+    if (s != NONE) { w.clear(); continue; }
+    if (stageFree(w.rec) && !reused) {   // a new transfer begins: only over a record that reads erased
+      for (uint8_t x : w.rec.b) ASSERT_EQ(0xFF, x);
+      reused = true;
+      w.stage.b = bytes(w.stage.b.size(), 999);
+    }
+  }
+  if (saw_halted) c->halted++;
+  EXPECT_EQ(main0, w.main.b) << "nothing copied into main after the clear began";
+  EXPECT_EQ(main_ops, w.mainOps());
+  EXPECT_EQ(0, dfu) << "main is whole: it starts";
+  EXPECT_LE(halts, (int)HALT_TRIES) << "the retries are bounded";
+  EXPECT_FALSE(old_on_trial) << "only the armed image runs on trial";
+  EXPECT_EQ(NONE, recordState(w.rec));
+  EXPECT_TRUE(reused);
+}
+
+static void tornEraseSweep(size_t ps, size_t pages, size_t len, EraseCounts* c) {
+  for (int e = 0; e < E_COUNT; e++) {
+    size_t history = 0;
+    {
+      World w(ps, pages, len, 3);
+      endApply(w, (Ending)e);
+      ASSERT_FALSE(testing::Test::HasFatalFailure());
+      history = w.rec.history.size() + 1;   // the cleared mark's write comes next
+    }
+    for (bool ow : {false, true}) {
+      for (size_t j = 0; j <= history; j++) {
+        tornEraseOne(ps, pages, len, (Ending)e, EP_SNAPSHOT, j, false, 1, ow, c);
+        tornEraseOne(ps, pages, len, (Ending)e, EP_SNAPSHOT_CLEARED, j, false, 1, ow, c);
+        tornEraseOne(ps, pages, len, (Ending)e, EP_SNAPSHOT_CLEARED, j, true, (uint32_t)j + 1, ow, c);
+      }
+      tornEraseOne(ps, pages, len, (Ending)e, EP_HALF, 0, false, 1, ow, c);
+      for (uint32_t seed = 1; seed <= 25; seed++) {
+        for (ErasePattern ep : {EP_WORDS, EP_KEEP_OR_ERASE, EP_OTHER_FIELDS})
+          tornEraseOne(ps, pages, len, (Ending)e, ep, 0, false, seed, ow, c);
+      }
+    }
+  }
+}
+
+TEST(LoaderSweep, ATornEraseOfTheRecordNeverCopiesIntoMain) {
+  EraseCounts c;
+  tornEraseSweep(256, 16, 2000, &c);
+  tornEraseSweep(4096, 4, 3 * 4096, &c);
+  EXPECT_GT(c.resurrected, 0) << "some torn erases left an earlier step";
+  EXPECT_GT(c.clearing, 0);
+  printf("[ sweep ] torn erase: %d scenarios (%d with the stage overwritten): %d read cleared, %d an earlier step, %d "
+         "corrupt, %d reached HALTED\n",
+         c.scenarios, c.stage_overwritten, c.clearing, c.resurrected, c.corrupt, c.halted);
+}
+
+// --- Every earlier step left by a torn erase, field by field ---
+
+TEST(Clear, AnEarlierStepOverSpoiledSourcesCopiesNothingAndEndsWithMainAsItWas) {
+  // the confirmed image, with the record put back to programming page 3 (the cleared mark and later fields gone)
+  World w;
+  runTo(w, TRIAL);
+  ASSERT_TRUE(confirm(w.rec));
+  const std::vector<uint8_t> confirmed = w.main.b;
+  ASSERT_TRUE(w.rec.history.size() > 12);
+  const std::vector<uint8_t> programming = w.rec.history[1 + 8 + 1 + 3 - 1];   // arm, 8 backup pages, digest, 3 pages
+  w.rec.tear_erase = true;
+  w.rec.pattern = EP_SNAPSHOT;
+  w.rec.snap = 1 + 8 + 1 + 3;
+  EXPECT_FALSE(w.clear());
+  w.pw.restore();
+  ASSERT_EQ(programming, w.rec.b);
+  Record r;
+  ASSERT_EQ(PROGRAMMING, recordRead(w.rec, &r));
+  ASSERT_EQ(3u, r.done[T_PROGRAM]);
+  const int ops = w.mainOps();
+  // the stage no longer checks: the revert starts; the backup no longer checks: halts, three times, then HALTED
+  for (uint32_t i = 0; i < HALT_TRIES; i++) EXPECT_EQ(HALT, w.boot().action) << i;
+  const Outcome o = w.boot();
+  EXPECT_EQ(HALTED, o.state);
+  EXPECT_EQ(BOOT_MAIN, o.action) << "main is the new image, whole";
+  EXPECT_EQ(ops, w.mainOps());
+  EXPECT_EQ(confirmed, w.main.b);
+  EXPECT_FALSE(mayFloorRise(w.rec));
+  EXPECT_TRUE(w.clear());
+}
+
+TEST(Clear, AnEarlierRevertFindsMainAlreadyOldAndCopiesNothing) {
+  World w;
+  ASSERT_TRUE(w.arm());
+  for (uint32_t i = 0; i < TRIAL_BOOTS; i++) ASSERT_EQ(TRIAL, w.boot().state);
+  ASSERT_EQ(REVERTED, w.boot().state);
+  // every earlier record from verified on: verifying, trial, reverting part way, reverting whole
+  const size_t h = w.rec.history.size();
+  for (size_t j = 1 + 8 + 1 + 8 + 1; j < h; j++) {
+    World v;
+    ASSERT_TRUE(v.arm());
+    for (uint32_t i = 0; i < TRIAL_BOOTS; i++) ASSERT_EQ(TRIAL, v.boot().state);
+    ASSERT_EQ(REVERTED, v.boot().state);
+    v.rec.tear_erase = true;
+    v.rec.pattern = EP_SNAPSHOT;
+    v.rec.snap = j;
+    EXPECT_FALSE(v.clear());
+    v.pw.restore();
+    const State before = recordState(v.rec);
+    const int ops = v.mainOps();
+    const Outcome o = v.boot();
+    EXPECT_EQ(BOOT_MAIN, o.action) << j << " " << before;
+    EXPECT_EQ(REVERTED, o.state) << j << " " << before;
+    EXPECT_EQ(ops, v.mainOps()) << j << " " << before;
+    EXPECT_TRUE(v.mainIsOld());
+  }
+}
+
+// --- HALT: bounded retries, then main if whole, else the bootloader's DFU ---
+
+TEST(Halt, ARevertWhoseSourceNeverReadsRetriesThreeTimesThenStartsTheWholeNewImage) {
+  World w;
+  runTo(w, TRIAL);
+  ASSERT_TRUE(signalDeadline(w.rec));
+  w.backup.fail_all_reads = true;
+  for (uint32_t i = 0; i < HALT_TRIES; i++) {
+    const Outcome o = w.boot();
+    EXPECT_EQ(HALT, o.action) << i;
+    Record r;
+    recordRead(w.rec, &r);
+    EXPECT_EQ(i + 1, r.halts);
+  }
+  for (int i = 0; i < 5; i++) {   // terminal: the same answer at every reset, nothing written
+    const int writes = w.rec.writes;
+    const Outcome o = w.boot();
+    EXPECT_EQ(HALTED, o.state);
+    EXPECT_EQ(BOOT_MAIN, o.action);
+    EXPECT_EQ(writes, w.rec.writes);
+  }
+  EXPECT_TRUE(w.mainIsNew());
+  EXPECT_FALSE(mayFloorRise(w.rec));
+  EXPECT_FALSE(confirm(w.rec));
+  EXPECT_FALSE(stageFree(w.rec));
+  EXPECT_TRUE(w.clear());
+}
+
+TEST(Halt, AHalfRestoredMainStaysInTheBootloadersDfu) {
+  World w;
+  runTo(w, TRIAL);
+  ASSERT_TRUE(signalDeadline(w.rec));
+  struct Failing : FakeRegion {   // reads whole for the check, then fails at page 4 of the copy
+    using FakeRegion::FakeRegion;
+    int reads = 0;
+    bool read(uint32_t off, void* buf, size_t n) override {
+      if (++reads > 8 && off >= 4 * ps) return false;
+      return FakeRegion::read(off, buf, n);
+    }
+  } failing(16, 256, &w.pw);
+  failing.b = w.backup.b;
+  const int erases_before = w.main.erases;
+  const Outcome o = Ldr::boot(w.rec, w.stage, failing, w.main);
+  EXPECT_EQ(HALT, o.action);
+  Record r;
+  recordRead(w.rec, &r);
+  EXPECT_EQ(4u, r.done[T_REVERT]);
+  EXPECT_EQ(4, w.main.erases - erases_before) << "page 4's source did not read: page 4 of main is never erased";
+  EXPECT_EQ(0, memcmp(w.main.b.data() + 4 * 256, w.new_main.data() + 4 * 256, 256 * 4)) << "pages 4-7 still new";
+  const int ops = w.mainOps();
+  int halts = 1, dfu = 0;
+  for (int i = 0; i < 8; i++) {
+    const Outcome p = Ldr::boot(w.rec, w.stage, failing, w.main);
+    if (p.action == HALT) halts++;
+    if (p.action == DFU) { dfu++; EXPECT_EQ(HALTED, p.state); }
+    EXPECT_NE(BOOT_MAIN, p.action) << "main is neither image: never started";
+  }
+  EXPECT_EQ((int)HALT_TRIES, halts);
+  EXPECT_EQ(8 - ((int)HALT_TRIES - 1), dfu);
+  EXPECT_EQ(ops, w.mainOps()) << "no more of main is erased";
+  EXPECT_FALSE(w.mainIsNew() || w.mainIsOld());
+}
+
+TEST(Halt, ALayoutChangedUnderTheApplyRetriesThenStartsMainUntouched) {
+  World w;
+  runTo(w, BACKING_UP);
+  FakeRegion small(16, 512, &w.pw);   // the regions' page size changed
+  small.b = w.main.b;
+  for (uint32_t i = 0; i < HALT_TRIES; i++) EXPECT_EQ(HALT, Ldr::boot(w.rec, w.stage, w.backup, small).action);
+  const Outcome o = Ldr::boot(w.rec, w.stage, w.backup, small);
+  EXPECT_EQ(HALTED, o.state);
+  EXPECT_EQ(BOOT_MAIN, o.action) << "main was never written: it is the running image";
+  EXPECT_EQ(0, small.erases + small.programs);
+}
+
+TEST(Halt, AHaltEntryTheFlashRefusesEndsTheRetriesAtOnce) {
+  World w;
+  runTo(w, TRIAL);
+  ASSERT_TRUE(signalDeadline(w.rec));
+  struct NoHalts : FakePage {
+    using FakePage::FakePage;
+    bool write(uint32_t off, const void* buf, size_t n) override {
+      if (off >= OFF_HALTS) return false;
+      return FakePage::write(off, buf, n);
+    }
+  } rec(&w.pw);
+  rec.b = w.rec.b;
+  w.backup.fail_all_reads = true;
+  const Outcome o = Ldr::boot(rec, w.stage, w.backup, w.main);
+  EXPECT_EQ(HALTED, o.state);
+  EXPECT_EQ(BOOT_MAIN, o.action) << "never a loop of resets: main is whole, so it starts";
+}
+
+TEST(Halt, ATornHaltEntryCountsNoRetryAndAFourthEntryIsCorrupt) {
+  World w;
+  runTo(w, TRIAL);
+  ASSERT_TRUE(signalDeadline(w.rec));
+  put(w, haltOff(0), 0x12345678u);
+  Record r;
+  ASSERT_EQ(TRIAL, recordRead(w.rec, &r));
+  EXPECT_EQ(0u, r.halts);
+  EXPECT_EQ(1, r.next_halt);
+  for (uint32_t i = 0; i < HALT_SLOTS; i++) put(w, haltOff(i), 0);
+  ASSERT_EQ(HALTED, recordRead(w.rec, &r)) << "every halt slot torn: no retry can be counted";
+  World v;
+  runTo(v, TRIAL);
+  for (uint32_t i = 0; i <= HALT_TRIES; i++) put(v, haltOff(i), haltWord(i));
+  EXPECT_EQ(CORRUPT, recordState(v.rec));
+}
+
+TEST(Loader, AStageThatChangedAfterTheBackupIsNeverProgrammed) {
+  World w;
+  runTo(w, PROGRAMMING);
+  w.stage.b[3 * 256 + 7] ^= 0x40;   // the stage changes while main still holds the old image
+  const int ops = w.mainOps();
+  const Outcome o = w.boot();
+  EXPECT_EQ(REVERTED, o.state);
+  EXPECT_EQ(ops, w.mainOps()) << "main already holds the old pages: no copy at all";
+  EXPECT_TRUE(w.mainIsOld());
+}
+
+TEST(Loader, OnlyTheArmedImageRunsOnTrial) {
+  World w;
+  runTo(w, TRIAL);
+  w.main.b[10] ^= 0x01;   // main is no longer the image the record names
+  const Outcome o = w.boot();
+  EXPECT_EQ(REVERTED, o.state);
+  EXPECT_TRUE(w.mainIsOld());
 }
 
 int main(int argc, char** argv) {

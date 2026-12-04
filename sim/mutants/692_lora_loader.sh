@@ -2,7 +2,7 @@
 # is written, the re-hash of the stage, the trial's boot count and deadline, and the floor only after a confirm
 F=src/helpers/updates/UpdLoader.h
 T=unit:test_lora_loader
-mutate loader_skips_backup_copy $F '          if (!copyPage(main, backup, pg, ps, ps, buf, rec, off, word, &unreadable)) return {HALT, s};' '          if (!putWord(rec, off, word)) return {HALT, s};' $T
+mutate loader_skips_backup_copy $F '          if (!copyPage(main, backup, pg, ps, ps, buf, rec, off, word, &unreadable)) return halt(rec, r, s, main, buf);' '          if (!putWord(rec, off, word)) return halt(rec, r, s, main, buf);' $T
 mutate loader_backup_not_compared $F '          if (!shaEquals(backup, n, dig, buf, ps) || r.next_digest < 0) {' '          if (r.next_digest < 0) {' $T
 mutate loader_skips_rehash $F '        if (s == ARMED && !shaEquals(stage, r.length, r.sha, buf, ps)) {' '        if (false) {' $T
 mutate loader_floor_rises_on_trial $F '  return s == CONFIRMED || s == NONE;' '  return s == CONFIRMED || s == NONE || s == TRIAL;' $T
@@ -33,3 +33,20 @@ mutate loader_torn_digest_accepted $F '    if (dm == DIGEST_MAGIC && dc == Dep::
 mutate loader_corrupt_treated_as_absent $F 'inline State corrupt(Record* r) { r->state = CORRUPT; return CORRUPT; }' 'inline State corrupt(Record* r) { r->state = NONE; return NONE; }' $T
 mutate loader_torn_redo_in_the_same_slot $F '  *off = tableOff(t, (uint32_t)r.next_table[t]);' '  *off = tableOff(t, r.done[t]);' $T
 mutate loader_torn_boots_never_end_the_trial $F '        if (r.mark[M_DEADLINE] || r.boots >= TRIAL_BOOTS || r.next_boot < 0) {' '        if (r.mark[M_DEADLINE] || r.boots >= TRIAL_BOOTS) {' $T
+# Ending an apply: the cleared mark before the erase, both sources spoiled, the stage free only over an erased record;
+# a torn erase of the record never copies into main; HALT counted and bounded, then main if whole, else DFU
+mutate loader_clear_without_mark $F '  if (s != CLEARING && a >= 0 && !putWord(p, markOff(M_CLEARED, (uint32_t)a), markWord(M_CLEARED, (uint32_t)a)))
+    return false;' '  if (s != CLEARING && a < -1) return false;' $T
+mutate loader_stage_reused_before_erased $F 'inline bool stageFree(Dep::FlashPage& p) { return recordState(p) == NONE; }' 'inline bool stageFree(Dep::FlashPage& p) { const State s = recordState(p); return s == NONE || s == CLEARING; }' $T
+mutate loader_halt_retries_unbounded $F '  if (r.next_halt >= 0 && putWord(rec, haltOff((uint32_t)r.next_halt), haltWord(r.halts))) return {HALT, s};' '  if (r.next_halt >= -1) return {HALT, s};' $T
+mutate loader_torn_erase_reads_earlier_step $F '    if (w != ERASED) r->touched_mark[M_CLEARED] = true;' '    if (w == markWord(M_CLEARED, a)) r->touched_mark[M_CLEARED] = true;' $T
+mutate loader_clear_keeps_the_stage $F '  if (!stage.erasePage(0) || !backup.erasePage(0)) return false;' '  if (!backup.erasePage(0)) return false;' $T
+mutate loader_clear_keeps_the_backup $F '  if (!stage.erasePage(0) || !backup.erasePage(0)) return false;' '  if (!stage.erasePage(0)) return false;' $T
+mutate loader_revert_source_unchecked $F '          if (!shaEquals(backup, r.pages * ps, r.digest, buf, ps)) return halt(rec, r, s, main, buf);' '          if (false) return halt(rec, r, s, main, buf);' $T
+mutate loader_program_stage_unchecked $F '            if (!shaEquals(stage, r.length, r.sha, buf, ps)) {' '            if (false) {' $T
+mutate loader_trial_runs_any_main $F '        if (!main_checked && !shaEquals(main, r.length, r.sha, buf, ps)) {   // only the armed image runs on trial' '        if (false) {' $T
+mutate loader_halted_boots_any_main $F '  if (!r.digest_set) return true;
+  return shaEquals(main, r.length, r.sha, buf, PAGE_MAX) ||' '  if (r.digest_set || !r.digest_set) return true;
+  return shaEquals(main, r.length, r.sha, buf, PAGE_MAX) ||' $T
+mutate loader_halted_never_reached $F '  if (r->halts >= HALT_TRIES || (r->touched_halts && r->next_halt < 0)) r->state = HALTED;' '  if (r->halts > HALT_TRIES) r->state = HALTED;' $T
+mutate loader_revert_copies_over_old_main $F '          if (shaEquals(main, r.pages * ps, r.digest, buf, ps)) {   // main already holds the old pages: nothing to copy' '          if (false) {' $T
