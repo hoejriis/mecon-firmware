@@ -315,7 +315,7 @@ BLE mode, Normal posture, per-device PIN, no phone (*captured*):
 | Line | BLE mode | Wi-Fi mode |
 |---|---|---|
 | 1 | `Mode: BLE, Normal` or `Mode: BLE, Hardened` | `Mode: Wi-Fi, Normal` or `Mode: Wi-Fi, Hardened` |
-| 2 | `Pin: per-device` or `Pin: DEFAULT (unsafe)` (warning) | `Wi-Fi p<n> <ssid> <rssi>dBm` when connected; `Wi-Fi p<n> <state>` while joining; `Wi-Fi: <state>`, `Wi-Fi: no profile` or `Wi-Fi: off` |
+| 2 | `Pin: per-device` or `Pin: DEFAULT (unsafe)` (warning) | the network name (SSID) alone when connected; `Wi-Fi: <state>` while scanning or joining; `Wi-Fi: no profile` or `Wi-Fi: off` |
 | 3 | `Phone: connected` or `Phone: not connected` | `IP: <address>` or `IP: -` |
 | 4 | `Wi-Fi, MQTT: off` | `MQTT<n> plain`, `MQTT<n> TLS verified`, `MQTT<n> TLS UNVERIFIED` (warning), or `MQTT: <state>`, `MQTT: no profile`, `MQTT: off` |
 
@@ -375,7 +375,7 @@ Connected, no MQTT profile:
 |ExampleNode          |
 |                     |
 |Mode: Wi-Fi, Normal  |
-|Wi-Fi p0 ExNet -61dBm|
+|ExNet                |
 |IP: 192.0.2.10       |
 |MQTT: no profile     |
 |  to BLE: long press |
@@ -383,14 +383,14 @@ Connected, no MQTT profile:
 +---------------------+
 ```
 
-The line is 21 characters wide. A long network name is cut with `...` and pushes the signal strength off the line:
+The line is 21 characters wide. A longer network name is cut with `...` on its own line, and never runs onto the next one:
 
 ```text
 +---------------------+
 |ExampleNode          |
 |                     |
 |Mode: Wi-Fi, Normal  |
-|Wi-Fi p0 ExampleNe...|
+|ExampleNetwork-Ups...|
 |IP: 192.0.2.10       |
 |MQTT: no profile     |
 |  to BLE: long press |
@@ -452,7 +452,7 @@ Plain TCP session to broker profile 0:
 |ExampleNode          |
 |                     |
 |Mode: Wi-Fi, Normal  |
-|Wi-Fi p0 ExNet -61dBm|
+|ExNet                |
 |IP: 192.0.2.10       |
 |MQTT0 plain          |
 |  to BLE: long press |
@@ -467,7 +467,7 @@ TLS with the broker certificate verified against the pinned fingerprint:
 |ExampleNode          |
 |                     |
 |Mode: Wi-Fi, Normal  |
-|Wi-Fi p0 ExNet -61dBm|
+|ExNet                |
 |IP: 192.0.2.10       |
 |MQTT0 TLS verified   |
 |  to BLE: long press |
@@ -482,7 +482,7 @@ TLS with no pinned anchor: encrypted but not verified, drawn as a warning and ne
 |ExampleNode          |
 |                     |
 |Mode: Wi-Fi, Normal  |
-|Wi-Fi p0 ExNet -61dBm|
+|ExNet                |
 |IP: 192.0.2.10       |
 |MQTT0 TLS UNVERIFIED |
 |  to BLE: long press |
@@ -497,7 +497,7 @@ No session yet (the controller state is shown instead; here the broker is unreac
 |ExampleNode          |
 |                     |
 |Mode: Wi-Fi, Normal  |
-|Wi-Fi p0 ExNet -61dBm|
+|ExNet                |
 |IP: 192.0.2.10       |
 |MQTT: backoff        |
 |  to BLE: long press |

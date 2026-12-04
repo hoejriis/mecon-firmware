@@ -222,7 +222,7 @@ mutate observation_unsigned_console src/helpers/iface/ConsoleIface.cpp '  if (n 
 LM=sim/tests/test_lora_management.py
 mutate lora_every_op_console src/helpers/iface/ConsoleIface.cpp '  if (_on_lora) d.setOpFilter(_lora_channel ? loraChannelOpAllowed : loraOpAllowed);' '' $LM::test_an_operation_this_link_does_not_carry_is_unknown_here
 mutate lora_every_op_companion examples/companion_radio/MeconIface.cpp '  if (_on_lora) d.setOpFilter(_lora_channel ? loraChannelOpAllowed : loraOpAllowed);' '' $LM::test_an_operation_this_link_does_not_carry_is_unknown_here
-mutate lora_hello_offers_all src/helpers/iface/ConsoleIface.cpp '    if (lora && !loraOpAllowed(cap)) return;   // an operation this link does not carry is not offered on it' '' $LM::test_hello_over_lora_offers_only_what_this_link_carries
+mutate lora_hello_offers_all src/helpers/iface/ConsoleIface.cpp '    if (lora && !feature && !loraOpAllowed(cap)) return;   // an operation this link does not carry is not offered on it' '' $LM::test_hello_over_lora_offers_only_what_this_link_carries
 mutate lora_refusal_counts_as_verified src/helpers/iface/ConsoleIface.cpp '      if (n > 0) _lora.queueReply(*p, res, (size_t)n, verified, now);' '      if (n > 0) _lora.queueReply(*p, res, (size_t)n, true, now);' $LM::test_unverified_answers_stay_within_their_budget
 mutate lora_budget_off src/helpers/iface/LoraLink.h '    if (_tok < 15000) return false;' '' unit:test_lora_link
 mutate lora_unverified_may_flood src/helpers/iface/LoraLink.h 'if (!verified && (p.channel || p.path_len == PATH_UNKNOWN || !takeBudget(now)))' 'if (!verified && (p.channel || !takeBudget(now)))' unit:test_lora_link
@@ -259,7 +259,7 @@ mutate binding_revert_not_read_console src/helpers/iface/ConsoleIface.cpp '    s
 mutate binding_revert_not_read_companion examples/companion_radio/MeconDeploy.cpp '    m->_lora_bound_dirty = true;
 ' '' sim/tests/test_mgmt_channel.py::test_a_paired_phone_must_confirm_and_an_unconfirmed_bind_reverts_at_its_deadline
 mutate binding_native_write_not_read examples/companion_radio/MeconIface.h 'void channelsChanged() { _lora_bound_dirty = true; }' 'void channelsChanged() { }' $LM::test_a_native_channel_write_makes_the_companion_read_the_binding
-mutate standing_ignores_airtime src/helpers/iface/StandingOps.cpp 'if (!_h.airtime_ok(_h.user)) {' 'if (false) {' $LM::test_a_run_with_no_airtime_is_skipped_counted_and_sends_nothing
+mutate standing_ignores_airtime src/helpers/iface/StandingOps.cpp 'if (!_h.airtime_ok(_h.user)) {   // not a try' 'if (false) {   // not a try' $LM::test_a_run_with_no_airtime_is_skipped_counted_and_sends_nothing
 mutate standing_skip_not_counted src/helpers/iface/StandingOps.cpp '        s.skipped++;
 ' '' $LM::test_a_run_with_no_airtime_is_skipped_counted_and_sends_nothing
 mutate standing_no_room_needed src/helpers/iface/ConsoleIface.cpp 'return s->_host.dispatcher->getRemainingTxBudget() >= s->_host.radio->getEstAirtimeFor((int)REPORT_MAX + 40);' 'return true;' $LM::test_a_run_with_no_airtime_is_skipped_counted_and_sends_nothing

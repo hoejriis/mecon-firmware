@@ -228,6 +228,7 @@ public:
   uint32_t getDutyLimitMs() const;          // the same, as airtime per hour
   uint32_t getTrailingAirtimeMs();          // airtime used in the trailing hour
   unsigned long getRemainingTxBudget();     // limit minus trailing airtime, ms
+  uint32_t getDutyWaitMs(uint32_t need_ms);   // until need_ms fits the window if nothing else is sent; 0: now
   /** Writes the `get dutycycle` reply (band, limit, floor, user setting, trailing airtime). */
   void formatDutyCycleReply(char* reply);
   uint16_t getErrFlags() const { return _err_flags; }   // ERR_EVENT_* set since the last resetStats()

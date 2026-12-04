@@ -15,6 +15,10 @@ const size_t BULK_HDR = 9;            // marker, job (4), index (4)
 const size_t BULK_TAG = 8;
 const size_t BULK_DATA = BULK_ROOM - BULK_HDR - BULK_TAG;   // 115 bytes of image in every frame but the last
 const size_t ANSWER_LEN = 22;         // marker, job (4), base (4), next (4), have (1), tag (8)
+// An answer the target has sent before, byte for byte, goes out with a repeat count (4 bytes, never zero) after it, inside
+// the reply datagram's padding: otherwise its packet is the earlier one's, which the gateway and every repeater that heard
+// that one drop as already seen. The gateway relays the 22 bytes only.
+const size_t ANSWER_REPEAT_LEN = 4;
 const unsigned BULK_BLOCK_MAX = 8;    // `have` is one byte
 
 // The two keys a transfer token gives, one per direction, so neither kind can stand in for the other.

@@ -17,7 +17,7 @@ No private key is ever printed, logged, committed or sent. `tools/mecon_release_
 Pushing a tag `vX.Y.Z` runs [`signed-release.yml`](https://github.com/hoejriis/mecon-firmware/blob/main/.github/workflows/signed-release.yml):
 
 1. GitHub's hosted runners build every variant in `ci/release-variants.json`. They hold no key.
-2. The job `sign` runs on the runner labelled `f1-mecon-sign`, which holds key 1. It writes a manifest for each image, signs it, and writes `update-set.json`.
+2. The job `sign` runs on the runner labelled `f1-mecon-sign`, which holds key 1. It writes a manifest for each image (and for each ESP32 image a second one, naming its deflate transfer for LoRa), signs every manifest it wrote, and writes `update-set.json`, with the deflate transfers.
 3. A hosted job checks every signature against the published keys and leaves a draft pre-release with the set attached. Its notes are written by hand, and a person publishes it.
 
 **The runner's guard.** In a public repository a fork's workflow can name any runner label, so the label protects nothing. The runner has a job-started hook, [`ci/signing-runner-hook.sh`](https://github.com/hoejriis/mecon-firmware/blob/main/ci/signing-runner-hook.sh), installed root-owned outside anything a job can write. It fails any job that is not `sign` in that workflow on a version tag, before any of the job's steps runs.
@@ -34,7 +34,7 @@ Pushing a tag `vX.Y.Z` runs [`signed-release.yml`](https://github.com/hoejriis/m
 4. **Release with key 2,** signing by hand on the laptop:
    ```
    python3 tools/mecon_release_set.py manifests <images> vX.Y.Z <commit> 3225364d7272549d <issued_at> <manifests>
-   python3 tools/mecon_release_key.py sign ~/.mecon-release/key-2.seed <manifest.txt> <signed>/<name>.manifest.json
+   python3 tools/mecon_release_key.py sign ~/.mecon-release/key-2.seed <manifest.txt> <signed>/<name>.manifest.json   # each <name>.manifest.txt written, .deflate ones too
    python3 tools/mecon_release_set.py index <images> vX.Y.Z <signed>
    python3 tools/mecon_release_set.py verify <signed>
    ```

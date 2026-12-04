@@ -128,6 +128,7 @@ public:
 
   static bool streamAllow(void* self, uint8_t cls);   // may the caller of the request being handled use a stream of this class
   MyMesh* mesh() const { return _mesh; }
+  Iface::Status cliRunOp(Iface::OpContext& c);   // the cli.run operation (CliRunOps.h)
   Iface::ConfigHost configHost() { return Iface::ConfigHost{cliRun, cliAllow, this, nullptr, 0, &_confirm, [](void* u) { return static_cast<MeconIface*>(u)->onLora(); }}; }
   Iface::ChannelHost channelHost();   // the native channel table (channel.* operations)
   Iface::ContactHost contactHost();   // the native contact table (contact.* operations)
@@ -372,6 +373,8 @@ private:
   static bool reportIssuerValid(void* user, const char* issuer);
   static uint32_t reportRandom(void* user);
   static bool reportAirtimeOk(void* user);
+  static uint32_t reportAirtimeWaitMs(void* user);
+  static bool reportCanSend(void* user, const uint8_t* to, int slot);
   Iface::LoraLink _lora, _rf;
   Link _lora_link;
   bool _on_lora = false, _lora_channel = false;

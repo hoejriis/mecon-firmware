@@ -20,6 +20,14 @@ ROOT = rs.ROOT
 KEY_TOOL = os.path.join(TOOLS, "mecon_release_key.py")
 
 
+def sign_all(seed, manifests, signed):
+    """Signs every manifest the tool wrote, as the workflow's sign job does: each <name>.txt to <name>.json."""
+    for m in sorted(os.listdir(manifests)):
+        if m.endswith(".manifest.txt"):
+            subprocess.run([sys.executable, KEY_TOOL, "sign", str(seed), os.path.join(manifests, m),
+                            os.path.join(signed, m[:-len(".txt")] + ".json")], check=True, capture_output=True)
+
+
 def source(path):
     with open(os.path.join(ROOT, path)) as f:
         return f.read()
@@ -73,11 +81,11 @@ def signed_set(tmp_path, monkeypatch):
     (images / "x.bin").write_bytes(b"image bytes")
     rs.manifests(str(images), "v0.2.0", "c" * 40, kid, 1790000000, str(manifests))
     name = "x-v1.18.0-mecon.0.2.0"
-    subprocess.run([sys.executable, KEY_TOOL, "sign", str(seed), str(manifests / (name + ".manifest.txt")), str(signed / (name + ".manifest.json"))], check=True, capture_output=True)
+    sign_all(seed, manifests, signed)
     rs.index(str(images), "v0.2.0", str(signed))
     keys = tmp_path / "keys.json"
     keys.write_text(json.dumps({"keys": [{"key_id": kid, "public_key": pub, "use": "production"}]}))
-    return signed, name, keys, kid, pub, images
+    return signed, name, keys, kid, pub, images, seed, manifests
 
 
 def test_a_properly_signed_set_passes_and_its_index_is_the_contracts(signed_set):
@@ -86,12 +94,14 @@ def test_a_properly_signed_set_passes_and_its_index_is_the_contracts(signed_set)
     idx = json.loads((signed / "update-set.json").read_text())
     assert idx["set"] == 1 and idx["line"] == "public" and idx["version"] == "v1.18.0-mecon.0.2.0"
     e = idx["variants"][0]
-    assert sorted(e) == sorted(["variant", "hardware", "role", "kind", "manifest", "image", "image_sha256", "image_size", "manifest_sha256"])
+    assert sorted(e) == sorted(["variant", "hardware", "role", "kind", "manifest", "image", "image_sha256", "image_size", "manifest_sha256",
+                                "deflate_manifest", "deflate_manifest_sha256", "deflate_transfer", "deflate_transfer_sha256",
+                                "deflate_transfer_size"])
     assert e["image"] == name + ".bin" and e["manifest"] == name + ".manifest.json" and (signed / e["image"]).is_file()
 
 
 def test_verify_refuses_a_changed_image_a_changed_manifest_and_a_key_not_published_as_production(signed_set):
-    signed, name, keys, kid, pub, _ = signed_set
+    signed, name, keys, kid, pub, *_ = signed_set
     original = (signed / (name + ".bin")).read_bytes()
     (signed / (name + ".bin")).write_bytes(b"other bytes")
     with pytest.raises(SystemExit, match="not the one signed"):
@@ -113,7 +123,7 @@ def test_verify_refuses_a_changed_image_a_changed_manifest_and_a_key_not_publish
 
 
 def test_the_index_refuses_a_signed_manifest_for_another_image(signed_set, tmp_path):
-    signed, _, _, _, _, images = signed_set
+    signed, _, _, _, _, images, *_ = signed_set
     (images / "x.bin").write_bytes(b"different")
     with pytest.raises(SystemExit, match="not for this image"):
         rs.index(str(images), "v0.2.0", str(signed))
@@ -169,10 +179,7 @@ def dfu_set(tmp_path, monkeypatch):
     (images / "n.uf2").write_bytes(make_uf2(APP))
     (images / "e.bin").write_bytes(b"esp image")
     rs.manifests(str(images), "v0.2.0", "c" * 40, kid, 1790000000, str(tmp_path / "man"))
-    for v in ("n", "e"):
-        name = v + "-v1.18.0-mecon.0.2.0"
-        subprocess.run([sys.executable, KEY_TOOL, "sign", str(seed), str(tmp_path / "man" / (name + ".manifest.txt")),
-                        str(signed / (name + ".manifest.json"))], check=True, capture_output=True)
+    sign_all(seed, tmp_path / "man", signed)
     keys = tmp_path / "keys.json"
     keys.write_text(json.dumps({"keys": [{"key_id": kid, "public_key": pub, "use": "production"}]}))
     return images, signed, keys
@@ -280,3 +287,170 @@ def test_the_real_converter_makes_a_uf2_the_decoder_accepts(tmp_path):
                    check=True, capture_output=True)
     fam, base, payload = rs.uf2_decode(uf2.read_bytes(), "t")
     assert (fam, base) == (rs.UF2_FAMILY_NRF52840, BASE) and payload[:len(body)] == body
+
+
+# --- the deflate manifest and transfer of an ESP32 (app) variant: LoRa updates (docs/contract/LORA_UPDATES.md section 6) ---
+
+import mecon_lora_bulk as bulk  # noqa: E402
+
+BIG = b"\xe9" + b"".join(hashlib.sha256(bytes([i % 7, i % 3])).digest() for i in range(5000))   # 160,001 bytes: three pieces
+
+
+@pytest.fixture
+def deflate_set(tmp_path, monkeypatch):
+    """One ESP32 and one nRF52 variant, signed and indexed; the ESP32 image is three 64 KB pieces."""
+    seed = tmp_path / "seed"
+    out = subprocess.run([sys.executable, KEY_TOOL, "generate", str(seed)], capture_output=True, text=True, check=True).stdout
+    kid = re.search(r"key_id +(\w+)", out).group(1)
+    pub = re.search(r"public_key (\w+)", out).group(1)
+    monkeypatch.setattr(rs, "variants", lambda: [
+        {"variant": "e", "hardware": "E", "role": "repeater", "kind": "app"},
+        {"variant": "n", "hardware": "N", "role": "companion", "kind": "bootloader-dfu"}])
+    images, man, signed = tmp_path / "images", tmp_path / "man", tmp_path / "signed"
+    images.mkdir(); signed.mkdir()
+    (images / "e.bin").write_bytes(BIG)
+    (images / "n.zip").write_bytes(make_zip())
+    (images / "n.uf2").write_bytes(make_uf2(APP))
+    rs.manifests(str(images), "v0.2.0", "c" * 40, kid, 1790000000, str(man))
+    sign_all(seed, man, signed)
+    rs.index(str(images), "v0.2.0", str(signed))
+    keys = tmp_path / "keys.json"
+    keys.write_text(json.dumps({"keys": [{"key_id": kid, "public_key": pub, "use": "production"}]}))
+    return images, man, signed, keys, seed
+
+
+def entries(signed):
+    return {e["variant"]: e for e in json.loads((signed / "update-set.json").read_text())["variants"]}
+
+
+def manifest_of(signed, asset):
+    return json.loads(json.loads((signed / asset).read_text())["manifest"])
+
+
+def test_an_esp32_variant_gets_a_second_manifest_naming_its_deflate_transfer_and_the_raw_one_is_unchanged(deflate_set):
+    images, man, signed, keys, _ = deflate_set
+    assert sorted(os.listdir(man)) == ["e-v1.18.0-mecon.0.2.0.deflate.manifest.txt", "e-v1.18.0-mecon.0.2.0.manifest.txt",
+                                       "n-v1.18.0-mecon.0.2.0.manifest.txt"], "no deflate manifest for an nRF52 package"
+    rs.verify(str(signed), str(keys))
+    e, n = entries(signed)["e"], entries(signed)["n"]
+    raw = manifest_of(signed, e["manifest"])
+    assert raw["image"] == {"size": len(BIG), "sha256": hashlib.sha256(BIG).hexdigest()}, "the raw manifest an older image stages"
+    d = manifest_of(signed, e["deflate_manifest"])
+    assert d["image"] == {**raw["image"], "encoding": "deflate", "transfer_size": e["deflate_transfer_size"]}
+    assert {**d, "image": raw["image"]} == raw, "nothing else differs"
+    assert len(json.dumps(d, separators=(",", ":"))) <= 640
+    transfer = (signed / e["deflate_transfer"]).read_bytes()
+    assert e["deflate_transfer"] == "e-v1.18.0-mecon.0.2.0.deflate" and e["deflate_manifest"] == "e-v1.18.0-mecon.0.2.0.deflate.manifest.json"
+    assert len(transfer) == e["deflate_transfer_size"] < len(BIG) and e["deflate_transfer_sha256"] == hashlib.sha256(transfer).hexdigest()
+    assert e["deflate_manifest_sha256"] == hashlib.sha256(json.loads((signed / e["deflate_manifest"]).read_text())["manifest"].encode()).hexdigest()
+    out, starts = bulk.inflate_transfer(len(BIG), transfer)
+    assert out == BIG and len(starts) == 3 and starts[0] == 0, "three pieces, each on its own frame"
+    assert not any(k.startswith("deflate") for k in n) and not any(f.startswith("n-") and ".deflate" in f for f in os.listdir(signed))
+
+
+def test_the_tools_deflate_manifest_is_one_the_manager_sends(deflate_set):
+    """tools/lora_ota_manager.py takes the release's deflate manifest with its transfer, and refuses it with the raw image's bytes."""
+    import lora_ota_manager as lom
+    _, _, signed, _, _ = deflate_set
+    e = entries(signed)["e"]
+    dtext = json.loads((signed / e["deflate_manifest"]).read_text())["manifest"]
+    transfer = (signed / e["deflate_transfer"]).read_bytes()
+    assert lom.transfer_of(dtext, BIG, transfer) == ("deflate", transfer)
+    with pytest.raises(lom.ManagerError):
+        lom.transfer_of(dtext, BIG, BIG)
+
+
+def relist(signed, variant, **fields):
+    idx = json.loads((signed / "update-set.json").read_text())
+    for e in idx["variants"]:
+        if e["variant"] == variant:
+            for k, v in fields.items():
+                if v is None:
+                    e.pop(k, None)
+                else:
+                    e[k] = v
+    (signed / "update-set.json").write_text(json.dumps(idx))
+
+
+def test_verify_refuses_a_transfer_that_does_not_inflate_to_the_images_digest(deflate_set):
+    _, _, signed, keys, seed = deflate_set
+    e = entries(signed)["e"]
+    path = signed / e["deflate_transfer"]
+    good = path.read_bytes()
+    changed = bytearray(BIG)
+    changed[-1] ^= 1
+    other = bulk.deflate_transfer(bytes(changed))   # a transfer a target takes, of an image of the right size, another digest
+    path.write_bytes(other)
+    with pytest.raises(SystemExit, match="not the one listed"):
+        rs.verify(str(signed), str(keys))
+    relist(signed, "e", deflate_transfer_sha256=hashlib.sha256(other).hexdigest(), deflate_transfer_size=len(other))
+    d = manifest_of(signed, e["deflate_manifest"])
+    d["image"]["transfer_size"] = len(other)
+    relist(signed, "e", deflate_manifest_sha256=resign(seed, signed, e["deflate_manifest"], json.dumps(d, separators=(",", ":"))))
+    with pytest.raises(SystemExit, match="does not inflate to the image's digest"):
+        rs.verify(str(signed), str(keys))
+    broken = good[:-40] + bytes(40)   # the last piece's stream cut short
+    path.write_bytes(broken)
+    d["image"]["transfer_size"] = len(broken)
+    relist(signed, "e", deflate_transfer_sha256=hashlib.sha256(broken).hexdigest(), deflate_transfer_size=len(broken),
+           deflate_manifest_sha256=resign(seed, signed, e["deflate_manifest"], json.dumps(d, separators=(",", ":"))))
+    with pytest.raises(SystemExit, match="not one a target takes"):
+        rs.verify(str(signed), str(keys))
+
+
+def test_verify_refuses_an_index_without_the_esp32_variants_deflate_entry_or_with_one_for_an_nrf52(deflate_set):
+    _, _, signed, keys, _ = deflate_set
+    e = entries(signed)["e"]
+    relist(signed, "e", deflate_manifest=None, deflate_manifest_sha256=None, deflate_transfer=None, deflate_transfer_sha256=None,
+           deflate_transfer_size=None)
+    with pytest.raises(SystemExit, match="lists no deflate"):
+        rs.verify(str(signed), str(keys))
+    relist(signed, "e", **{k: e[k] for k in e if k.startswith("deflate") and k != "deflate_transfer_size"})
+    with pytest.raises(SystemExit, match="only in part"):
+        rs.verify(str(signed), str(keys))
+    relist(signed, "e", deflate_transfer_size=e["deflate_transfer_size"])
+    rs.verify(str(signed), str(keys))
+    relist(signed, "n", deflate_transfer=e["deflate_transfer"])
+    with pytest.raises(SystemExit, match="lists a deflate"):
+        rs.verify(str(signed), str(keys))
+
+
+def resign(seed, signed, asset, text):
+    m = signed.parent / "re.manifest.txt"
+    m.write_text(text)
+    subprocess.run([sys.executable, KEY_TOOL, "sign", str(seed), str(m), str(signed / asset)], check=True, capture_output=True)
+    return hashlib.sha256(text.encode()).hexdigest()
+
+
+def test_a_signed_deflate_manifest_that_differs_from_the_raw_one_or_a_raw_one_that_names_an_encoding_is_refused(deflate_set):
+    images, _, signed, keys, seed = deflate_set
+    e = entries(signed)["e"]
+    dtext = json.loads((signed / e["deflate_manifest"]).read_text())["manifest"]
+    # another field changed, properly signed: not the raw manifest's twin
+    sha = resign(seed, signed, e["deflate_manifest"], dtext.replace('"role":"repeater"', '"role":"room"'))
+    relist(signed, "e", deflate_manifest_sha256=sha)
+    with pytest.raises(SystemExit, match="not its raw manifest with a deflate transfer"):
+        rs.verify(str(signed), str(keys))
+    with pytest.raises(SystemExit, match="not its raw manifest with a deflate transfer"):
+        rs.index(str(images), "v0.2.0", str(signed))
+    # the transfer_size signed is not the transfer's
+    d = json.loads(dtext)
+    d["image"]["transfer_size"] += bulk.BULK_DATA
+    sha = resign(seed, signed, e["deflate_manifest"], json.dumps(d, separators=(",", ":")))
+    relist(signed, "e", deflate_manifest_sha256=sha)
+    with pytest.raises(SystemExit, match="not the signed manifest's transfer_size"):
+        rs.verify(str(signed), str(keys))
+    with pytest.raises(SystemExit, match="not the signed manifest's transfer_size"):
+        rs.index(str(images), "v0.2.0", str(signed))
+    # the raw manifest is the deflate one: a running image from before image.encoding would refuse it
+    sha = resign(seed, signed, e["manifest"], dtext)
+    relist(signed, "e", manifest_sha256=sha)
+    with pytest.raises(SystemExit, match="names how LoRa carries it"):
+        rs.verify(str(signed), str(keys))
+
+
+def test_the_workflow_signs_every_manifest_the_tool_writes_and_checks_the_set_before_publishing():
+    wf = source(".github/workflows/signed-release.yml")
+    assert "for m in manifests/*.manifest.txt; do" in wf and 'signed/$(basename "$m" .txt).json' in wf
+    assert "python3 tools/mecon_release_set.py verify signed" in wf
+    assert "release create \"$GITHUB_REF_NAME\" signed/*" in wf, "every asset the index lists goes out"

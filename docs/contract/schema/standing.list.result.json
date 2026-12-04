@@ -5,7 +5,9 @@
   "type": "object",
   "required": [
     "capacity",
-    "instructions"
+    "instructions",
+    "report_now_held",
+    "report_now_expired"
   ],
   "properties": {
     "capacity": {
@@ -85,6 +87,15 @@
           }
         }
       }
+    },
+    "report_now_held": {
+      "type": "boolean",
+      "description": "a report.now is waiting for airtime"
+    },
+    "report_now_expired": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "held report.now requests dropped unsent, since boot"
     }
   },
   "additionalProperties": false

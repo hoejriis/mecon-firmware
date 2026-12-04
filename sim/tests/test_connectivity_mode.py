@@ -428,12 +428,12 @@ def test_wifi_mode_screen_shows_profile_state_rssi_and_ip(nodes, wenv):
     t = n.ui.wait_text("Wi-Fi 192.0.2.10")                                       # the home status line
     assert t and "Pin:" not in t and "BLE" not in t, t                           # no BLE, so no pairing PIN to show
     goto_connectivity(n)
-    t = n.ui.wait_text("Wi-Fi p0 Home -61dBm")
+    t = n.ui.wait_text("\nHome\n")                                              # the network name alone on its line
     assert t, n.ui.last_text()
     assert "Mode: Wi-Fi, Normal" in t and "IP: 192.0.2.10" in t and "MQTT: no profile" in t, t
     # the link goes away: the screen says so
     wenv.down("Home")
-    t = wait_until(lambda: (lambda x: x if "-61dBm" not in x and "Wi-Fi" in x and "IP: -" in x else None)(n.ui.last_text()),
+    t = wait_until(lambda: (lambda x: x if "\nHome\n" not in x and "Wi-Fi: " in x and "IP: -" in x else None)(n.ui.last_text()),
                    "the screen to notice the lost link", 40)
     assert "IP: 192.0.2.10" not in t, t
 
@@ -526,7 +526,7 @@ def test_mqtt_line_shows_a_plain_session(nodes, tmp_path, brokers):
     n, c = boot_wifi_mode_with_mqtt(nodes, tmp_path, "mp", lambda c: mqtt_profile(c, 0, "127.0.0.2", 18830))
     t = n.ui.wait_text("MQTT0 plain", 40)
     assert t, n.ui.last_text()
-    assert "Wi-Fi p0 Home" in t, t
+    assert "\nHome\n" in t, t
 
 
 def test_mqtt_line_says_whether_tls_is_verified(nodes, tmp_path, brokers):

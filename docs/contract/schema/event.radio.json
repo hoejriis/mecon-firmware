@@ -180,6 +180,11 @@
       "minimum": 0,
       "description": "sends put back to wait for airtime"
     },
+    "report_now_expired": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "report.now requests held for airtime and dropped unsent: their bound passed, or the radio would not take them when room came. Since boot. Present where the role sends reports"
+    },
     "queue": {
       "type": "object",
       "required": [

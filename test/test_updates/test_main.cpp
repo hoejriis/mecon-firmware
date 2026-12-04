@@ -521,15 +521,42 @@ TEST(UpdSlotResume, TheSectorHoldingTheOffsetIsNeverErasedAndOneStartingAtItIs) 
   }
 }
 
-TEST(UpdManifest, ACompressedImageIsNotAManifestThisVersionReads) {
-  // image.encoding (a deflate transfer, LORA_UPDATES.md section 6) is a later slice; a version 1 manifest with an unknown key is
-  // refused at staging, so a deflate manifest is never offered over LoRa or any other way here.
-  std::string text = UPD_VALID.manifest;
+TEST(UpdManifest, ImageMayNameADeflateTransferAndNothingElse) {
+  // image.encoding and image.transfer_size (LORA_UPDATES.md section 6): a manifest without them parses as before, raw.
+  const std::string text = UPD_VALID.manifest;
   const size_t at = text.find("\"image\":{");
   ASSERT_NE(std::string::npos, at);
-  text.insert(at + 9, "\"encoding\":\"deflate\",");
   Manifest m;
-  EXPECT_FALSE(parseManifest(text.c_str(), text.size(), &m));
+  ASSERT_TRUE(parseManifest(text.c_str(), text.size(), &m));
+  EXPECT_EQ(ENC_RAW, m.encoding);
+  EXPECT_EQ(m.image_size, m.transfer_size);
+  const uint32_t size = m.image_size;
+  auto with = [&](const std::string& fields) {
+    std::string t = text;
+    t.insert(at + 9, fields);
+    return t;
+  };
+  auto parses = [&](const std::string& t) { return parseManifest(t.c_str(), t.size(), &m); };
+  ASSERT_TRUE(parses(with("\"encoding\":\"deflate\",\"transfer_size\":777,")));
+  EXPECT_EQ(ENC_DEFLATE, m.encoding);
+  EXPECT_EQ(777u, m.transfer_size);
+  EXPECT_EQ(size, m.image_size);
+  ASSERT_TRUE(parses(with("\"encoding\":\"raw\",")));
+  EXPECT_EQ(ENC_RAW, m.encoding);
+  EXPECT_EQ(size, m.transfer_size);
+  ASSERT_TRUE(parses(with("\"transfer_size\":" + std::to_string(size) + ","))) << "raw, with its own size";
+  EXPECT_FALSE(parses(with("\"transfer_size\":" + std::to_string(size + 1) + ","))) << "raw travels as it is";
+  EXPECT_FALSE(parses(with("\"encoding\":\"deflate\","))) << "deflate names the bytes that travel";
+  EXPECT_FALSE(parses(with("\"encoding\":\"deflate\",\"transfer_size\":0,")));
+  EXPECT_FALSE(parses(with("\"encoding\":\"deflate\",\"transfer_size\":16777217,")));
+  EXPECT_FALSE(parses(with("\"encoding\":\"zstd\",\"transfer_size\":777,"))) << "an encoding this version does not know";
+  EXPECT_FALSE(parses(with("\"encoding\":\"Deflate\",\"transfer_size\":777,")));
+  EXPECT_FALSE(parses(with("\"encoding\":\"deflated\",\"transfer_size\":777,")));
+  EXPECT_FALSE(parses(with("\"encoding\":1,\"transfer_size\":777,")));
+  EXPECT_FALSE(parses(with("\"encoding\":\"deflate\",\"encoding\":\"raw\",\"transfer_size\":777,"))) << "a key twice";
+  std::string dfu = with("\"encoding\":\"deflate\",\"transfer_size\":777,");
+  dfu.replace(dfu.find("\"kind\":\"app\""), 12, "\"kind\":\"bootloader-dfu\"");
+  EXPECT_FALSE(parses(dfu)) << "a bootloader's package never travels over LoRa";
 }
 
 TEST(UpdUrl, AUrlIsReadStrictly) {

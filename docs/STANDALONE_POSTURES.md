@@ -35,7 +35,7 @@ Connectivity-mode switching (BLE or Wi-Fi, [Connectivity mode](CONNECTIVITY_MODE
 | `set posture normal confirm` | the USB / UART console only. A remote caller, a paired phone and an unauthenticated TCP client are refused, and the refusal is audited. Without `confirm` the command explains itself and changes nothing |
 | `get audit [start]` | a trusted local transport only (two entries per reply, newest first, `... next:<n>` continues) |
 
-These are the rules with no Deployment. On an enrolled device, lowering takes a signed `posture.set` ([Management authority contract](contract/AUTHORITY.md) section 9).
+These are the rules with no Deployment. On an enrolled device, lowering takes a signed `posture.set` ([Management authority contract](contract/AUTHORITY.md) section 9). On an enrolled Companion an unsigned caller is refused raw transmission ([which frames](CLI.md)), with one exception: the app's node-discovery request ("Discover Repeaters", "Discover Sensors"), from the cable or a phone paired with the device's own PIN, at most one every 10 seconds, in Normal only, and not while the record is corrupt. In Hardened it is refused with `ERR_CODE_NOT_PERMITTED` (7) like the rest of raw transmission ([Node discovery](CLI.md#node-discovery)).
 
 The posture is one byte kept with the prefs and saved atomically, so it survives reboots and a power cut during a save: a cut while lowering leaves the device Hardened, a cut while raising leaves the previous complete prefs (Normal). Any stored value other than Normal is treated as Hardened, so a damaged byte can only make the device stricter.
 
@@ -62,6 +62,7 @@ A persistent ring of 32 security events, readable with `get audit` on a trusted 
 - a transport that Hardened did not start (BLE, TCP server),
 - every attempt at the local unlock of an enrolled device ([Management authority contract](contract/AUTHORITY.md), section 10): `unlock` for an unlock, `login-fail` for a wrong answer, `refused` for an attempt over another transport, with no secret set, or during the lockout, all with the command class `unlock`; the response, the challenge and the secret are never recorded,
 - a clock set back from the cable (`clock-back`);
+- a console line a Deployment member ran with `cli.run` (`cli-run`, with the caller; the line itself, its secrets masked, is in a separate record of the last 4 that `audit.list {"kind":"cli.run"}` reads; [managed operations](contract/OPERATIONS.md), "A console line, signed"; on `main`, not yet in a release);
 - a low-heap episode (`low-mem`, caller `system`, class `heap-floor`; [Heap floor](CONNECTIVITY_MODE.md#heap-floor)).
 
 It records no secret, no password and no command arguments. Repeats of the same kind (event, caller, command class) fold into one entry with a count and the latest timestamp, so a caller over the air cannot push a posture change out of the ring: it would need 32 distinct kinds. The audit log survives a factory reset: the reset erases the files, and the log is written again with the reset on it. Timestamps are the node's clock, which may be unset on a device that has never been synchronised.

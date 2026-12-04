@@ -48,10 +48,19 @@ struct Fake {
     Answer a{};
     EXPECT_LT(i, sent.size());
     if (i < sent.size()) {
-      EXPECT_EQ(ANSWER_LEN, sent[i].size());
-      EXPECT_TRUE(answerDecode(keys, JOB, sent[i].data(), sent[i].size(), &a.base, &a.next, &a.have));
+      EXPECT_TRUE(sent[i].size() == ANSWER_LEN || sent[i].size() == ANSWER_LEN + ANSWER_REPEAT_LEN) << sent[i].size();
+      EXPECT_TRUE(answerDecode(keys, JOB, sent[i].data(), ANSWER_LEN, &a.base, &a.next, &a.have));
     }
     return a;
+  }
+  // The repeat count after answer i, 0 for none.
+  uint32_t repeat(size_t i) const {
+    uint32_t r = 0;
+    if (i < sent.size() && sent[i].size() == ANSWER_LEN + ANSWER_REPEAT_LEN) {
+      memcpy(&r, sent[i].data() + ANSWER_LEN, ANSWER_REPEAT_LEN);
+      EXPECT_NE(0u, r) << "a repeat count is never zero";
+    }
+    return r;
   }
 };
 
@@ -460,6 +469,52 @@ TEST(LoraTransfer, ALostAnswerIsAnsweredAgainWhenTheBlockIsResent) {
   EXPECT_EQ(4u, r.fake.answer(1).base);
   EXPECT_EQ(8u, t.next());
   EXPECT_EQ(8u, r.fake.writes.size());
+}
+
+// An answer sent again as the same bytes would be the same packet, which the gateway that relayed the first (and every repeater
+// that carried it) drops as already seen: a manager that lost it on its own side would then never hear the block's answer.
+TEST(LoraTransfer, AnAnswerSentAgainCarriesARepeatCountSoItIsNeverTheSamePacket) {
+  Rig r(SIZE);
+  auto& t = r.open(4);
+  for (uint32_t i = 0; i < 4; i++) r.send(i);   // block 0 whole: its answer went out
+  ASSERT_EQ(1u, r.fake.sent.size());
+  EXPECT_EQ(ANSWER_LEN, r.fake.sent[0].size()) << "a first answer is the 22 bytes alone, as a gateway of any version reads it";
+  r.send(3);   // the block again: its answer again
+  r.send(3);
+  ASSERT_EQ(3u, r.fake.sent.size());
+  std::vector<std::vector<uint8_t>> seen = {r.fake.sent[0]};
+  for (size_t i = 1; i < 3; i++) {
+    const Answer a = r.fake.answer(i);
+    EXPECT_EQ(0u, a.base); EXPECT_EQ(4u, a.next); EXPECT_EQ(0x0F, a.have);
+    EXPECT_NE(0u, r.fake.repeat(i));
+    EXPECT_TRUE(std::equal(r.fake.sent[0].begin(), r.fake.sent[0].end(), r.fake.sent[i].begin())) << "the answer is unchanged";
+    for (const auto& s : seen) EXPECT_NE(s, r.fake.sent[i]) << "answer " << i << " repeats an earlier one byte for byte";
+    seen.push_back(r.fake.sent[i]);
+  }
+  // The open block: an answer that says something new is plain; the same one again carries a count.
+  r.send(5); r.send(7);
+  ASSERT_EQ(4u, r.fake.sent.size());
+  EXPECT_EQ(0u, r.fake.repeat(3));
+  r.send(7);
+  ASSERT_EQ(5u, r.fake.sent.size());
+  EXPECT_EQ(4u, r.fake.answer(4).base); EXPECT_EQ(0x0A, r.fake.answer(4).have);
+  EXPECT_NE(0u, r.fake.repeat(4));
+  for (const auto& s : seen) EXPECT_NE(s, r.fake.sent[4]);
+  r.send(4); r.send(6);   // the gaps filled; the block's last frame is what asks
+  EXPECT_EQ(8u, t.next());
+  ASSERT_EQ(5u, r.fake.sent.size());
+  r.send(7);   // block 1 whole: a new answer, plain
+  ASSERT_EQ(6u, r.fake.sent.size());
+  EXPECT_EQ(8u, r.fake.answer(5).next); EXPECT_EQ(0x0F, r.fake.answer(5).have);
+  EXPECT_EQ(0u, r.fake.repeat(5));
+  r.send(3);   // block 0 is no longer the one answered again: no answer
+  ASSERT_EQ(6u, r.fake.sent.size());
+  r.send(7);   // block 1 again: its whole answer, with a count of its own
+  ASSERT_EQ(7u, r.fake.sent.size());
+  EXPECT_EQ(4u, r.fake.answer(6).base);
+  EXPECT_NE(0u, r.fake.repeat(6));
+  for (const auto& s : seen) EXPECT_NE(s, r.fake.sent[6]);
+  EXPECT_NE(r.fake.sent[4], r.fake.sent[6]);
 }
 
 TEST(LoraTransfer, AResentBlockWhoseLastFrameIsLostIsAnsweredOnTheQuietTimeout) {

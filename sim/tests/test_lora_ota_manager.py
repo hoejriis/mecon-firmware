@@ -19,6 +19,7 @@ from test_deployment_authority import Dev as DepDev, RTC as DEP_RTC
 from test_lora_management import FAST, Radio  # noqa: F401
 from test_update_install import NEW, OLD, declare, image, job_get
 from test_update_lora import manifest_for, stage_parts  # noqa: F401
+from test_update_lora_deflate import deflate_image
 from test_update_lora_radio import Gateway as RadioGw, pair
 from test_updates import RELEASE_SEED, RTC, Dev as UDev, sign
 
@@ -56,6 +57,7 @@ class Tap(lom.Gateway):
         self.drop_once = set()    # frame indices lost once on their way out
         self.reverse = set()      # blocks (by first index) sent last frame first
         self.lose_answers = 0     # answers lost on their way back
+        self.lose_base = set()    # block bases whose first answer is lost once, after the gateway relayed it
         self.replace_base = {}    # block base -> base of an earlier answer heard once instead of this block's first answer
         self.noise = {}           # first frame index of a block -> frames sent to the target just ahead of it
         self.heard = []           # every answer that came
@@ -93,6 +95,9 @@ class Tap(lom.Gateway):
                 self.lose_answers -= 1
                 continue
             base = struct.unpack_from("<I", a, 5)[0]
+            if base in self.lose_base:
+                self.lose_base.discard(base)
+                continue
             if base in self.replace_base:
                 old = self.replace_base.pop(base)
                 out.append(next(h for h in self.heard if struct.unpack_from("<I", h, 5)[0] == old))
@@ -101,8 +106,12 @@ class Tap(lom.Gateway):
         return out
 
 
-def manager(d, g, img, name, *, block=8, window=7200, gw=None, control=None, **kw):
-    text = manifest_for(d, img)
+def manager(d, g, img, name, *, block=8, window=7200, gw=None, control=None, deflate=False, **kw):
+    if deflate:   # the manifest names the deflate transfer the manager makes from the image (section 6)
+        text = manifest_for(d, img, image={"size": len(img), "sha256": hashlib.sha256(img).hexdigest(), "encoding": "deflate",
+                                           "transfer_size": len(bulk.deflate_transfer(img))})
+    else:
+        text = manifest_for(d, img)
     key = d.hello["node_key"]
     gw = gw or Tap(g.i, key, renew_s=1.0)
     control = control or lom.DirectControl(d.i, key, None, prefix=name)
@@ -168,6 +177,27 @@ def test_the_manager_moves_an_image_through_loss_reordering_a_lost_and_a_stale_a
     # The image that boots hashes to the manifest's digest only if no frame was skipped on a stale answer's word.
     d2 = finish(n, m, img, UDev)
     m.control = lom.DirectControl(d2.i, d2.hello["node_key"], None, prefix="ma2")
+    assert m.confirm(timeout_s=30, poll_s=0.5)["state"] == "confirmed"
+
+
+@pytest.mark.timescale(SCALE)
+def test_an_answer_the_gateway_relayed_but_the_manager_lost_is_heard_when_the_block_is_sent_again(ether, nodes):
+    # The gateway heard the answer to block 4 and relayed it; it was lost between the gateway and the manager. The manager
+    # sends the block again and the target answers it again: the same answer, which must not be the same packet, or the
+    # gateway drops it as already seen and the manager never hears the block's answer (it stalls after its tries).
+    img = image(1200)
+    n, d, g = pair(nodes, ether, "mm", 92)
+    m, gw, clock = manager(d, g, img, "mm", block=4)
+    m.start()
+    gw.lose_base.add(4)
+    assert m.run() == "complete"
+    sent = [s[0] for s in gw.sent]
+    assert sent == [[0, 1, 2, 3], [4, 5, 6, 7], [4, 5, 6, 7], [8, 9, 10]], sent
+    assert m.stats["lost"] == 1 and m.stats["refused"] == 0, m.stats
+    again = [a for a in gw.heard if struct.unpack_from("<I", a, 5)[0] == 4]
+    assert len(again) == 2 and again[0] == again[1], "the gateway relays the answer itself, both times: %s" % again
+    d2 = finish(n, m, img, UDev)
+    m.control = lom.DirectControl(d2.i, d2.hello["node_key"], None, prefix="mm2")
     assert m.confirm(timeout_s=30, poll_s=0.5)["state"] == "confirmed"
 
 
@@ -275,6 +305,164 @@ def test_the_manager_never_queues_past_the_gateways_budget(ether, nodes):
     assert m.confirm(timeout_s=30, poll_s=0.5)["state"] == "confirmed"
 
 
+# ---- a deflate transfer through the manager (section 6): the same channel, the frames of the transfer, the image inflated
+
+
+def deflate_setup(nodes, ether, name, seed, **kw):
+    img = deflate_image()
+    _, starts = bulk.inflate_transfer(len(img), bulk.deflate_transfer(img))
+    n, d, g = pair(nodes, ether, name, seed)
+    m, gw, clock = manager(d, g, img, name, deflate=True, **kw)
+    return n, d, g, img, starts, m, gw, clock
+
+
+@pytest.mark.timescale(SCALE)
+def test_the_manager_moves_a_deflate_transfer_through_loss_reordering_and_a_lost_answer(ether, nodes):
+    n, d, g, img, starts, m, gw, clock = deflate_setup(nodes, ether, "mi", 88, block=8)
+    m.start()
+    assert m.encoding == "deflate" and m.total == bulk.frames_total(len(m.payload)) and len(m.payload) < len(img) // 10
+    # The block that holds the second piece's first frame goes out last frame first, a frame of the third piece is lost once,
+    # and the answer to the block after that one is lost after the gateway relayed it: the frames still reach the inflater in
+    # order, each once. The layout depends on how this zlib compresses the image; what the test needs of it is checked.
+    rev, lost = starts[1] - starts[1] % 8, starts[2] + 1
+    after = lost - lost % 8 + 8
+    assert starts[1] % 8 != 7 and rev + 8 <= starts[2] and after < m.total, ("a layout this test cannot use", starts, m.total)
+    gw.reverse.add(rev)
+    gw.drop_once.add(lost)
+    gw.lose_base.add(after)
+    assert m.run() == "complete"
+    assert m.stats["refused"] == 0 and m.stats["resent"] >= 1 and m.stats["lost"] == 1, m.stats
+    d2 = finish(n, m, img, UDev)   # attests the manifest's digest: the inflated image
+    m.control = lom.DirectControl(d2.i, d2.hello["node_key"], None, prefix="mi2")
+    assert m.confirm(timeout_s=30, poll_s=0.5)["state"] == "confirmed"
+
+
+@pytest.mark.timescale(SCALE)
+def test_a_paused_deflate_transfer_resumes_from_the_first_frame_of_the_piece_it_was_writing(ether, nodes):
+    clock = Clock()
+    n, d, g, img, starts, m, gw, _ = deflate_setup(nodes, ether, "mj", 89, block=8, window=1500, now=clock)
+    stop_at = starts[1] + 8 - starts[1] % 8   # a block inside the second piece
+
+    def log(s):
+        if s.startswith("block at %d " % stop_at):
+            clock.skip(10 ** 5)
+    m.log = log
+    m.start()
+    token, job = m.token, m.job
+    assert m.run() == "paused" and m.next == stop_at + 8
+    g1 = wait_for(lambda: job_get(d, job)["state"] == "paused" and job_get(d, job), "the target's pause at its window", 60)
+    assert (g1["next"], g1["reason"]) == (starts[1], "window"), "the target keeps the piece's first frame: %s" % g1
+    sent_before = len(gw.sent)
+    clock.extra = 0.0
+    res = m.resume()
+    assert (m.job, m.token, res["next"], m.next) == (job, token, starts[1], starts[1]), res
+    assert m.run() == "complete"
+    assert gw.sent[sent_before][0][0] == starts[1], "the manager goes on from the frame the target answered: %s" % gw.sent[sent_before:]
+    d2 = finish(n, m, img, UDev)
+    m.control = lom.DirectControl(d2.i, d2.hello["node_key"], None, prefix="mj2")
+    assert m.confirm(timeout_s=30, poll_s=0.5)["state"] == "confirmed"
+
+
+@pytest.mark.timescale(SCALE)
+def test_a_reboot_mid_deflate_transfer_resumes_from_the_first_frame_of_the_piece_it_was_writing(ether, nodes):
+    clock = Clock()
+    n, d, g, img, starts, m, gw, _ = deflate_setup(nodes, ether, "mk", 90, block=8, now=clock)
+    stop_at = starts[2] - starts[2] % 8   # the block where the third piece starts
+
+    def log(s):
+        if s.startswith("block at %d " % stop_at):
+            clock.skip(10 ** 5)
+    m.log = log
+    m.start()
+    token, job = m.token, m.job
+    assert m.run() == "paused"
+    clock.extra = 0.0
+    n.restart()   # the power goes
+    d = UDev(n)
+    m.control = lom.DirectControl(d.i, d.hello["node_key"], None, prefix="mk2")
+    g1 = job_get(d, job)
+    assert (g1["state"], g1["reason"], g1["next"]) == ("paused", "manager", starts[2]), g1
+    time.sleep(1.1)
+    res = m.resume()   # the manifest is staged again first
+    assert (m.job, m.token, res["next"]) == (job, token, starts[2]), res
+    before = len(gw.sent)
+    assert m.run() == "complete"
+    assert gw.sent[before][0][0] == starts[2], gw.sent[before:]
+    d2 = finish(n, m, img, UDev)
+    m.control = lom.DirectControl(d2.i, d2.hello["node_key"], None, prefix="mk3")
+    assert m.confirm(timeout_s=30, poll_s=0.5)["state"] == "confirmed"
+
+
+# ---- which manifest the manager offers (section 6): a release has a raw and a deflate manifest per ESP32 variant
+
+
+def release_pair(d, img):
+    """A release's two manifests of one image, as .manifest.json objects: the raw one and the one that names its deflate transfer."""
+    raw = manifest_for(d, img)
+    deflate = manifest_for(d, img, image={"size": len(img), "sha256": hashlib.sha256(img).hexdigest(), "encoding": "deflate",
+                                          "transfer_size": len(bulk.deflate_transfer(img))})
+    return ({"manifest": raw, "manifest_sig": sign(RELEASE_SEED, raw)},
+            {"manifest": deflate, "manifest_sig": sign(RELEASE_SEED, deflate)})
+
+
+class OlderHello(lom.DirectControl):
+    """The target's own interface, with update.lora.deflate taken out of hello: a target running a release from before the
+    capability, which also refuses a manifest that names an encoding."""
+
+    def request(self, op, args=None, **kw):
+        r = super().request(op, args, **kw)
+        if op == "hello" and r.get("status") == "ok":
+            r["result"]["capabilities"] = [c for c in r["result"]["capabilities"] if c != lom.DEFLATE_CAPABILITY]
+        return r
+
+
+def offered(n, d, g, name, control, img, raw, deflate):
+    """Chooses as the manager's command line does, sends what it chose through to the confirmation; the manager."""
+    meta, transfer = lom.choose_manifest(lom.target_capabilities(control), raw, deflate)
+    m = lom.Manager(Tap(g.i, d.hello["node_key"], renew_s=1.0), control, img, meta["manifest"], meta["manifest_sig"], block=8,
+                    window_s=7200, now=Clock(), frame_ms=FRAME_MS, poll_s=0.5, answer_timeout_s=12.0, log=lambda s: None,
+                    transfer=transfer)
+    m.start()
+    assert d.i.request("update.status")["result"]["job"]["job"] == m.job
+    assert m.run() == "complete"
+    d2 = finish(n, m, img, UDev)
+    m.control = lom.DirectControl(d2.i, d2.hello["node_key"], None, prefix=name + "2")
+    assert m.confirm(timeout_s=30, poll_s=0.5)["state"] == "confirmed"
+    return m
+
+
+@pytest.mark.timescale(SCALE)
+def test_a_target_that_lists_the_deflate_capability_is_sent_the_deflate_manifest(ether, nodes):
+    img = deflate_image(20000)   # one piece, mostly back-references
+    n, d, g = pair(nodes, ether, "mm", 91)
+    raw, deflate = release_pair(d, img)
+    m = offered(n, d, g, "mm", lom.DirectControl(d.i, d.hello["node_key"], None, prefix="mm"), img, raw, deflate)
+    assert (m.encoding, m.text) == ("deflate", deflate["manifest"]) and len(m.payload) < len(img) // 4
+
+
+@pytest.mark.timescale(SCALE)
+def test_a_target_that_does_not_list_it_is_sent_the_raw_manifest(ether, nodes):
+    img = image(1200)
+    n, d, g = pair(nodes, ether, "mn", 92)
+    raw, deflate = release_pair(d, img)
+    m = offered(n, d, g, "mn", OlderHello(d.i, d.hello["node_key"], None, prefix="mn"), img, raw, deflate)
+    assert (m.encoding, m.text, m.payload) == ("raw", raw["manifest"], img)
+
+
+def test_a_build_without_the_lora_update_path_does_not_list_the_capability(nodes):
+    """UPD_NO_LORA stands for a build without the path (an nRF52 build): its hello, every page, does not name it, so a manager
+    never offers it a deflate manifest. The build with the path lists it once."""
+    off = nodes("companion_standalone_nolora", "mo", seed=93, rtc=RTC)
+    declare(off, OLD)
+    d = UDev(off.start())
+    caps = lom.target_capabilities(lom.DirectControl(d.i, d.hello["node_key"], None, prefix="mo"))
+    assert "update.offer" in caps and lom.DEFLATE_CAPABILITY not in caps, caps
+    on = nodes("companion_standalone", "mp", seed=94, rtc=RTC)
+    declare(on, OLD)
+    d = UDev(on.start())
+    assert lom.target_capabilities(lom.DirectControl(d.i, d.hello["node_key"], None, prefix="mp")).count(lom.DEFLATE_CAPABILITY) == 1
+
+
 def enrolled_pair(nodes, ether, name, seed):
     """An enrolled target at the fast setting, running OLD, and the gateway beside it. `u` serves the manifest's fields."""
     n = nodes("companion_standalone", name, seed=seed, rtc=RTC, ether_path=ether.path)
@@ -329,6 +517,8 @@ def test_the_manager_stages_offers_and_reads_the_job_over_the_radio_signed(ether
     signer = lom.Signer.public_test(job_base=10)
     gw = Tap(g.i, key, renew_s=1.0)
     control = lom.LoraControl(gw, key, signer, prefix="mg")
+    # hello read over the radio, every page: the capability is listed there too, though it names no operation
+    assert lom.DEFLATE_CAPABILITY in lom.target_capabilities(control)
     m, _, clock = manager(u, g, img, "mg", gw=gw, control=control, block=4)
     m.log = lambda s: clock.skip(10 ** 5) if s.startswith("block at 0 ") else None
     m.start()

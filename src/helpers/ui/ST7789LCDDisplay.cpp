@@ -1,4 +1,5 @@
 #include "ST7789LCDDisplay.h"
+#include "GfxTextWidth.h"
 
 #ifndef PIN_TFT_MISO
   #define PIN_TFT_MISO -1
@@ -140,10 +141,7 @@ void ST7789LCDDisplay::drawXbm(int x, int y, const uint8_t* bits, int w, int h) 
 }
 
 uint16_t ST7789LCDDisplay::getTextWidth(const char* str) {
-  int16_t x1, y1;
-  uint16_t w, h;
-  display.getTextBounds(str, 0, 0, &x1, &y1, &w, &h);
-
+  uint16_t w = gfxRowWidth(display, str);   // one row, whatever the wrap setting (GfxTextWidth.h)
   return w / DISPLAY_SCALE_X;
 }
 

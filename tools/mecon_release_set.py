@@ -4,16 +4,24 @@
     mecon_release_set.py manifests <images dir> <tag> <commit> <key_id> <issued_at> <out dir>
         One <variant>-<version>.manifest.txt per variant in ci/release-variants.json, for the image of that name in
         <images dir>: <variant>.bin for kind app, <variant>.zip for kind bootloader-dfu. A missing image is an error.
+        A kind app variant (an ESP32 image, which takes an update over LoRa) also gets <variant>-<version>.deflate.manifest.txt:
+        the same manifest with image.encoding "deflate" and the transfer_size of the image's deflate transfer
+        (docs/contract/LORA_UPDATES.md section 6), made here with tools/mecon_lora_bulk.py and checked to inflate to the image.
 
     mecon_release_set.py index <images dir> <tag> <signed dir>
         Writes <signed dir>/update-set.json from the signed manifests there, and copies each image in under its asset name.
+        For a kind app variant it makes the deflate transfer again, refuses it unless it is the signed deflate manifest's
+        transfer_size and inflates to the image's digest, and writes it as <variant>-<version>.deflate; the entry lists it and
+        the deflate manifest beside the raw ones.
         A bootloader-dfu variant also needs <images dir>/<variant>.uf2, the same application for the bootloader's USB drive. It
         is decoded and compared with the firmware.bin of that variant's zip, and refused unless they agree; it is copied in as
         <variant>-<version>.uf2 and the entry records its asset, hash and base address.
 
     mecon_release_set.py verify <signed dir>
         Checks every entry of the index: its signature against a production key in docs/contract/release-keys.json, and its
-        image and manifest hashes, and for a listed recovery UF2 its hash and that it decodes to its zip's firmware.bin.
+        image and manifest hashes, and for a listed recovery UF2 its hash and that it decodes to its zip's firmware.bin. A kind
+        app entry must list a deflate manifest and transfer: the manifest's signature, that it is the raw manifest but for
+        image.encoding and image.transfer_size, and that the transfer is that size and inflates to the image's digest.
         A test key does not pass.
 """
 import hashlib
@@ -25,6 +33,9 @@ import sys
 import zipfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import mecon_lora_bulk as bulk  # noqa: E402  (standard library only, as this tool is)
+
 UPSTREAM = "v1.18.0"     # MECON_UPSTREAM_BASE (src/helpers/MeconVersion.h)
 INTERFACE = "1.0"
 # What every image of this release was built with (src/helpers/updates/UpdService.h and UpdFloor.h). A build that changes one
@@ -107,12 +118,38 @@ def uf2_checked(uf2, zip_bytes, what):
     return base
 
 
-def manifest_text(v, image, version, commit, key_id, issued_at):
+def has_deflate(v):
+    """An ESP32 image (kind app) takes an update over LoRa (src/helpers/updates/UpdFeatures.h), so its variant gets a deflate
+    manifest and transfer too. An nRF52 package (bootloader-dfu) never travels over LoRa."""
+    return v["kind"] == "app"
+
+
+def check_transfer(transfer, image_size, image_sha256, what):
+    """Refuses a deflate transfer that a target would not take (LORA_UPDATES.md section 6) or that inflates to another image."""
+    try:
+        out, _ = bulk.inflate_transfer(image_size, transfer)
+    except ValueError as e:
+        fail("the deflate transfer of %s is not one a target takes: %s" % (what, e))
+    if hashlib.sha256(out).hexdigest() != image_sha256:
+        fail("the deflate transfer of %s does not inflate to the image's digest" % what)
+
+
+def deflate_transfer(image, what):
+    """The image's deflate transfer, checked to inflate to it."""
+    transfer = bulk.deflate_transfer(image)
+    check_transfer(transfer, len(image), hashlib.sha256(image).hexdigest(), what)
+    return transfer
+
+
+def manifest_text(v, image, version, commit, key_id, issued_at, transfer=None):
+    """The manifest of an image; with `transfer`, the one that names its deflate transfer."""
     m = {"v": 1, "key_id": key_id, "line": "public", "version": version, "build": commit, "upstream": UPSTREAM, "interface": INTERFACE,
          "hardware": v["hardware"], "hardware_rev": [HARDWARE_REV], "role": v["role"], "variant": v["variant"], "layout": LAYOUT,
          "bootloader_min": None, "data_format": DATA_FORMAT, "security_version": SECURITY_VERSION,
          "image": {"size": len(image), "sha256": hashlib.sha256(image).hexdigest()}, "kind": v["kind"], "min_from": MIN_FROM,
          "downgrade": False, "issued_at": issued_at}
+    if transfer is not None:
+        m["image"].update({"encoding": "deflate", "transfer_size": len(transfer)})
     text = json.dumps(m, separators=(",", ":"))
     if len(text) > 640:
         fail("the manifest of %s is %d bytes, over the 640 of UPDATES.md section 4" % (v["variant"], len(text)))
@@ -123,9 +160,26 @@ def manifests(images, tag, commit, key_id, issued_at, out):
     version = version_of(tag)
     os.makedirs(out, exist_ok=True)
     for v in variants():
-        text = manifest_text(v, read_image(images, v), version, commit, key_id, int(issued_at))
-        with open(os.path.join(out, "%s-%s.manifest.txt" % (v["variant"], version)), "w") as f:
-            f.write(text)
+        image = read_image(images, v)
+        name = "%s-%s" % (v["variant"], version)
+        with open(os.path.join(out, name + ".manifest.txt"), "w") as f:
+            f.write(manifest_text(v, image, version, commit, key_id, int(issued_at)))
+        if has_deflate(v):
+            transfer = deflate_transfer(image, v["variant"])
+            with open(os.path.join(out, name + ".deflate.manifest.txt"), "w") as f:
+                f.write(manifest_text(v, image, version, commit, key_id, int(issued_at), transfer))
+
+
+def same_but_encoding(raw_text, deflate_text):
+    """The deflate manifest's fields, once it is shown to be the raw manifest with only image.encoding "deflate" and
+    image.transfer_size added; None otherwise."""
+    raw, d = json.loads(raw_text), json.loads(deflate_text)
+    img = dict(d.get("image") or {})
+    if img.pop("encoding", None) != "deflate" or not isinstance(img.pop("transfer_size", None), int):
+        return None
+    if {**d, "image": img} != raw:
+        return None
+    return d
 
 
 def index(images, tag, signed):
@@ -154,6 +208,22 @@ def index(images, tag, signed):
             with open(os.path.join(signed, uf2_asset), "wb") as f:
                 f.write(uf2)
             extra = {"recovery_uf2": uf2_asset, "recovery_uf2_sha256": hashlib.sha256(uf2).hexdigest(), "recovery_uf2_base": "0x%x" % base}
+        if has_deflate(v):
+            with open(os.path.join(signed, name + ".deflate.manifest.json"), "rb") as f:
+                dtext = json.loads(f.read())["manifest"]
+            d = same_but_encoding(text, dtext)
+            if d is None:
+                fail("the signed deflate manifest of %s is not its raw manifest with a deflate transfer" % v["variant"])
+            transfer = deflate_transfer(image, v["variant"])
+            if len(transfer) != d["image"]["transfer_size"]:
+                fail("the deflate transfer of %s is %d bytes, not the signed manifest's transfer_size %d"
+                     % (v["variant"], len(transfer), d["image"]["transfer_size"]))
+            with open(os.path.join(signed, name + ".deflate"), "wb") as f:
+                f.write(transfer)
+            extra = {"deflate_manifest": name + ".deflate.manifest.json",
+                     "deflate_manifest_sha256": hashlib.sha256(dtext.encode()).hexdigest(),
+                     "deflate_transfer": name + ".deflate", "deflate_transfer_sha256": hashlib.sha256(transfer).hexdigest(),
+                     "deflate_transfer_size": len(transfer)}
         entries.append({"variant": v["variant"], "hardware": v["hardware"], "role": v["role"], "kind": v["kind"], "manifest": name + ".manifest.json",
                         "image": asset, "image_sha256": m["image"]["sha256"], "image_size": len(image),
                         "manifest_sha256": hashlib.sha256(text.encode()).hexdigest(), **extra})
@@ -172,24 +242,52 @@ def verify(signed, keys_file=os.path.join(ROOT, "docs", "contract", "release-key
         entries = json.load(f)["variants"]
     if len(entries) != len(variants()):
         fail("the index lists %d variants, not %d" % (len(entries), len(variants())))
-    for e in entries:
-        with open(os.path.join(signed, e["manifest"])) as f:
+
+    def signed_text(path, what):
+        with open(os.path.join(signed, path)) as f:
             asset = json.load(f)
         text = asset["manifest"].encode()
         kid = json.loads(text)["key_id"]
         if kid not in keys:
-            fail("%s is signed by %s, not a production key" % (e["variant"], kid))
+            fail("%s is signed by %s, not a production key" % (what, kid))
         try:
             Ed25519PublicKey.from_public_bytes(bytes.fromhex(keys[kid]["public_key"])).verify(
                 base64.b64decode(asset["manifest_sig"]), b"MECON-RELEASE-v1\x00" + text)
         except InvalidSignature:
-            fail("the signature of %s does not verify" % e["variant"])
+            fail("the signature of %s does not verify" % what)
+        return text
+
+    deflated = 0
+    for e in entries:
+        text = signed_text(e["manifest"], e["variant"])
+        if sorted(json.loads(text)["image"]) != ["sha256", "size"]:
+            fail("the manifest of %s names how LoRa carries it: a running image before image.encoding refuses it" % e["variant"])
         with open(os.path.join(signed, e["image"]), "rb") as f:
             image = f.read()
         if hashlib.sha256(image).hexdigest() != e["image_sha256"] or json.loads(text)["image"]["sha256"] != e["image_sha256"]:
             fail("the image of %s is not the one signed" % e["variant"])
         if hashlib.sha256(text).hexdigest() != e["manifest_sha256"]:
             fail("the index's hash of the manifest of %s is wrong" % e["variant"])
+        deflate_keys = ("deflate_manifest", "deflate_manifest_sha256", "deflate_transfer", "deflate_transfer_sha256", "deflate_transfer_size")
+        if (e["kind"] == "app") != any(k in e for k in deflate_keys):
+            fail("%s lists %s deflate manifest and transfer" % (e["variant"], "no" if e["kind"] == "app" else "a"))
+        if e["kind"] == "app":
+            if not all(k in e for k in deflate_keys):
+                fail("%s lists its deflate transfer only in part" % e["variant"])
+            dtext = signed_text(e["deflate_manifest"], e["variant"] + " (deflate)")
+            if hashlib.sha256(dtext).hexdigest() != e["deflate_manifest_sha256"]:
+                fail("the index's hash of the deflate manifest of %s is wrong" % e["variant"])
+            d = same_but_encoding(text.decode(), dtext.decode())
+            if d is None:
+                fail("the deflate manifest of %s is not its raw manifest with a deflate transfer" % e["variant"])
+            with open(os.path.join(signed, e["deflate_transfer"]), "rb") as f:
+                transfer = f.read()
+            if hashlib.sha256(transfer).hexdigest() != e["deflate_transfer_sha256"]:
+                fail("the deflate transfer of %s is not the one listed" % e["variant"])
+            if not len(transfer) == e["deflate_transfer_size"] == d["image"]["transfer_size"]:
+                fail("the deflate transfer of %s is not the signed manifest's transfer_size" % e["variant"])
+            check_transfer(transfer, d["image"]["size"], d["image"]["sha256"], e["variant"])
+            deflated += 1
         if e["kind"] == "bootloader-dfu" and "recovery_uf2" not in e:
             fail("%s lists no recovery UF2" % e["variant"])
         if "recovery_uf2" in e:
@@ -199,7 +297,7 @@ def verify(signed, keys_file=os.path.join(ROOT, "docs", "contract", "release-key
                 fail("the recovery UF2 of %s is not the one listed" % e["variant"])
             if "0x%x" % uf2_checked(uf2, image, e["recovery_uf2"]) != e["recovery_uf2_base"]:
                 fail("the recovery UF2 of %s is at another address than listed" % e["variant"])
-    print("%d variants verified" % len(entries))
+    print("%d variants verified, %d with a deflate transfer" % (len(entries), deflated))
 
 
 def main(argv):

@@ -47,7 +47,7 @@
     "next": {
       "type": "integer",
       "minimum": 0,
-      "description": "Present while a firmware transfer over LoRa is open or paused: the first frame not yet written (LORA_UPDATES.md section 7)."
+      "description": "Present while a firmware transfer over LoRa is open or paused: the first frame not yet written, or for a deflate transfer the first frame of the piece being written, where a resume starts (LORA_UPDATES.md section 7)."
     },
     "frames_total": {
       "type": "integer",

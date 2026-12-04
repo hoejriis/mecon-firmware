@@ -158,6 +158,8 @@ def test_hello_over_lora_offers_only_what_this_link_carries(ether, nodes):
             break
     assert cursor is None, "the pages end"
     assert "config.apply" in caps and "identity.rotate" not in caps and not [c for c in caps if c.startswith("stream.")], caps
+    # not an operation but what the target takes: a manager offering an update over LoRa reads it here
+    assert "update.lora.deflate" in caps and "update.chunk" not in caps, caps
 
 
 def test_a_native_login_on_the_same_datagram_type_still_works(ether, nodes):
@@ -279,7 +281,11 @@ import mecon_report  # noqa: E402
 from sim import ed25519_ref  # noqa: E402
 
 
-def next_report(m, timeout=30.0):
+def next_report(m, timeout=30.0, after=None):
+    """The next compact report the manager hears. `after`: the report.now answer it follows; one held for airtime
+    (duty_held) is sent on the device's clock when room comes, so the wait grows by its estimate."""
+    if after and (after.get("result") or {}).get("duty_held"):
+        timeout += after["result"]["wait_s"]
     end = time.time() + timeout
     renew = 0
     while time.time() < end:
@@ -313,10 +319,15 @@ def test_a_report_now_reaches_the_manager_signed_with_what_was_asked(ether, node
     d, m = enrolled(nodes, ether, kind, "rp" + kind[:2])
     r = m.send(d.node_key, wrap(d.node_key, "report.now", {"fields": ["health", "radio"], "to": radio_key(m)}, job=1))
     assert r and r["status"] == "ok", r
-    got = next_report(m)
+    got = next_report(m, after=r)
     assert got and got["from"] == d.node_key, got
     out = checked(got, d.node_key)
-    assert out["seq"] == r["result"]["seq"] and out["health"]["uptime_s"] > 0 and out["radio"]["rx"] > 0, out
+    assert out["health"]["uptime_s"] > 0 and out["radio"]["rx"] > 0, out
+    # Soon after a boot the duty window may have no room yet: then the answer says so, carries no seq, and the report follows.
+    if r["result"]["duty_held"]:
+        assert "seq" not in r["result"] and r["result"]["wait_s"] >= 1, r
+    else:
+        assert out["seq"] == r["result"]["seq"], (out, r)
     assert "location" not in out
     r2 = m.send(d.node_key, wrap(d.node_key, "report.now", {"fields": ["health"], "to": radio_key(m)}, job=2))
     assert r2 and r2["status"] == "busy" and r2["error"] == "rate-limited", r2
@@ -347,7 +358,7 @@ def test_location_goes_point_to_point_and_never_on_a_channel(ether, nodes):
     assert r["status"] == "refused" and r["error"] == "private", r
     r = d.send(wrap(d.node_key, "report.now", {"fields": ["location"], "to": key}, job=2))
     assert r["status"] == "ok", r
-    got = next_report(m)
+    got = next_report(m, after=r)
     assert got and checked(got, d.node_key)["location"] == {"fix": True, "sats": 9, "lat_e6": 59913900, "lon_e6": 10752200, "alt_m": 23, "age_s": 4}, got
     r = d.send(wrap(d.node_key, "standing.put", {"id": "l", "fields": ["location"], "every_s": 3600, "slot": 0}, job=3))
     assert r["status"] == "refused" and r["error"] == "private", "nor as a standing instruction: %s" % r
@@ -357,7 +368,7 @@ def test_a_report_on_the_channel_names_its_sender(ether, nodes):
     d, m = on_channel(nodes, ether, "repeater", "rc")
     r = m.send(d.node_key, wrap(d.node_key, "report.now", {"fields": ["health"], "slot": 0, "to": radio_key(m)}, job=1), slot=CH)
     assert r and r["status"] == "ok", r
-    got = next_report(m)
+    got = next_report(m, after=r)
     assert got and got["from"] == d.node_key[:16], got
     assert checked(got, d.node_key)["health"]["uptime_s"] > 0
 
@@ -413,6 +424,63 @@ def test_a_run_with_no_airtime_is_skipped_counted_and_sends_nothing(ether, nodes
         time.sleep(0.5)
     assert s["runs"] >= 1 and s["failed"] == 0, "room came back, and it runs: %s" % s
     assert reports(), "and that one did go"
+
+
+ONE_PERCENT = "868.3,125,10,5"   # a 1 % band, 36 s an hour; at SF10 a report needs over a second, so a boot's full window holds it minutes
+
+
+def anonymous_datagrams(ether, name):
+    return [t for t in ether.tx_of(name) if (t.data[0] >> 2) & 15 == 7]   # a report; a boot's advert is not one
+
+
+@pytest.mark.timescale(10)
+@pytest.mark.parametrize("kind", ["repeater", "companion_standalone"])
+def test_a_report_now_after_a_boot_is_held_for_airtime_unnumbered_and_sent_when_room_comes(ether, nodes, kind):
+    name = "rh" + kind[:2]
+    n = nodes(kind, name, seed=31, rtc=RTC, ether_path=ether.path).start()
+    d = Dev(n) if kind == "companion_standalone" else Srv(n)
+    line = d.c.cli if kind == "companion_standalone" else d.cli.command
+    assert line("set radio " + ONE_PERCENT).startswith("OK")
+    d.reboot()   # the hour's window starts full
+    r = d.i.request("report.now", {"fields": ["health"], "to": "ab" * 32})
+    assert r["status"] == "ok", r
+    res = r["result"]
+    assert res["duty_held"] is True and "seq" not in res, "held, not a plain OK, and nothing numbered yet: %s" % r
+    assert 30 <= res["wait_s"] <= 600, "the estimate: some bins of the seeded hour must age out first: %s" % r
+    assert not mecon_schema.check(res, mecon_schema.load("report.now.result.json")), res
+    listed = d.i.request("standing.list")["result"]
+    assert listed["report_now_held"] is True and listed["report_now_expired"] == 0, listed
+    assert not mecon_schema.check(listed, mecon_schema.load("standing.list.result.json")), listed
+    assert not anonymous_datagrams(ether, name), "nothing handed to the radio while there is no room"
+    end = time.time() + 65   # ten minutes at this scale: the bound
+    while time.time() < end and d.i.request("standing.list")["result"]["report_now_held"]:
+        time.sleep(0.5)
+    listed = d.i.request("standing.list")["result"]
+    assert not listed["report_now_held"] and listed["report_now_expired"] == 0, "room came within the bound: %s" % listed
+    end = time.time() + 10
+    while time.time() < end and not anonymous_datagrams(ether, name):
+        time.sleep(0.2)
+    assert len(anonymous_datagrams(ether, name)) == 1, "and it went, once"
+
+
+@pytest.mark.timescale(10)
+@pytest.mark.parametrize("kind", ["repeater", "companion_standalone"])
+def test_a_report_now_with_room_goes_at_once_with_its_seq(ether, nodes, kind):
+    name = "rw" + kind[:2]
+    d = target(nodes, ether, kind, name)   # the 10 % band: a minute after a boot there is room for a report
+    time.sleep(6)
+    r = d.i.request("report.now", {"fields": ["health"], "to": "ab" * 32})
+    assert r["status"] == "ok" and r["result"]["duty_held"] is False and r["result"]["seq"] >= 1, r
+    assert not mecon_schema.check(r["result"], mecon_schema.load("report.now.result.json")), r
+    end = time.time() + 5
+    while time.time() < end and not anonymous_datagrams(ether, name):
+        time.sleep(0.2)
+    assert anonymous_datagrams(ether, name), "it went"
+    listed = d.i.request("standing.list")["result"]
+    assert not listed["report_now_held"] and listed["report_now_expired"] == 0, listed
+    from test_telemetry_streams import check as check_event, first_event  # noqa: E402
+    radio = check_event(first_event(d.i, "radio"), "radio")
+    assert radio["report_now_expired"] == 0, "the radio stream counts held report.now requests dropped unsent: %s" % radio
 
 
 def test_standing_bounds(ether, nodes):

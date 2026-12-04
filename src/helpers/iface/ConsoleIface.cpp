@@ -1,5 +1,6 @@
 #include "ConsoleIface.h"
 #include "AuditOps.h"
+#include "CliRunOps.h"
 #include "../HeapFloor.h"
 #include "../HeapWatch.h"
 #include "../BatterySleepRun.h"
@@ -58,7 +59,7 @@ const char* const CAPABILITIES[] = {"hello", "status.get", "config.schema", "con
                                     "channel.list", "channel.get", "channel.put", "channel.remove", "mgmt.channel.get",
                                     "mgmt.channel.bind", "mgmt.channel.rotate", "mgmt.channel.unbind", "job.get", "job.list",
                                     "job.ack", "job.cancel", "job.confirm", "update.manifest", "update.status",
-                                    "update.offer", "update.chunk"
+                                    "update.offer", "update.chunk", "cli.run"
 #ifdef UPD_LORA
                                     , "update.manifest.part"
 #endif
@@ -82,6 +83,7 @@ const char* const REGION_CAPABILITIES[] = {"region.list", "region.put", "region.
                                            "region.default"};
 
 Status opAuditListW(OpContext& c) { return opAuditList(c, ConsoleIface::streamAllow, self(c)); }
+Status opCliRunW(OpContext& c) { return self(c)->cliRunOp(c); }
 Status opNetClear(OpContext& c) {
   NetProfileHost h = self(c)->netHost();
   return opNetProfileClear(c, h);
@@ -123,8 +125,9 @@ Status opHello(OpContext& c) {
   unsigned idx = 0;
   int next = -1;
   const bool lora = m->onLora();
-  auto add = [&](const char* cap) {
-    if (lora && !loraOpAllowed(cap)) return;   // an operation this link does not carry is not offered on it
+  // `feature`: a capability that names no operation (UPD_LORA_DEFLATE_CAPABILITY), listed on every link.
+  auto add = [&](const char* cap, bool feature = false) {
+    if (lora && !feature && !loraOpAllowed(cap)) return;   // an operation this link does not carry is not offered on it
     if (idx++ < (unsigned)from || next >= 0) return;
     if (w.size() + strlen(cap) + 3 > room) { next = (int)idx - 1; return; }
     w.str(cap);
@@ -139,6 +142,9 @@ Status opHello(OpContext& c) {
     add(cap);
   }
   for (size_t i = 1; i < sizeof(CAPABILITIES) / sizeof(CAPABILITIES[0]); i++) add(CAPABILITIES[i]);
+#ifdef UPD_LORA_DEFLATE_CAPABILITY
+  add(UPD_LORA_DEFLATE_CAPABILITY, true);   // takes a manifest that names a deflate transfer (LORA_UPDATES.md section 6)
+#endif
   if (m->hasRegions()) for (const char* rcap : REGION_CAPABILITIES) add(rcap);
   if (netProfileOpsBuilt()) for (const char* ncap : NET_CAPABILITIES) add(ncap);
   if (m->host().neighbour) for (const char* ncap : NEIGHBOUR_CAPABILITIES) add(ncap);
@@ -839,6 +845,8 @@ const OpEntry OPS[] = {
 #endif
   {"advert.send", opAdvertSend, PRIV_WRITE, true},
   {"packet.transmit", opPacketTransmit, PRIV_WRITE, true},
+  // One console line, signed (CliRunOps.h): the handler refuses an unsigned caller, the line is decided by the table.
+  {"cli.run", opCliRunW, PRIV_WRITE, true},
   {"device.reboot", opDeviceReboot, PRIV_REBOOT, true},
   {"device.reset", opDeviceResetW, PRIV_DESTRUCTIVE, true},
   {"audit.list", opAuditListW, PRIV_READ, false},   // the posture class is checked in the handler
@@ -1270,6 +1278,16 @@ bool ConsoleIface::cliRun(void* user, const char* line, char* reply, size_t cap)
   return s->_host.run(s->_host.user, line, reply, cap);
 }
 
+// cli.run: the line is decided as the role's console decides it for this caller (Cli::withServerCaller: the signed
+// principal while a signed request runs, the broker session's context over MQTT), and run by the role's handler.
+Status ConsoleIface::cliRunOp(OpContext& c) {
+  const ConfigHost ch = configHost();
+  CliRunHost h = {cliRun, this, Cli::ROLE_REPEATER,
+                  Cli::withServerCaller(Cli::Context(Cli::T_USB, Cli::A_CABLE, postureNow())), ch.keys, ch.nkeys,
+                  _auth.signingIssuer(), _host.clock_s ? _host.clock_s(_host.user) : 0};
+  return opCliRun(c, h);
+}
+
 bool ConsoleIface::cliAllow(void* user, const char* line) {
   ConsoleIface* s = static_cast<ConsoleIface*>(user);
   const Cli::Resolved r = Cli::resolve(line, Cli::ROLE_REPEATER);
@@ -1496,6 +1514,7 @@ bool ConsoleIface::writeStream(int s, JsonWriter& w) {
     case SID_RADIO: {
       RadioCounts counts;
       if (_host.radio_counts) _host.radio_counts(_host.user, &counts);
+      if (_standing.begun()) { counts.now_known = true; counts.report_now_expired = _standing.nowExpired(); }
       writeRadio(w, *_host.dispatcher, *_host.radio, counts);
       break;
     }
@@ -1569,7 +1588,7 @@ void ConsoleIface::setReportSend(ReportSendFn fn, void* user, SnapStore* store, 
   _report_send = fn;
   _report_user = user;
   _standing.begin(ReportHost{reportSend, reportProduced, reportMayRead, reportIssuer, reportIssuerValid, reportRandom, reportAirtimeOk, store, this,
-                             kept, reportPageBudget},
+                             kept, reportPageBudget, 0, reportAirtimeWaitMs, reportCanSend},
                   millis());
 }
 
@@ -1592,6 +1611,17 @@ bool ConsoleIface::reportAirtimeOk(void* user) {
   ConsoleIface* s = static_cast<ConsoleIface*>(user);
   if (!s->_host.dispatcher || !s->_host.radio) return true;
   return s->_host.dispatcher->getRemainingTxBudget() >= s->_host.radio->getEstAirtimeFor((int)REPORT_MAX + 40);
+}
+
+// A channel report goes on the bound management channel: none bound, none sent.
+bool ConsoleIface::reportCanSend(void* user, const uint8_t* to, int slot) {
+  return slot >= 0 ? static_cast<ConsoleIface*>(user)->_lora_key_ok : to != nullptr;
+}
+
+uint32_t ConsoleIface::reportAirtimeWaitMs(void* user) {
+  ConsoleIface* s = static_cast<ConsoleIface*>(user);
+  if (!s->_host.dispatcher || !s->_host.radio) return 0;
+  return s->_host.dispatcher->getDutyWaitMs(s->_host.radio->getEstAirtimeFor((int)REPORT_MAX + 40));
 }
 
 uint32_t ConsoleIface::reportRandom(void*) {

@@ -30,7 +30,7 @@ Connectivity status screen (four lines):
 | BLE mode | Wi-Fi mode |
 |---|---|
 | `Mode: BLE, Normal` / `Hardened` | `Mode: Wi-Fi, Normal` / `Hardened` |
-| `Pin: per-device` or `Pin: DEFAULT (unsafe)` | `Wi-Fi p<n> <ssid> <rssi>dBm`, or the controller state, `no profile`, `off` |
+| `Pin: per-device` or `Pin: DEFAULT (unsafe)` | the network name (SSID) when connected, or `Wi-Fi: <state>`, `Wi-Fi: no profile`, `Wi-Fi: off` |
 | `Phone: connected` / `not connected` | `IP: <address>` or `IP: -` |
 | `Wi-Fi, MQTT: off` | `MQTT<n> plain` / `TLS verified` / `TLS UNVERIFIED`, or the state, `no profile`, `off` |
 

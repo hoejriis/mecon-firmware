@@ -64,9 +64,7 @@ inline int formatLines(const ConnStatus& s, char lines[LINES][LINE_LEN], bool wa
   } else if (!s.wifi_running) {
     snprintf(lines[1], LINE_LEN, "Wi-Fi: off");   // Hardened without an MQTT profile Hardened permits
   } else if (s.wifi_connected) {
-    snprintf(lines[1], LINE_LEN, "Wi-Fi p%d %s %ddBm", (int)s.wifi_profile, s.ssid, s.rssi);
-  } else if (s.wifi_profile >= 0) {
-    snprintf(lines[1], LINE_LEN, "Wi-Fi p%d %s", (int)s.wifi_profile, s.wifi_state);
+    snprintf(lines[1], LINE_LEN, "%s", s.ssid);   // the network name alone; the screen cuts a long one with "..."
   } else {
     snprintf(lines[1], LINE_LEN, "Wi-Fi: %s", s.wifi_state);
   }

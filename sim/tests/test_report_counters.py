@@ -29,7 +29,7 @@ def test_a_report_with_counters_carries_what_the_radio_stream_counts(ether, node
     before = radio(d)
     r = m.send(d.node_key, wrap(d.node_key, "report.now", {"fields": ["health", "radio", "counters"], "to": radio_key(m)}, job=1))
     assert r and r["status"] == "ok" and r["result"]["fields"] == ["health", "radio", "counters"], r
-    got = next_report(m)
+    got = next_report(m, after=r)
     assert got and got["from"] == d.node_key, got
     raw = base64.b64decode(got["report"])
     assert len(raw) == 15 + 8 + 12 + 16 + 64, len(raw)
@@ -53,7 +53,7 @@ def test_a_report_that_does_not_name_the_counters_is_the_length_it_always_was(et
     d, m = enrolled(nodes, ether, kind, "rn" + kind[:2])
     r = m.send(d.node_key, wrap(d.node_key, "report.now", {"fields": ["health", "radio"], "to": radio_key(m)}, job=1))
     assert r and r["status"] == "ok" and r["result"]["fields"] == ["health", "radio"], r
-    got = next_report(m)
+    got = next_report(m, after=r)
     assert len(base64.b64decode(got["report"])) == 15 + 8 + 12 + 64
     assert "counters" not in checked(got, d.node_key)
 

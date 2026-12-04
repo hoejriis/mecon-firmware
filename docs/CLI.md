@@ -40,13 +40,23 @@ The Companion frames that are not command lines are gated by the same table: `CM
 
 - `write`: the frames that change settings (`CMD_SET_ADVERT_NAME`, `CMD_SET_ADVERT_LATLON`, `CMD_SET_RADIO_PARAMS`, `CMD_SET_RADIO_TX_POWER`, `CMD_SET_TUNING_PARAMS`, `CMD_SET_OTHER_PARAMS`, `CMD_SET_CHANNEL`, `CMD_SET_CUSTOM_VAR`, `CMD_SET_AUTOADD_CONFIG`, `CMD_SET_PATH_HASH_MODE`, `CMD_SET_DEFAULT_FLOOD_SCOPE`);
 - `write`: `CMD_SET_DEVICE_TIME` after it has once set the clock since boot (the clock only moves forward, so a push ahead is not undone from the app; `clock back` undoes it, from the cable only), and `CMD_ADD_UPDATE_CONTACT` when it grants the contact a flag it does not hold: telemetry (`0x02`, `0x04`, `0x08`) or the remote CLI (`0x10`). The first time set since boot, the rest of a contact record, and taking a grant away are not gated; a contact's modification time from an untrusted caller is held at the device's clock, since the newest one sets the clock at boot;
-- `write`: raw transmission (`CMD_SEND_RAW_DATA`, `CMD_SEND_RAW_PACKET`, `CMD_SEND_CONTROL_DATA`) and signing with the node key (`CMD_SIGN_START`, `CMD_SIGN_DATA`, `CMD_SIGN_FINISH`);
+- `write`: raw transmission (`CMD_SEND_RAW_DATA`, `CMD_SEND_RAW_PACKET`, `CMD_SEND_CONTROL_DATA`) and signing with the node key (`CMD_SIGN_START`, `CMD_SIGN_DATA`, `CMD_SIGN_FINISH`). One kind of `CMD_SEND_CONTROL_DATA`, the node-discovery request, stays open on a device that belongs to a Deployment: see [Node discovery](#node-discovery) below;
 - `write`: the administration of another node under this node's identity: `CMD_SEND_BINARY_REQ`, `CMD_SEND_TXT_MSG` with a CLI text type, and `CMD_SEND_TXT_MSG` of any type to a repeater, which runs every text from an admin as a command line;
 - `reboot`: `CMD_REBOOT`.
 
 Messaging, contact handling (short of a grant) and reads are not gated, so the TCP port and a default-PIN BLE link keep serving the app's messaging. Two reads they are served carry no secret: the device info answers the BLE PIN as 0, and `CMD_GET_CHANNEL` answers a channel's secret as zeros (the name is enough to send and receive on it). A refused frame is audited as `app-frame` unless it has its own entry above. Wi-Fi and MQTT passwords are `write` commands whose *read* is answered `> wifi.pwd is write-only` by the engine, or shows only `set` / `unset`: no reply on any transport carries a secret of this kind.
 
 Lowering protection (`set posture normal`, and any `set posture` argument that is not `hardened`) carries a *cable only* flag: whatever the class cell says, no caller but the cable or a signed request gets through. Once the device holds a Deployment record the cable is refused too, so lowering takes a signed `posture.set` ([Management authority contract](contract/AUTHORITY.md) section 9).
+
+### Node discovery
+
+The app's "Discover Repeaters" and "Discover Sensors" send `CMD_SEND_CONTROL_DATA` with a node-discovery request: a control type of `0x80` in the upper four bits of the first payload byte (the low four bits are the request's flags), which the device sends as one zero-hop packet. As raw transmission it is a `write` frame, so [the table](#the-table) decides it, and on a device with no Deployment record nothing changes. On a device that belongs to a Deployment, where an unsigned caller is refused every `write` ([Management authority contract](contract/AUTHORITY.md) section 9), this one request stays open:
+
+- **Who:** the cable, and a phone paired with a PIN of the device's own. The Companion TCP port (Wi-Fi, Ethernet) and BLE with a default PIN are refused with `ERR_CODE_NOT_PERMITTED` (7) and an `app-frame` audit entry, as before. MQTT, LoRa and the Ethernet console carry no Companion frames; the rule refuses them too.
+- **What:** only the discovery request. A discovery response (`0x90`) and every other control type keep the gate and are refused with 7.
+- **Posture:** Normal only. In Hardened the enrolled table holds: the request is refused with 7, from a paired phone and from the cable alike.
+- **Record:** an intact one. While the record is corrupt the request is refused with 7, from a paired phone and from the cable alike, as that column of the table in the [Management authority contract](contract/AUTHORITY.md) section 9 gives them nothing beyond reads, identification and `deployment.reset`.
+- **How often:** at most one every 10 seconds, counted per device, not per link. A request sooner than that is answered `ERR_CODE_BAD_STATE` (4) and not sent. Each one that is sent goes through the radio's duty-cycle budget like any other transmission.
 
 ## The table
 
@@ -92,8 +102,20 @@ A refusal's reply text (the strings are those the individual checks always gave)
 | Hardened and enrolled, before the local unlock | `ERR: locked: this device needs its local unlock first` |
 | Hardened on an enrolled device with no local unlock secret | `ERR: set a local unlock secret before Hardened (the device belongs to a Deployment)` |
 | a Companion frame on an untrusted transport | `ERR_CODE_NOT_PERMITTED` (7) |
+| a node-discovery request within 10 seconds of the last one, on a device that belongs to a Deployment | `ERR_CODE_BAD_STATE` (4) |
 
 Every refusal is an audit entry ([Standalone security postures](STANDALONE_POSTURES.md)): the class (`remote-write`, `posture`, `audit`, `key-export`, ...) and who asked (`cable`, `ble`, `net`, `remote-admin`, `remote-cli`, `mqtt`). Two new kinds: `mqtt-session` (a request on a session that is not TLS-verified) and `mgmt-flag` (an attempt to set the management flag from a caller that may not). A refusal on a BLE link is recorded as `ble` whether the link is paired with a PIN of its own or still has a default PIN (which authenticates nobody, but is still BLE); `net` is for the TCP ports (Wi-Fi, Ethernet) and the Ethernet console. Repeats fold into one entry with a count.
+
+## A console line, signed
+
+A Deployment member reaches every console line with the device-interface operation `cli.run {"line": "<console line>"}`, over the Companion's USB and BLE frames, the Repeater's and Room server's console, and a verified broker session on every role that has one; not over LoRa ([managed operations](contract/OPERATIONS.md), "A console line, signed"; on `main`, not yet in a release). It is the signed path for what an operator types, beside the unsigned ones above.
+
+- **Only a signature.** The request carries a member's signature, job id and anti-replay mark ([Management authority contract](contract/AUTHORITY.md) sections 7 and 8). Unsigned, it is refused: `signature-required` on a standalone device, `unauthenticated` on an enrolled one. The transport adds nothing and takes nothing away.
+- **The table decides, line by line.** The line is classed by the registry and decided by the table's *signed request* row with the device's posture and record, by the same gate as any line, and then run by the role's own handler. So it may read, write, change the posture (lower it too, since the cable-only flag lets a signature through; raise it on an enrolled device only with a local unlock secret in the record), and nothing more.
+- **Refused through it.** The `secret` class (`get prv.key`, `set prv.key`): `secret-class`. The `destructive` class (`erase`, `poweroff`, `shutdown`, `start ota`, `clock back`): `not-permitted`, as the table refuses it to a signature. A line that reboots at once (`reboot`, and on the servers any line that starts with `reboot` or `clkreboot`): `reboots`, since its answer could never leave; `device.reboot` answers first. `region load`, a multi-line mode: `multi-line`.
+- **The answer.** The line's class, whether it ran (`ran`, or `unknown-command`), and the console's reply, at most 512 bytes (a longer one is cut and ends in ` [cut]`). A refused line runs nothing, and the answer's error is the reason, in the names `get mecon.cli.check` gives.
+- **Audit.** Each line is recorded with its caller, the signing member and the line, with every secret argument masked (`set wifi.profile 1 pwd ***`), and read with `audit.list {"kind":"cli.run"}`. A line that ran leaves a `cli-run` entry in the audit ring, which holds no argument; a refused one leaves the gate's `refused` entry.
+- **No revert.** A line runs as typed. A radio, power, duty or link change can cut the manager's own path, and nothing puts it back: `config.apply` with `confirm` is the safe path for those.
 
 ## The serial console's line length
 

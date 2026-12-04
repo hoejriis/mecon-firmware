@@ -164,6 +164,8 @@ void writeStreamCapabilities(JsonWriter& w, uint32_t supported);
 struct RadioCounts {
   bool known = false;
   uint32_t rx_total = 0, tx_total = 0, rx_errors = 0;
+  bool now_known = false;            // the role sends reports: report.now requests held for airtime and dropped unsent
+  uint32_t report_now_expired = 0;
 };
 void writeRadio(JsonWriter& w, mesh::Dispatcher& d, mesh::Radio& r, const RadioCounts& counts);
 

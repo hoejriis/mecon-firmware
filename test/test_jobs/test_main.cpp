@@ -232,6 +232,7 @@ static Job* pausedLora(JobTable& t, const char* id, uint32_t next = 77) {
   JobLora l = {};
   l.block = 8;
   l.reason = 3;
+  l.piece = 5;   // a deflate transfer's kept piece (UpdInflate.h)
   l.next = next;
   l.window_end = 1792900000;
   l.frames_total = 9600;
@@ -278,6 +279,7 @@ TEST(Jobs, APausedJobKeepsItsTokenAndNextAcrossAReboot) {
   EXPECT_EQ(9600u, l.frames_total);
   EXPECT_EQ(1792900000u, l.window_end);
   EXPECT_EQ(3, l.reason);
+  EXPECT_EQ(5, l.piece);
   EXPECT_EQ(8, l.block);
   for (int i = 0; i < 16; i++) EXPECT_EQ((uint8_t)(0xA0 + i), l.token[i]);
   for (int i = 0; i < 32; i++) EXPECT_EQ((uint8_t)i, l.manifest[i]);

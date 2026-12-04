@@ -45,13 +45,14 @@
     "transfer_size": {
       "type": "integer",
       "minimum": 1,
-      "description": "LoRa source only: the bytes that travel (equal to size until a compressed transfer exists)."
+      "description": "LoRa source only: the bytes that travel (equal to size unless encoding is deflate)."
     },
     "encoding": {
       "enum": [
-        "raw"
+        "raw",
+        "deflate"
       ],
-      "description": "LoRa source only."
+      "description": "LoRa source only: the manifest's image.encoding, raw when it names none."
     },
     "frame_bytes": {
       "const": 115,

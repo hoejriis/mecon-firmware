@@ -87,6 +87,17 @@ unsigned long Dispatcher::getRemainingTxBudget() {
   return used >= limit ? 0 : limit - used;
 }
 
+// An estimate: the airtime still to age out of the window before need_ms fits. Other sends meanwhile take room too.
+// Never, for need_ms over the whole limit: 0xFFFFFFFF.
+uint32_t Dispatcher::getDutyWaitMs(uint32_t need_ms) {
+  const unsigned long now = _ms->getMillis();
+  dutyAdvance(now);
+  const uint32_t limit = getDutyLimitMs();
+  if (need_ms > limit) return 0xFFFFFFFFu;
+  if (duty.sum() + need_ms <= limit) return 0;
+  return duty.waitMs(now, duty.sum() + need_ms - limit);
+}
+
 static void fmtBp(char* out, uint32_t bp) {   // 1000 -> "10.00%"
   sprintf(out, "%u.%02u%%", (unsigned)(bp / 100), (unsigned)(bp % 100));
 }

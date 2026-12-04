@@ -404,3 +404,117 @@ def test_a_signed_part_carries_a_job_id_in_the_one_rising_sequence():
         assert body["op"] == "update.manifest.part" and body["args"] == p and "job_id" in body
         ids.append(body["job_id"])
     assert ids == sorted(ids) and len(set(ids)) == len(ids) and ids[-1] < f["offer"]["job"] < f["pause_resume"]["resume_job"]
+
+
+# ---- a deflate transfer (section 6)
+
+def _deflate_manifest(img, transfer, **over):
+    m = json.loads(lom._fixture_manifest(img, transfer))
+    m["image"].update(over)
+    return json.dumps(m, separators=(",", ":"))
+
+
+def test_the_fixtures_deflate_transfer_inflates_to_its_image_a_piece_a_frame():
+    f = load()["deflate"]
+    img = lom.fixture_deflate_image()
+    assert hashlib.sha256(img).hexdigest() == f["image"]["sha256"] and len(img) == f["image"]["size"]
+    tr = bytes.fromhex(f["transfer_hex"])
+    assert len(tr) == f["transfer_size"] and bulk.frames_total(len(tr)) == f["frames_total"]
+    back, starts = bulk.inflate_transfer(len(img), tr)
+    assert back == img and starts == f["piece_first_frames"]
+    assert tr == bulk.deflate_transfer(img, bulk.fixed_piece), "fixed Huffman: the same bytes on any machine"
+    m = json.loads(f["manifest"]["text"])
+    assert m["image"] == {"size": len(img), "sha256": f["image"]["sha256"], "encoding": "deflate", "transfer_size": len(tr)}
+    assert len(f["manifest"]["text"]) <= 640
+    assert f["answer_example"]["encoding"] == "deflate" and f["answer_example"]["transfer_size"] == len(tr)
+
+
+def test_a_transfer_that_breaks_a_rule_is_refused_before_it_is_sent():
+    img = lom.fixture_deflate_image()
+    tr = bulk.deflate_transfer(img, bulk.fixed_piece)
+    _, starts = bulk.inflate_transfer(len(img), tr)
+    with pytest.raises(ValueError):   # padding that is not zero
+        bulk.inflate_transfer(len(img), tr[:starts[1] * bulk.BULK_DATA - 1] + b"\1" + tr[starts[1] * bulk.BULK_DATA:])
+    with pytest.raises(ValueError):   # truncated
+        bulk.inflate_transfer(len(img), tr[:-1])
+    with pytest.raises(ValueError):   # a frame after the last piece
+        bulk.inflate_transfer(len(img), tr + bytes(bulk.BULK_DATA))
+    with pytest.raises(ValueError):   # a back-reference past the 4 KB window: one stream with zlib's own 32 KB window
+        r = b"".join(hashlib.sha256(b"r%d" % i).digest() for i in range(64))
+        piece = r + bytes(hashlib.sha256(b"z%d" % i).digest()[0] for i in range(6000)) + r   # r again 8 KB later
+        c = __import__("zlib").compressobj(9, 8, -15)
+        bulk.inflate_transfer(len(piece), c.compress(piece) + c.flush())
+
+
+def test_the_manager_sends_the_transfer_a_manifest_names_and_checks_it_against_the_image():
+    img = image_of(3 * bulk.PIECE // 2)
+    tr = bulk.deflate_transfer(img)
+    assert lom.transfer_of(lom._fixture_manifest(img), img) == ("raw", img)
+    assert lom.transfer_of(_deflate_manifest(img, tr), img) == ("deflate", tr), "made from the image when none is given"
+    assert lom.transfer_of(_deflate_manifest(img, tr), img, tr) == ("deflate", tr)
+    other = bytes(b ^ 1 for b in img)   # another image of the same size
+    tr_other = bulk.deflate_transfer(other)
+    with pytest.raises(lom.ManagerError, match="does not inflate to the image"):
+        lom.transfer_of(_deflate_manifest(img, tr, transfer_size=len(tr_other)), img, tr_other)
+    with pytest.raises(lom.ManagerError, match="transfer_size"):
+        lom.transfer_of(_deflate_manifest(img, tr, transfer_size=len(tr) + 1), img)
+    with pytest.raises(lom.ManagerError, match="not one a target takes"):
+        lom.transfer_of(_deflate_manifest(img, tr), img, tr[:-1] + b"\0")
+    with pytest.raises(lom.ManagerError, match="raw manifest"):
+        lom.transfer_of(lom._fixture_manifest(img), img, tr)
+    with pytest.raises(lom.ManagerError, match="encoding"):
+        lom.transfer_of(_deflate_manifest(img, tr, encoding="zstd"), img)
+    m = lom.Manager(None, None, img, _deflate_manifest(img, tr), "", log=lambda s: None)
+    assert (m.encoding, m.payload) == ("deflate", tr)
+    m.keys, m.job_no = bulk.keys(b"k" * 16), 7
+    assert bulk.check_frame(m.keys, 7, len(tr), m._frame(1)) == ("ok", 1, tr[bulk.BULK_DATA:2 * bulk.BULK_DATA]), \
+        "frames carry the transfer's bytes, never the image's"
+
+
+class HelloPages:
+    """A target's hello, paged as DEVICE_INTERFACE says: `cursor` in, `next` out, `per` names a page."""
+
+    def __init__(self, caps, per=4):
+        self.caps, self.per, self.asked = caps, per, []
+
+    def request(self, op, args=None, **kw):
+        assert op == "hello" and kw.get("read") is True, "hello is a plain read"
+        cursor = (args or {}).get("cursor", 0)
+        self.asked.append(cursor)
+        page = {"capabilities": self.caps[cursor:cursor + self.per]}
+        if cursor + self.per < len(self.caps):
+            page["next"] = cursor + self.per
+        return {"status": "ok", "result": page}
+
+
+RAW = {"manifest": '{"image":{"size":1,"sha256":"aa"}}', "manifest_sig": "raw"}
+DEFLATE = {"manifest": '{"image":{"size":1,"sha256":"aa","encoding":"deflate","transfer_size":1}}', "manifest_sig": "deflate"}
+
+
+def test_the_manager_reads_every_page_of_hello_and_offers_deflate_only_to_a_target_that_lists_it():
+    ops = ["hello", "status.get", "update.manifest", "update.manifest.part", "update.offer", "update.status", "job.get"]
+    t = HelloPages(ops + [lom.DEFLATE_CAPABILITY])
+    caps = lom.target_capabilities(t)
+    assert t.asked == [0, 4] and caps[-1] == lom.DEFLATE_CAPABILITY, "the capability comes after the operations, on a later page"
+    assert lom.choose_manifest(caps, RAW, DEFLATE, b"transfer") == (DEFLATE, b"transfer")
+    older = lom.target_capabilities(HelloPages(ops))
+    assert lom.choose_manifest(older, RAW, DEFLATE, b"transfer") == (RAW, None), "a target from before gets the raw manifest"
+    assert lom.choose_manifest(caps, RAW, None, None) == (RAW, None), "a release without a deflate manifest"
+    with pytest.raises(lom.ManagerError, match="raw manifest names a deflate"):
+        lom.choose_manifest(older, DEFLATE, DEFLATE, None)   # the two given the wrong way round
+    with pytest.raises(lom.ManagerError, match="names no deflate"):
+        lom.choose_manifest(caps, RAW, RAW, None)
+
+
+def test_a_hello_whose_pages_do_not_move_on_or_that_refuses_stops_the_manager():
+    class Stuck(HelloPages):
+        def request(self, op, args=None, **kw):
+            return {"status": "ok", "result": {"capabilities": ["hello"], "next": 0}}
+
+    class Refusing(HelloPages):
+        def request(self, op, args=None, **kw):
+            return {"status": "refused", "error": "busy"}
+    with pytest.raises(lom.ManagerError, match="does not move on"):
+        lom.target_capabilities(Stuck([]))
+    with pytest.raises(lom.Refused):
+        lom.target_capabilities(Refusing([]))

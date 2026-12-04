@@ -181,6 +181,7 @@ void writeRadio(JsonWriter& w, mesh::Dispatcher& d, mesh::Radio& r, const RadioC
   w.key("cad_timeout"); w.boolean((err & ERR_EVENT_CAD_TIMEOUT) != 0);
   w.key("cad_busy_retries"); w.unum(d.getNumCadRetries());
   w.key("duty_holds"); w.unum(d.getNumDutyHolds());
+  if (counts.now_known) { w.key("report_now_expired"); w.unum(counts.report_now_expired); }
   w.key("queue"); w.beginObject();
   w.key("depth"); w.num(d.getOutboundDepth());
   w.key("free"); w.num(d.getPoolFree());

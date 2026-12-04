@@ -1,4 +1,5 @@
 #include "SH1107Display.h"
+#include "GfxTextWidth.h"
 #include <Adafruit_GrayOLED.h>
 #include "Adafruit_SH110X.h"
 
@@ -101,10 +102,7 @@ void SH1107Display::drawXbm(int x, int y, const uint8_t *bits, int w, int h)
 
 uint16_t SH1107Display::getTextWidth(const char *str)
 {
-  int16_t x1, y1;
-  uint16_t w, h;
-  display.getTextBounds(str, 0, 0, &x1, &y1, &w, &h);
-  return w;
+  return gfxRowWidth(display, str);   // one row, whatever the wrap setting (GfxTextWidth.h)
 }
 
 void SH1107Display::endFrame()

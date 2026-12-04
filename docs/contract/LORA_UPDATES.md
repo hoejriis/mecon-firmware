@@ -1,6 +1,6 @@
 # Signed firmware updates over LoRa
 
-> **Status: version 0 (2026-11-23), in the ESP32 builds since v0.3.21 and in the simulator; not run on real radios, so nothing here is bench-verified.** Built: the bulk frame and answer codec (`LoraBulk`), the target's transfer state (`LoraTransfer`), the target side of the transfer (`update.manifest.part`, an `update.offer` with `source.lora`, the `paused` state and its resume, the writing of the slot with durable `next`, and the verify, activate and confirm a push has), the target's radio side (a point-to-point bulk frame goes to the transfer, a bulk frame on the management channel is dropped and counted, block answers go back to the peer the frames came from through the duty window), and the gateway's `rf.bulk` and `rf.status` with the 80% bulk ceiling, the carrying of `update.manifest`, `update.manifest.part`, `update.offer` and `update.status` over the radio, point to point only, in builds with the path, and the reference manager with its fixtures and simulator tests (section 11); the manager's control requests use the radio (`LoraControl`) by default, with `--target-port` as an option. Not built: deflate and the fast preset (an offer naming a preset is `unsupported`), and nRF52. It extends the [signed update](UPDATES.md)
+> **Status: version 0 (2026-11-23), in the ESP32 builds since v0.3.21 and in the simulator; not run on real radios, so nothing here is bench-verified.** Built: the bulk frame and answer codec (`LoraBulk`), the target's transfer state (`LoraTransfer`), the target side of the transfer (`update.manifest.part`, an `update.offer` with `source.lora`, the `paused` state and its resume, the writing of the slot with durable `next`, and the verify, activate and confirm a push has), the target's radio side (a point-to-point bulk frame goes to the transfer, a bulk frame on the management channel is dropped and counted, block answers go back to the peer the frames came from through the duty window), and the gateway's `rf.bulk` and `rf.status` with the 80% bulk ceiling, the carrying of `update.manifest`, `update.manifest.part`, `update.offer` and `update.status` over the radio, point to point only, in builds with the path, and the reference manager with its fixtures and simulator tests (section 11); the manager's control requests use the radio (`LoraControl`) by default, with `--target-port` as an option. On `main`, not yet in a release: a deflate transfer (sections 6 and 7), which a manifest names with `image.encoding` and `image.transfer_size`, inflated by the target as it writes, in the firmware, the reference manager, the fixtures and the simulator; the release workflow does not publish deflate manifests or transfers yet (section 12). Not built: the fast preset (an offer naming a preset is `unsupported`), and nRF52. It extends the [signed update](UPDATES.md)
 > lifecycle to a LoRa delivery path and [management over LoRa](LORA_MANAGEMENT.md) to carry image bytes. It is written to
 > be agreed between this firmware and a public manager (the reference Backend), before either implements it. Section 12
 > lists what is still open. Over LoRa the target carries `update.manifest`, `update.manifest.part`, `update.offer` and `update.status`, point to point only and in builds that have the path (section 8).
@@ -59,8 +59,8 @@ with `source.lora`. *(Since v0.3.21.)*
   earlier of `window_end` and the offer's receipt plus (`window_end` − `issued_at`). A wrong device clock can therefore
   only shorten a window, never lengthen it.
 - `preset`: only if section 9 allows it. The fast preset is a later slice: until it is built any `preset` is `refused`, `unsupported`. It is read after the rest of `source.lora`, so a malformed one is `invalid` first.
-- The answer, `{"job", "state": "accepted", "transfer_token", "size", "transfer_size", "encoding": "raw", "next": 0,
-  "frame_bytes", "frames_total"}` (`encoding` is `"raw"`: deflate is not yet a manifest field), travels only point to point, in a result that is itself signed when the target is
+- The answer, `{"job", "state": "accepted", "transfer_token", "size", "transfer_size", "encoding", "next": 0,
+  "frame_bytes", "frames_total"}` (`encoding` is the manifest's `image.encoding`, `"raw"` or `"deflate"`, section 6), travels only point to point, in a result that is itself signed when the target is
   enrolled. `size` is the image as it will run; `transfer_size` the bytes that travel (equal to `size` unless
   `encoding` is `deflate`); `frames_total` is `transfer_size` divided by `frame_bytes`, rounded up. Frames index the
   transferred bytes, never the inflated image.
@@ -71,8 +71,9 @@ An offer over LoRa is refused `unsupported-source` on a board that does not offe
 bootloader, the nRF52, or has no second image slot), with `invalid`, `bad-args` for a malformed `source.lora`, and as any
 update offer otherwise (UPDATES sections 4 to 6). The checks of this section come before preflight, which then runs as for a
 push, rate limit and all. The one-job lock (OPERATIONS section 3.3) holds: while the transfer is open or paused, no other
-state-changing job runs. `image.encoding` (a deflate transfer, section 6) is not in the manifest format yet: a manifest that
-carries it is refused at staging, `bad-manifest`, so no offer can name one.
+state-changing job runs. For a deflate transfer (section 6) preflight's heap step asks for the inflater too, about 15 KB on
+ESP32 on top of a push's 20 KB, and an offer whose `transfer_size` holds fewer frames than the image has pieces is `invalid`,
+`bad-manifest`, before anything changes.
 
 ## 5. Staging the manifest
 
@@ -94,6 +95,8 @@ A signed stage of the longest manifest is about 1,480 bytes, more than the 1,024
   the parts stay for the same last part to be sent again. A refused staging (a wrong signature or target) spends the parts.
 - `update.manifest` itself (the whole manifest in one message) is also offered over LoRa for a manifest short enough to
   fit.
+- A manifest that names a deflate transfer (section 6) carries two more fields in `image`, at most 46 bytes, and is held to
+  the same 640, so it still fits four parts; the release manifests of v0.3.24 measure 525 to 561 bytes without them.
 
 ## 6. Bulk frames
 
@@ -117,7 +120,7 @@ The image travels as raw bytes, never as base64 or JSON, because on LoRa every b
   the frame index the block starts at, and bit i of `have` is frame `base` + i, so an answer that arrives late is
   never read against a later block. The answer needs no Deployment signature: a forged one can only make the manager
   send frames again or skip ahead, and the manifest's digest still decides what is activated. Missing frames are sent
-  again; held frames are never written twice. A resend of the block just answered gets that block's answer again (its `base`), so a lost answer costs one block of airtime, not the transfer. A block's answer is the only traffic the target originates during a
+  again; held frames are never written twice. A resend of the block just answered gets that block's answer again (its `base`), so a lost answer costs one block of airtime, not the transfer. An answer the target sends again unchanged (the same 22 bytes as the last it sent for that block) carries a repeat count, 4 bytes that are never zero and never the same twice while the transfer is open, right after the answer in the reply datagram's padding: the same bytes would make the same packet, which the gateway and every repeater that carried the first drop as already seen, so a manager that lost the first on its own side would never hear it again. A first answer has no count, as before. A block's answer is the only traffic the target originates during a
   transfer. The progress a manager reports to people comes from a signed `job.get` (section 7).
 - **Neither direction can stand in for the other.** The two kinds have different markers, the marker is inside each
   tag, and each kind has its own key. So a captured block answer sent back at the target is not a bulk frame, and a
@@ -132,7 +135,10 @@ The image travels as raw bytes, never as base64 or JSON, because on LoRa every b
   all refused, `busy`, with nothing queued; frames that wait ten minutes are dropped. `bulk_budget_ms` is the 80% ceiling of
   the duty window (section 9) less the airtime already used in the hour and less that of the frames queued, so a node that
   has just booted, whose window starts full, has none for the first 12 minutes. A block answer from the node comes back on the
-  `rf` stream as `{"from", "answer"}`: the 22 bytes in base64, as they came, never decoded or changed.
+  `rf` stream as `{"from", "answer"}`: the 22 bytes in base64, as they came, never decoded or changed. The gateway takes a reply
+  datagram as an answer when it starts with the answer marker and, after the 22 bytes and a repeat count, holds only zeros; the
+  repeat count is not relayed. (A gateway from before the repeat count takes only an answer followed by zeros, so it drops a
+  repeated one, as it dropped the same packet before.)
 - **At the target.** A point-to-point datagram whose payload starts with `0x1C` goes to the transfer, never into the request
   reassembly; any other marker keeps its path. A bulk frame on the management channel (a group datagram) is dropped and counted
   (`dropped_group_bulk` in `status.get`'s `lora`): image bytes travel point to point only. The datagram's encryption pads the
@@ -145,7 +151,39 @@ The image travels as raw bytes, never as base64 or JSON, because on LoRa every b
   of the current block in RAM until the gap is filled (at most `block` × `frame_bytes`). On nRF52 see section 8.
 - **Deflate.** A manifest may name a deflate-compressed transfer (`image.encoding: "deflate"`, with `transfer_size`). The
   target inflates as it writes, and the digest is over the inflated image, which is what runs. Section 12 holds the
-  question of page-level deltas.
+  question of page-level deltas. *(On `main`, not yet in a release.)*
+  - **The manifest.** `image.encoding` is `"raw"` (the default, when it is absent) or `"deflate"`; anything else, in any
+    case, is `bad-manifest`. `image.transfer_size` is the bytes that travel, 1 to 16 MB: required with `"deflate"`, and with
+    `"raw"` allowed only equal to `size`. A `bootloader-dfu` manifest that names `"deflate"` is `bad-manifest`. The encoding
+    is how a LoRa transfer carries the image: a push or a download (UPDATES section 6) always carries the image as it is, under
+    the same manifest. A running image older than these fields refuses a manifest that carries them, `bad-manifest`, at
+    staging, as UPDATES section 4 refuses any key it does not list.
+  - **The transfer.** The image is cut into pieces of 65,536 bytes (the last may be shorter). Each piece is compressed as its
+    own raw deflate stream (RFC 1951, no zlib or gzip wrapper) whose back-references reach at most 4,096 bytes (zlib's
+    `windowBits` 12), and every piece but the last is followed by zero bytes to the end of its frame, so each piece starts at
+    the start of a frame. The last piece's stream ends the transfer. Frames index these bytes, never the inflated image. A
+    release image deflates to about two thirds of its size this way: the Heltec V3 repeater of v0.3.24, 1,599,952 bytes, is
+    1,060,917 bytes in 9,226 frames, 2.8% more than one raw deflate stream with zlib's full 32 KB window (1,031,818).
+  - **At the target.** Frames are inflated in order as they are written (the frames of a block that arrive early wait in RAM
+    as raw ones do), through a 4 KB ring, by tinfl: in the chip's ROM on ESP32, and a copy of the same code (miniz 2.1.0) on
+    the simulated board. The inflater and its ring, about 15 KB of heap on ESP32, are held only while the transfer is open.
+    The transfer fails, `failed`, `error: "inflate-failed"`, and the slot is erased, when a stream does not inflate, a piece
+    inflates to more or fewer bytes than it holds, a byte after a piece's stream is not zero, a frame follows the last piece,
+    or the last frame leaves the image short. A stream that inflates to another image of the right size is the digest's to
+    refuse (`digest-mismatch`, UPDATES section 7).
+  - **Which targets take it.** A build that takes a deflate transfer lists `update.lora.deflate` among `hello`'s capabilities.
+    It names no operation, so `hello` lists it on every link, LoRa included (on LoRa the list is paged at about 700 bytes and
+    it comes after the operations). A manager offers a manifest that names `"deflate"` only to a target that lists it, and
+    the raw manifest to any other: a target that does not list it may refuse the deflate one at staging (`bad-manifest`).
+    A build without the LoRa path (section 8) does not list it. *(On `main`, not yet in a release.)*
+  - **In a release.** The raw manifest of each variant stays as it is, so every running image can stage it. Each ESP32
+    variant (kind `app`) also gets a second signed manifest, `<variant>-<version>.deflate.manifest.json`, which is the raw
+    one with `image.encoding` `"deflate"` and `image.transfer_size` added and nothing else changed, and the transfer itself,
+    `<variant>-<version>.deflate`. The update set's index lists both in the variant's entry (UPDATES section 3.1). The
+    release workflow makes the transfer with `tools/mecon_release_set.py` (zlib, through `tools/mecon_lora_bulk.py`) and
+    refuses the release unless it inflates, as a target checks it, to the image's digest; the hosted check before the
+    draft release is made checks it again from the published files. An nRF52 variant has neither. *(From the first release
+    after this change.)*
 
 ## 7. Pause, resume, deadlines
 
@@ -159,6 +197,13 @@ The image travels as raw bytes, never as base64 or JSON, because on LoRa every b
   is open when the target reboots comes back `paused`, reason `manager`, with the `next` last kept, which is saved every 64
   frames and at a pause; frames after it are sent again, and writing them again rewrites the same bytes. The slot is reopened
   where the kept `next` ends without erasing what is there: a sector is erased only when a write first reaches its start.
+- **A deflate transfer** cannot start again at any frame: an inflater's state is not kept. Its `next`, in the job's entry and
+  in `job.get`, is the first frame of the piece being written (or of the next one, once a piece's stream has ended), kept
+  with the piece's number, and saved as each piece starts and at a pause. A pause lets the inflater go, so a resume in the same
+  boot and one after a reboot are the same: the slot is reopened at 65,536 bytes times the piece's number, the offer's answer
+  carries that `next`, and the frames of that piece are sent and written again (on NOR flash the same bytes). A pause or a
+  reboot therefore costs at most one piece's frames again, about 380 for a 64 KB piece of a release image. The block answers
+  carry the live `next` as for a raw transfer. *(On `main`, not yet in a release.)*
 - **Resume.** A new signed `update.offer` naming the same manifest, with a later `window_end`, while the job is paused,
   resumes it: same job, same token, `next` as kept; the answer is the offer's answer, with `next` as it stands. A signed request
   cannot reuse a job number (AUTHORITY section 8), so a resume is matched by the manifest's hash under any newer `job_id`, and
@@ -199,8 +244,8 @@ page alignment, including the image's ragged end.
 - **Control is not starved by bulk.** A node keeps a reserve of its duty window that bulk frames may not use, so a block
   answer, a `parts-missing`, a `job.get` or a revert can always be sent. Bulk stops at 80% of the window (built in the gateway's `rf.bulk`, section 6; the 20% is not tuned yet).
 - **What it costs.** A full bulk frame is a packet of about 152 bytes. At EU Narrow (869.618 MHz, SF8, 62.5 kHz,
-  CR 4/8, 32-symbol preamble) that is about 1.46 s of airtime (computed, not measured). A 1.1 MB deflated ESP32 image is
-  about 9,600 frames: about 3.9 hours of airtime, so about 39 hours of wall time at a 10% duty limit, over several
+  CR 4/8, 32-symbol preamble) that is about 1.46 s of airtime (computed, not measured). A deflated ESP32 release image is
+  about 9,200 frames (section 6): about 3.7 hours of airtime, so about 37 hours of wall time at a 10% duty limit, over several
   nights. The private 0.9x line measured about 40 hours on its normal preset. To be measured on the bench (section 10).
 - **The fast preset (project owner's decision, 2026-11-23).** The private 0.9x line moved its image in 6.6 hours on a
   temporary fast preset. Here one preset, named `fast`, is fixed in the firmware: it is never a setting and cannot be
@@ -227,28 +272,44 @@ rebooted in between; and the gateway and the target both back on their own radio
 
 So that the firmware can be built and proven without either Backend (*since v0.3.21*):
 - `tools/lora_ota_manager.py`: a standalone manager that stages, offers, sends blocks through a USB-attached Companion,
-  resumes and confirms, with the public test keys;
+  resumes and confirms, with the public test keys; for a manifest that names deflate it sends the transfer given with
+  `--transfer`, or one it makes from the image with `tools/mecon_lora_bulk.py` (zlib), and either way inflates it and checks it
+  against the image and `transfer_size` first; given a release's deflate manifest as well (`--deflate-manifest`), it reads
+  every page of the target's `hello` and sends the deflate manifest only if the target lists `update.lora.deflate`, the raw
+  one otherwise;
 - signed fixtures for the offer, the manifest parts, the bulk tag, a block answer that arrives after the next block
   has started (a stale `base`), a pause followed by a resume, a captured block answer replayed at the target as a bulk
   frame (dropped), a bulk frame offered to the manager as an answer (dropped), and frames of a wrong length, short and
-  long, before the last (dropped) (`test/fixtures/lora_updates_v1.json`, written by `lora_ota_manager.py vectors`; the
-  native test `test_lora_updates` reads it through the firmware's codecs and its Ed25519 verify, and
-  `tools/tests/test_lora_ota_manager_model.py` through the Python tool, so each side checks the other);
+  long, before the last (dropped), and a deflate transfer of three pieces with its signed manifest, compressed with fixed
+  Huffman codes so that its bytes do not depend on the zlib that wrote them (`test/fixtures/lora_updates_v1.json`, written by
+  `lora_ota_manager.py vectors`; the native tests `test_lora_updates` and `test_lora_inflate` read it through the firmware's
+  codecs, inflater and Ed25519 verify, and `tools/tests/test_lora_ota_manager_model.py` through the Python tool, so each side
+  checks the other);
 - simulator tests for loss, reordering, a stranger's frames, a reboot mid-transfer, a pause and a resume, cancellation,
   and the duty reserve, driven through the manager (`sim/tests/test_lora_ota_manager.py`), with five mutants (four of the manager, one of the firmware's channel list)
-  in `sim/mutants/425_lora_ota_manager.sh`. The simulator's standalone Companion also has a test-only operation, for tests that need no radio,
+  in `sim/mutants/425_lora_ota_manager.sh`; the same for a deflate transfer (loss and reordering, a pause and a resume, a
+  reboot), and the target's side of one (`sim/tests/test_update_lora_deflate.py`: a corrupt stream, a transfer that inflates
+  to another image, a pause, a reboot in a piece, the manifest's fields, a push of a deflate manifest), with mutants of the
+  inflater, the kept piece and the manager in `sim/mutants/430_lora_deflate.sh`; the manager's choice both ways (a target that
+  lists `update.lora.deflate` is sent the deflate manifest, one whose `hello` does not list it the raw one, and a build without
+  the path does not list it), the capability read over the radio, and the release tool's deflate manifest and transfer
+  (`tools/tests/test_mecon_release_set.py`), with their mutants in `sim/mutants/435_lora_deflate_release.sh`. The simulator's standalone Companion also has a test-only operation, for tests that need no radio,
   `update.lora.frame {"frame": <hex>}`, that hands the target one bulk frame and returns the block answer it gave, if any;
   firmware builds do not have it.
 
 ### Using the manager
 
     tools/lora_ota_manager.py --gateway <port of the Companion that relays> --node <target node key, 64 hex> \
-        --image <release image> --manifest <release .manifest.json> [--key <member key file>] [--block 8] \
+        --image <release image> --manifest <release .manifest.json> \
+        [--deflate-manifest <release .deflate.manifest.json> --transfer <release .deflate>] \
+        [--key <member key file>] [--block 8] \
         [--window-hours 8] [--frame-ms 1460] [--target-port <the target's own port>] [--unsigned]
     tools/lora_ota_manager.py ... --resume     # the same manifest again with a new window, after a pause or a reboot
     tools/lora_ota_manager.py ... --cancel     # ends the job and erases the target's slot
 
-It stages the manifest in parts, offers (the window is `--window-hours` from now, at most 12), sends blocks as the gateway's
+With `--deflate-manifest` it first reads the target's `hello`, every page, and says which manifest it sends: the deflate one
+with its `--transfer` if the target lists `update.lora.deflate`, else the raw `--manifest`; a resume chooses the same way, so
+it names the same manifest. It stages the manifest in parts, offers (the window is `--window-hours` from now, at most 12), sends blocks as the gateway's
 `bulk_budget_ms` allows (`--frame-ms` is the airtime of one full frame at the radio setting, 1,460 by default for EU Narrow), prints one line
 per block, stops at the window's end (exit status 3, the job paused) and, when the last block is whole, waits for the target to
 verify, activate and attest, then confirms. `--key` is a JSON file `{"seed_hex", "issuer", "deployment_id",
@@ -273,9 +334,105 @@ A Backend implements the manager side of sections 3 to 7 against the same fixtur
 **Engineering, to settle before building:**
 6. ~~`frame_bytes` and the bulk header; whether a block answer fits one reply frame.~~ Settled 2026-11-24 (section 6):
    115 bytes of image per frame in the request datagram's 132; a 22-byte binary block answer in one reply frame.
-7. ~~Durable progress on ESP32 (the slot plus `next`) against its flash wear~~ Settled: `next` is kept every 64 frames and at a pause, and a resume rewrites identical bytes. The nRF52 apply step stays open.
+7. ~~Durable progress on ESP32 (the slot plus `next`) against its flash wear~~ Settled: `next` is kept every 64 frames and at a pause, and a resume rewrites identical bytes. The nRF52 apply step is designed below ("The nRF52 apply loader").
 8. Page-level deltas against the full deflated image: benchmark on real release pairs before choosing. Deltas tie a
    transfer to one exact base version.
 9. ~~The 80% bulk ceiling of the duty window.~~ Built at 80%, in the gateway; whether it is the right figure waits for the bench.
 10. The `fast` preset's parameters: SF7 at 250 kHz or at 125 kHz (section 9), chosen on a bench measurement of
     airtime and loss beside the public preset's traffic.
+11. ~~The deflate transfer's format, how it resumes, and how a release publishes it.~~ Built on `main` (sections 6 and 7):
+    64 KB pieces, each its own raw deflate stream with a 4 KB window, starting on a frame, so a resume starts again at a
+    piece. A running image that predates `image.encoding` refuses a manifest that carries it, so a release keeps its raw
+    manifest per variant and adds a second signed manifest per ESP32 variant that names the deflate transfer, with the
+    transfer as an asset and both in the update set's index (section 6, "In a release"; UPDATES section 3.1). A build that
+    takes it lists `update.lora.deflate` in `hello`, and a manager offers the deflate manifest only to a target that lists it.
+    Not yet shown: a release signed this way on the signing runner, and the transfer on real radios.
+
+### The nRF52 apply loader
+
+> **Status: designed, and its logic built and tested on the host only (`src/helpers/updates/UpdLoader.h`); not yet in any
+> build, and nothing here has run on a board.** Section 8's table and the nRF52 builds are unchanged until it ships.
+
+**Decided by the maintainer (2026-12-03):**
+- **The SenseCAP T1000-E** has no LoRa updates, in any role: it has no external flash, and too little internal room for a
+  second image.
+- **The Wio Tracker L1 Companion** has no LoRa updates: its QSPI flash holds the Companion's data.
+- **The Wio Tracker L1 Repeater and Room server** apply through a loader: a small permanent program at the base of the
+  application region, which the stock bootloader starts as the application, with the main image linked above it. The
+  image is staged, and the running image backed up, in the board's QSPI flash. The bootloader is not changed, and USB
+  recovery stays as it is.
+- **Installing the loader** takes one USB serial DFU per board, as part of its first flash with a firmware that has it.
+  The first apply cannot come over LoRa.
+
+**The record.** One 4 KB page of internal flash outside every file system, in the range the bootloader keeps across a
+DFU, written only by appending: nothing in it is written twice between two erases.
+
+| Offset | Field | Written by |
+|---|---|---|
+| 0 | header: magic, image length, page size, SHA-256 of the staged image, CRC-32 | the running image, when it arms |
+| 64 | marks: refused, programmed, verified, confirmed, deadline, reverting, reverted; 4 tries of one word each | the loader; confirmed and deadline by the new image |
+| 192 | backup digest: SHA-256 of main's pages as backed up, magic, CRC-32; 3 tries | the loader, once the backup reads back equal |
+| 320 | boot log, 16 slots: one entry per trial boot | the loader, before it starts the new image |
+| 384 | three progress logs (backup, program, revert), 304 slots each: one entry per page copied | the loader, after each page |
+
+An image covers at most 256 pages (1 MB at 4 KB pages). Every slot has one valid value, fixed by where it is: a mark's
+try names its mark and try; a log entry names its log and how many entries come before it in that log, so entry k of the
+program log says page k is in main.
+
+**Torn words.** A power cut while a 32-bit word is being written can leave it holding any value, not only the old
+(erased) or the new one; on the nRF52 this is undefined, and the value can even be another field's valid one. Such a word
+reads as "that step not done":
+- a word that is neither erased nor the value its slot expects is torn, and skipped. The step is done again and recorded
+  in the next free slot (a word cannot be written twice). Each page copy can be repeated, a comparison or a hash made
+  again, and a mark set into its next try.
+- a torn word is never read as more than its own slot: one that holds the next page's entry, another log's entry or
+  another mark's value is still only a torn slot where it lies. One that happens to hold its own value is the write
+  completed, and its step was done before the write began.
+- a boot word torn before the new image starts counts no boot, since the image never ran. When every boot slot is torn
+  the trial ends and the revert starts, so the trial can neither run on uncounted nor end before 3 counted boots
+  (unless 13 slots are torn).
+- a digest try is written word by word in order and checked by its magic and CRC-32: one that checks holds the digest
+  whole; one that does not is torn, and the backup is compared with main again before the next try is written.
+- a torn header (the arm) reads as corrupt: nothing else is written yet and main is untouched.
+
+When every slot or try of a field is torn the step cannot be recorded. Before main is written, the apply is refused.
+Once programming has begun, the backup is copied back. A refused, reverting or reverted mark whose 4 tries are all torn
+stops the loader without starting main.
+
+The state is derived from which fields are set, and the page is read fail-closed. An erased page means nothing is armed.
+A header that does not check, data where nothing is written, a slot written after an erased one, more entries than the
+image or the trial allows, or a field (set or torn) whose step comes after one not yet done, is corrupt: no sequence of
+steps writes these. A torn arm, another firmware's data and a half-erased page all read so. A corrupt record never starts
+a copy; the loader starts main and leaves every region alone.
+
+**The steps.** At every reset the loader reads the record and goes on from the state it finds:
+
+| State | What the loader does |
+|---|---|
+| nothing armed, corrupt, refused, confirmed, reverted | starts main; copies nothing |
+| armed | re-hashes the stage against the record; a mismatch, an unreadable stage, or an image larger than the regions is refused before anything is written |
+| backing up | copies main's pages that the image covers into the backup, page by page; once all are copied, the backup must read back equal to main, or the apply is refused with main untouched |
+| programming | copies the stage into main, page by page; an unreadable stage page starts the revert |
+| verifying | checks main's SHA-256 against the record; a mismatch starts the revert |
+| trial | after 3 boots without a confirm, or once the trial's deadline is signalled, starts the revert; otherwise counts a boot and starts the new image |
+| reverting | copies the backup into main, page by page, then checks main against the backup digest; an unreadable backup page stops the loader before that page of main is erased, and the next reset tries again |
+
+Each page copy reads the source page, erases the target page, programs it whole in one write, then sets the page's
+progress entry. The image's ragged last page is padded with 0xFF after its length. A power cut at any point leaves either
+a step not yet recorded or torn, which is done again at the next reset, or a torn header, which reads as corrupt before
+anything else is written. A revert leaves main byte-identical to what it was before the apply.
+
+**Confirm and the floor.** The new image confirms by setting the confirmed mark, raises the security floor (UPDATES
+section 4) to its own version, then erases the record. On this path the floor rises only after the confirm, never on
+trial: the loader's logic answers whether the floor may rise now, and answers yes only once the record says confirmed,
+or when nothing is armed.
+
+**Shown on the host:** a power cut before, during and after every write and erase of an apply, and two cuts in one
+apply, each followed by resets until the board is steady, ends with the new image confirmed when it confirms, the old
+image byte-identical when it never confirms, and main untouched when the stage is bad or the record is corrupt. The same
+holds when the cut leaves the word it tears holding a random value, all zeros, the next valid word, another field's
+valid word, the erased value or its own value, at every word of every record write, and for two such cuts in one apply:
+the loader never starts a main that is neither image, and the record reads corrupt only after a torn arm or a torn
+erase.
+**Not yet shown:** a QSPI stage writer, the loader as a program, the relinked layout, and any of it on a board. A torn
+erase of the record is modelled as half the page erased; a torn erase that leaves other values is not yet modelled.

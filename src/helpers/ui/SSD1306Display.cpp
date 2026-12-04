@@ -1,4 +1,5 @@
 #include "SSD1306Display.h"
+#include "GfxTextWidth.h"
 
 bool SSD1306Display::i2c_probe(TwoWire& wire, uint8_t addr) {
   wire.beginTransmission(addr);
@@ -94,10 +95,7 @@ void SSD1306Display::drawXbm(int x, int y, const uint8_t* bits, int w, int h) {
 }
 
 uint16_t SSD1306Display::getTextWidth(const char* str) {
-  int16_t x1, y1;
-  uint16_t w, h;
-  display.getTextBounds(str, 0, 0, &x1, &y1, &w, &h);
-  return w;
+  return gfxRowWidth(display, str);   // one row, whatever the wrap setting (GfxTextWidth.h)
 }
 
 void SSD1306Display::endFrame() {

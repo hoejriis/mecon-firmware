@@ -932,3 +932,66 @@ TEST(LockedCable, ReadsNeedTheUnlockOnlyInHardenedAndOnlyEnrolled) {
 TEST(LockedCable, NamesItsReason) {
   EXPECT_STREQ(reasonName(R_LOCKED), "locked");
 }
+
+// docs/CLI.md, "Node discovery": on an enrolled Companion a node-discovery request stays open to the cable and a paired phone,
+// in Normal; every other control type, every other caller and Hardened keep the gate.
+TEST(Discovery, OnlyTheRequestTypeIsADiscoveryRequest) {
+  EXPECT_TRUE(isDiscoveryRequest(0x80));
+  EXPECT_TRUE(isDiscoveryRequest(0x81));    // prefix only
+  EXPECT_TRUE(isDiscoveryRequest(0x8F));    // the low four bits are the request's flags
+  EXPECT_FALSE(isDiscoveryRequest(0x90));   // a discovery response
+  EXPECT_FALSE(isDiscoveryRequest(0x92));
+  for (unsigned t = 0; t < 256; t++)
+    EXPECT_EQ(isDiscoveryRequest((uint8_t)t), (t & 0xF0) == 0x80) << t;
+}
+
+TEST(Discovery, OpenToTheCableAndAPairedPhoneInNormalOnly) {
+  EXPECT_TRUE(discoveryOpen(enrolledCtx(T_USB, A_CABLE, 0), 0x81, true));
+  EXPECT_TRUE(discoveryOpen(enrolledCtx(T_BLE, A_PAIRED_PIN, 0), 0x80, true));
+  EXPECT_FALSE(discoveryOpen(enrolledCtx(T_USB, A_CABLE, 0), 0x90, true)) << "a response is not a request";
+  EXPECT_FALSE(discoveryOpen(enrolledCtx(T_BLE, A_PAIRED_PIN, 0), 0xA0, true));
+  EXPECT_FALSE(discoveryOpen(enrolledCtx(T_BLE, A_PAIRED_PIN, 0), 0x00, true));
+  // every other caller
+  EXPECT_FALSE(discoveryOpen(enrolledCtx(T_TCP, A_NONE, 0), 0x80, true)) << "the Wi-Fi / Ethernet TCP port";
+  EXPECT_FALSE(discoveryOpen(enrolledCtx(T_BLE, A_PAIRED_DEFAULT_PIN, 0), 0x80, true)) << "a default PIN authenticates nobody";
+  EXPECT_FALSE(discoveryOpen(enrolledCtx(T_MQTT, A_TLS_VERIFIED, 0), 0x80, true));
+  EXPECT_FALSE(discoveryOpen(enrolledCtx(T_MQTT, A_TLS_UNVERIFIED, 0), 0x80, true));
+  EXPECT_FALSE(discoveryOpen(enrolledCtx(T_LORA, A_ADMIN, 0), 0x80, true));
+  EXPECT_FALSE(discoveryOpen(enrolledCtx(T_LORA, A_CONTACT_FLAG, 0), 0x80, true));
+  EXPECT_FALSE(discoveryOpen(enrolledCtx(T_NETCON, A_NETCON_ADMIN, 0), 0x80, true)) << "the Ethernet console";
+  EXPECT_FALSE(discoveryOpen(enrolledCtx(T_NETCON, A_NONE, 0), 0x80, true));
+  EXPECT_FALSE(discoveryOpen(enrolledCtx(T_BUTTON, A_BUTTON, 0), 0x80, true));
+  EXPECT_FALSE(discoveryOpen(enrolledCtx(T_NONE, A_NONE, 0), 0x80, true));
+  Context liar(T_USB, A_CABLE, 0);
+  liar.remote = true;                                                       // inconsistent: the untrusted row
+  EXPECT_FALSE(discoveryOpen(liar, 0x80, true));
+  EXPECT_FALSE(discoveryOpen(enrolledCtx(T_BLE, A_CABLE, 0), 0x80, true)) << "an authentication that is not BLE's";
+  // Hardened keeps the enrolled table
+  EXPECT_FALSE(discoveryOpen(enrolledCtx(T_USB, A_CABLE, 1), 0x80, true));
+  EXPECT_FALSE(discoveryOpen(enrolledCtx(T_BLE, A_PAIRED_PIN, 1), 0x80, true));
+  EXPECT_FALSE(discoveryOpen(enrolledCtx(T_BLE, A_PAIRED_PIN, 7), 0x80, true)) << "any posture but Normal counts as Hardened";
+  // a corrupt record keeps its own column: no discovery, from the cable or a paired phone
+  EXPECT_FALSE(discoveryOpen(enrolledCtx(T_BLE, A_PAIRED_PIN, 0), 0x80, false));
+  EXPECT_FALSE(discoveryOpen(enrolledCtx(T_USB, A_CABLE, 0), 0x81, false));
+  // and without the exception, the same frame is refused once enrolled: the exception is the only way through
+  EXPECT_FALSE(decide(enrolledCtx(T_BLE, A_PAIRED_PIN, 0), C_WRITE).allow);
+}
+
+TEST(Discovery, SpacingAllowsOneRequestPerTenSeconds) {
+  DiscoverySpacing s;
+  const uint32_t min_ms = DiscoverySpacing::MIN_MS;
+  EXPECT_EQ(min_ms, 10000u);
+  EXPECT_TRUE(s.take(5)) << "the first is always allowed";
+  EXPECT_FALSE(s.take(5));
+  EXPECT_FALSE(s.take(5 + 9999));
+  EXPECT_TRUE(s.take(5 + 10000));
+  EXPECT_FALSE(s.take(5 + 10001)) << "the allowed one restarts the spacing";
+  EXPECT_TRUE(s.take(5 + 20000));
+  DiscoverySpacing w;                                                        // the millisecond clock wraps
+  EXPECT_TRUE(w.take(0xFFFFF000u));
+  EXPECT_FALSE(w.take(0xFFFFF000u + 9999u));
+  EXPECT_TRUE(w.take(0xFFFFF000u + 10000u));
+  DiscoverySpacing z;
+  EXPECT_TRUE(z.take(0)) << "a first request at clock 0 is not mistaken for none sent";
+  EXPECT_FALSE(z.take(1));
+}
