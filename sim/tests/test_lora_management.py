@@ -281,7 +281,11 @@ import mecon_report  # noqa: E402
 from sim import ed25519_ref  # noqa: E402
 
 
-def next_report(m, timeout=30.0):
+def next_report(m, timeout=30.0, after=None):
+    """The next compact report the manager hears. `after`: the report.now answer it follows; one held for airtime
+    (duty_held) is sent on the device's clock when room comes, so the wait grows by its estimate."""
+    if after and (after.get("result") or {}).get("duty_held"):
+        timeout += after["result"]["wait_s"]
     end = time.time() + timeout
     renew = 0
     while time.time() < end:
@@ -315,7 +319,7 @@ def test_a_report_now_reaches_the_manager_signed_with_what_was_asked(ether, node
     d, m = enrolled(nodes, ether, kind, "rp" + kind[:2])
     r = m.send(d.node_key, wrap(d.node_key, "report.now", {"fields": ["health", "radio"], "to": radio_key(m)}, job=1))
     assert r and r["status"] == "ok", r
-    got = next_report(m)
+    got = next_report(m, after=r)
     assert got and got["from"] == d.node_key, got
     out = checked(got, d.node_key)
     assert out["health"]["uptime_s"] > 0 and out["radio"]["rx"] > 0, out
@@ -354,7 +358,7 @@ def test_location_goes_point_to_point_and_never_on_a_channel(ether, nodes):
     assert r["status"] == "refused" and r["error"] == "private", r
     r = d.send(wrap(d.node_key, "report.now", {"fields": ["location"], "to": key}, job=2))
     assert r["status"] == "ok", r
-    got = next_report(m)
+    got = next_report(m, after=r)
     assert got and checked(got, d.node_key)["location"] == {"fix": True, "sats": 9, "lat_e6": 59913900, "lon_e6": 10752200, "alt_m": 23, "age_s": 4}, got
     r = d.send(wrap(d.node_key, "standing.put", {"id": "l", "fields": ["location"], "every_s": 3600, "slot": 0}, job=3))
     assert r["status"] == "refused" and r["error"] == "private", "nor as a standing instruction: %s" % r
@@ -364,7 +368,7 @@ def test_a_report_on_the_channel_names_its_sender(ether, nodes):
     d, m = on_channel(nodes, ether, "repeater", "rc")
     r = m.send(d.node_key, wrap(d.node_key, "report.now", {"fields": ["health"], "slot": 0, "to": radio_key(m)}, job=1), slot=CH)
     assert r and r["status"] == "ok", r
-    got = next_report(m)
+    got = next_report(m, after=r)
     assert got and got["from"] == d.node_key[:16], got
     assert checked(got, d.node_key)["health"]["uptime_s"] > 0
 
