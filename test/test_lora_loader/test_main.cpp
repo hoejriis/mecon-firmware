@@ -407,6 +407,7 @@ static void sweep(Policy pol, size_t ps, size_t pages, size_t len, int* scenario
   ASSERT_GT(total, 20);
   for (long n = 1; n <= total; n++) {
     for (CutMode m : {CUT_BEFORE, CUT_TORN, CUT_AFTER}) {
+      if (testing::Test::HasFailure()) return;   // the first failing scenario says enough: a broken loader fails thousands
       World w(ps, pages, len);
       const ApplyRun r = sweepOne(w, pol, n, m);
       SCOPED_TRACE(testing::Message() << "cut at op " << n << " of " << total << ", " << modeName(m));
@@ -445,6 +446,7 @@ static void tornSweep(Policy pol, size_t ps, size_t pages, size_t len, TornCount
       for (int seed = 1; seed <= seeds; seed++) {
         uint32_t words = 1;
         for (uint32_t tw = 0; tw < words; tw++) {
+          if (testing::Test::HasFailure()) return;
           World w(ps, pages, len);
           w.pw.tv = (TornValue)tv;
           w.pw.tear_word = tw;
@@ -498,6 +500,7 @@ TEST(LoaderSweep, TwoTornWordsInOneApply) {
   for (long a = 1; a <= total; a++) {
     for (long gap : {1L, 2L, 3L, 5L}) {
       for (TornValue tv : {TV_RANDOM, TV_ZERO, TV_NEXT, TV_OTHER}) {
+        if (testing::Test::HasFailure()) return;
         World w;
         w.pw.cut_at = a;
         w.pw.mode = CUT_WORD;
@@ -576,6 +579,7 @@ TEST(LoaderSweep, TwoCutsInOneApply) {
   int n = 0;
   for (long a = 1; a <= total; a += 3) {
     for (long gap : {1L, 2L, 5L}) {
+      if (testing::Test::HasFailure()) return;
       World w;
       w.pw.cut_at = a;
       w.pw.mode = CUT_TORN;
@@ -1267,6 +1271,7 @@ TEST(LoaderSweep, ThreeCutsInOneApply) {
       for (long g1 : gaps) {
         for (long g2 : gaps) {
           for (const Kind& k : kinds) {
+            if (testing::Test::HasFailure()) return;   // stop at the first failing scenario
             World w;
             w.pw.tv = k.tv;
             w.pw.rng = (uint32_t)(a * 131 + g1 * 17 + g2 * 5 + k.tv) | 1u;
@@ -1469,6 +1474,7 @@ struct EraseCounts {
 // again, nor a main that is not whole be started, nor the retries run on.
 static void tornEraseOne(size_t ps, size_t pages, size_t len, Ending e, ErasePattern ep, size_t snap, bool torn_clear,
                          uint32_t seed, bool overwrite_stage, EraseCounts* c) {
+  if (testing::Test::HasFailure()) return;   // stop at the first failing scenario
   World w(ps, pages, len, 3);
   endApply(w, e);
   if (testing::Test::HasFatalFailure()) return;
