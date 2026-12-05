@@ -597,12 +597,12 @@ def test_a_companion_standing_report_on_another_channel_never_goes_on_the_air(et
         if all(s["runs"] + s["failed"] >= 1 for s in runs.values()):
             break
         time.sleep(0.5)
-    assert runs["bound"]["runs"] >= 1, "the bound channel's instruction runs: %s" % runs
-    assert runs["other"]["runs"] == 0 and runs["other"]["failed"] >= 1, "the other channel's run is refused: %s" % runs
     hash_of = lambda key: hashlib.sha256(key).digest()[0]
     own = [t for t in ether.tx_of("cso") if (t.data[0] >> 2) & 15 == 6 and t.data[1] & 63 == 0]   # its own group datagrams
+    assert runs["bound"]["runs"] >= 1, "the bound channel's instruction runs: %s" % runs
     assert [t for t in own if t.data[2] == hash_of(KEY)], "the bound channel's report is on the air (the check sees it)"
     assert not [t for t in own if t.data[2] == hash_of(OTHER)], "nothing on the other channel"
+    assert runs["other"]["runs"] == 0 and runs["other"]["failed"] >= 1, "the other channel's run is refused: %s" % runs
 
 
 @pytest.mark.timescale(10)   # the first answer after a boot waits for the duty window (docs/SIMULATION.md)
