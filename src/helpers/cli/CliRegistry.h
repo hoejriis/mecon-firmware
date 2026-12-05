@@ -81,6 +81,38 @@ inline const Entry* entries(size_t& count) {
     // a clock that ran ahead, set back: only someone at the cable, since peers then ignore the device's adverts for as long
     {"clock back",             M_WORD,    ROLE_COMPANION,                 C_DESTRUCTIVE, F_CABLE_ONLY, Posture::W_CLOCK_BACK, nullptr,                     nullptr,        nullptr},
     {"shutdown",               M_PREFIX,  ROLE_COMPANION | ROLE_REPEATER, C_DESTRUCTIVE, 0,            Posture::W_NONE,      nullptr,                      nullptr,                                            nullptr},
+    // MeshCore 1.19.0 commands, classified here so none rides the generic "get " read or the unregistered write by accident.
+    // The read-only login password: shown to an admin as stock shows the guest password, set as the other passwords are
+    {"get ro.password",        M_EXACT,   ROLE_REPEATER,                  C_READ,        0,            Posture::W_NONE,      nullptr,                      nullptr,                                            nullptr},
+    {"set ro.password",        M_WORD,    ROLE_REPEATER,                  C_WRITE,       0,            Posture::W_NONE,      nullptr,                      nullptr,                                            nullptr},
+    // whether the advert carries a position (upstream's counterpart of `gps advert`); the Companion has advert.location
+    {"get advert.loc",         M_EXACT,   ROLE_REPEATER,                  C_READ,        0,            Posture::W_NONE,      nullptr,                      nullptr,                                            nullptr},
+    {"set advert.loc",         M_WORD,    ROLE_REPEATER,                  C_WRITE,       0,            Posture::W_NONE,      nullptr,                      nullptr,                                            nullptr},
+    // the Companion's battery ADC calibration, its custom BLE name (from the next BLE start), its buzzer and its screen
+    {"set adc.multiplier",     M_WORD,    ROLE_COMPANION,                 C_WRITE,       0,            Posture::W_NONE,      nullptr,                      nullptr,                                            nullptr},
+    {"set ble.name",           M_WORD,    ROLE_COMPANION,                 C_WRITE,       0,            Posture::W_NONE,      nullptr,                      nullptr,                                            nullptr},
+    {"set buzzer",             M_WORD,    ROLE_COMPANION,                 C_WRITE,       0,            Posture::W_NONE,      nullptr,                      nullptr,                                            nullptr},
+    {"set ui.",                M_PREFIX,  ROLE_COMPANION,                 C_WRITE,       0,            Posture::W_NONE,      nullptr,                      nullptr,                                            nullptr},
+    // GPS (CommonGpsPrefs, every role with a receiver). The fix and the guard's reference point are a position: private
+    {"gps fix",                M_EXACT,   ROLE_COMPANION | ROLE_REPEATER, C_PRIVATE,     0,            Posture::W_NONE,      nullptr,                      nullptr,                                            nullptr},
+    {"gps ref",                M_EXACT,   ROLE_COMPANION | ROLE_REPEATER, C_PRIVATE,     0,            Posture::W_NONE,      nullptr,                      nullptr,                                            nullptr},
+    // accepting the GPS time can set the clock back, which makes peers ignore the device's adverts: as `clock back`
+    {"gps guard accept",       M_EXACT,   ROLE_COMPANION | ROLE_REPEATER, C_DESTRUCTIVE, F_CABLE_ONLY, Posture::W_CLOCK_BACK, nullptr,                     nullptr,                                            nullptr},
+    {"gps period",             M_EXACT,   ROLE_COMPANION | ROLE_REPEATER, C_READ,        0,            Posture::W_NONE,      nullptr,                      nullptr,                                            nullptr},
+    {"gps firstfix",           M_EXACT,   ROLE_COMPANION | ROLE_REPEATER, C_READ,        0,            Posture::W_NONE,      nullptr,                      nullptr,                                            nullptr},
+    {"gps fix_stats",          M_EXACT,   ROLE_COMPANION | ROLE_REPEATER, C_READ,        0,            Posture::W_NONE,      nullptr,                      nullptr,                                            nullptr},
+    {"gps guard",              M_EXACT,   ROLE_COMPANION | ROLE_REPEATER, C_READ,        0,            Posture::W_NONE,      nullptr,                      nullptr,                                            nullptr},
+    {"gps fence",              M_EXACT,   ROLE_COMPANION | ROLE_REPEATER, C_READ,        0,            Posture::W_NONE,      nullptr,                      nullptr,                                            nullptr},
+    {"gps diag",               M_EXACT,   ROLE_COMPANION | ROLE_REPEATER, C_READ,        0,            Posture::W_NONE,      nullptr,                      nullptr,                                            nullptr},
+    {"gps once",               M_PREFIX,  ROLE_COMPANION | ROLE_REPEATER, C_WRITE,       0,            Posture::W_NONE,      nullptr,                      nullptr,                                            nullptr},
+    {"gps on",                 M_EXACT,   ROLE_COMPANION | ROLE_REPEATER, C_WRITE,       0,            Posture::W_NONE,      nullptr,                      nullptr,                                            nullptr},
+    {"gps off",                M_EXACT,   ROLE_COMPANION | ROLE_REPEATER, C_WRITE,       0,            Posture::W_NONE,      nullptr,                      nullptr,                                            nullptr},
+    {"gps period ",            M_PREFIX,  ROLE_COMPANION | ROLE_REPEATER, C_WRITE,       0,            Posture::W_NONE,      nullptr,                      nullptr,                                            nullptr},
+    {"gps firstfix ",          M_PREFIX,  ROLE_COMPANION | ROLE_REPEATER, C_WRITE,       0,            Posture::W_NONE,      nullptr,                      nullptr,                                            nullptr},
+    {"gps sync",               M_EXACT,   ROLE_COMPANION | ROLE_REPEATER, C_WRITE,       0,            Posture::W_NONE,      nullptr,                      nullptr,                                            nullptr},
+    {"gps guard on",           M_EXACT,   ROLE_COMPANION | ROLE_REPEATER, C_WRITE,       0,            Posture::W_NONE,      nullptr,                      nullptr,                                            nullptr},
+    {"gps guard off",          M_EXACT,   ROLE_COMPANION | ROLE_REPEATER, C_WRITE,       0,            Posture::W_NONE,      nullptr,                      nullptr,                                            nullptr},
+    {"gps fence ",             M_PREFIX,  ROLE_COMPANION | ROLE_REPEATER, C_WRITE,       0,            Posture::W_NONE,      nullptr,                      nullptr,                                            nullptr},
     // reads
     {"get ",                   M_PREFIX,  ROLE_COMPANION | ROLE_REPEATER, C_READ,        0,            Posture::W_NONE,      nullptr,                      nullptr,                                            nullptr},
     {"ver",                    M_EXACT,   ROLE_COMPANION | ROLE_REPEATER, C_READ,        0,            Posture::W_NONE,      nullptr,                      nullptr,                                            nullptr},
@@ -96,7 +128,7 @@ inline const Entry* entries(size_t& count) {
     {"region get ",            M_PREFIX,  ROLE_REPEATER,                  C_READ,        0,            Posture::W_NONE,      nullptr,                      nullptr,                                            nullptr},
     {"sensor get ",            M_PREFIX,  ROLE_REPEATER,                  C_READ,        0,            Posture::W_NONE,      nullptr,                      nullptr,                                            nullptr},
     {"sensor list",            M_PREFIX,  ROLE_REPEATER,                  C_READ,        0,            Posture::W_NONE,      nullptr,                      nullptr,                                            nullptr},
-    {"gps",                    M_EXACT,   ROLE_REPEATER,                  C_READ,        0,            Posture::W_NONE,      nullptr,                      nullptr,                                            nullptr},
+    {"gps",                    M_EXACT,   ROLE_COMPANION | ROLE_REPEATER, C_READ,        0,            Posture::W_NONE,      nullptr,                      nullptr,                                            nullptr},
     {"reboot",                 M_EXACT,   ROLE_COMPANION | ROLE_REPEATER, C_REBOOT,      0,            Posture::W_NONE,      nullptr,                      nullptr,                                            nullptr},
   };
   count = sizeof(E) / sizeof(E[0]);

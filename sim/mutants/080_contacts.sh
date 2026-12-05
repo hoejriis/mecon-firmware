@@ -31,7 +31,7 @@ mutate contacts_record_layout_changed_sim $CS '  out[64] = c.type;
   out[65] = c.flags;' '  out[64] = c.flags;
   out[65] = c.type;' $CT_SIM::test_stock_contacts_file_migrates_unchanged
 mutate contacts_key_prefilter_fixed_width $CS '  int n = prefix_len < 4 ? prefix_len : 4;' '  int n = 4;' unit:test_contact_store
-mutate contacts_hash_lookup_inverted $CS '    if (memcmp(e.key, hash, PATH_HASH_SIZE) == 0) out[n++] = r;' '    if (memcmp(e.key, hash, PATH_HASH_SIZE) != 0) out[n++] = r;' unit:test_contact_store
+mutate contacts_hash_lookup_inverted $CS '    if (memcmp(e.key, hash, PATH_HASH_SIZE) != 0) continue;' '    if (memcmp(e.key, hash, PATH_HASH_SIZE) == 0) continue;' unit:test_contact_store
 mutate contacts_flush_writes_every_bucket $CS '    if (_bdirty[b >> 3] & (1u << (b & 7))) {' '    if (true) {' unit:test_contact_store
 mutate contacts_cache_ignores_heap $CS '    uint32_t slots = cache_budget / sizeof(Slot);' '    uint32_t slots = cfg.cache_ceiling;' unit:test_contact_store
 mutate contacts_cache_ignores_heap_sim $CS '    uint32_t slots = cache_budget / sizeof(Slot);' '    uint32_t slots = cfg.cache_ceiling;' $CT_SIM::test_capacity_and_cache_follow_the_heap_the_board_reports
@@ -116,3 +116,8 @@ mutate clear_all_keeps_listed_buckets src/helpers/ContactStore.cpp '      if (ha
 mutate rotation_drops_no_adverts examples/companion_radio/MyMesh.cpp '    _store->deleteAllBlobs();   // the old key'"'"'s adverts' '' sim/tests/test_identity_rotate.py::test_a_rotation_removes_every_stored_advert
 mutate adverts_only_one_batch examples/companion_radio/DataStore.cpp '    if (n < 8) return;' '    return;' sim/tests/test_identity_rotate.py::test_a_rotation_removes_every_stored_advert
 mutate channel_read_leaves_the_field_unset examples/companion_radio/MyMesh.cpp '      StrHelper::strzcpy((char *)&out_frame[i], channel.name, 32);' '      strcpy((char *)&out_frame[i], channel.name);' sim/tests/test_companion_ble.py::test_a_channel_read_sends_only_its_own_name
+# MeshCore 1.19.0's fix: an empty anon slot (all-zero key, whose key agreement is all zeros) is no peer; and a stored record
+# with an all-zero key is skipped the same way
+mutate contacts_empty_anon_slot_is_a_peer src/helpers/BaseChatMesh.cpp '    if (anon[i].isEmptySlot()) continue;
+    if (anon[i].id.isHashMatch(hash)) {' '    if (anon[i].id.isHashMatch(hash)) {' unit:test_empty_contact_slots
+mutate contacts_zero_key_record_is_a_peer $CS '      if (c == NULL || c->isEmptySlot()) continue;' '      if (c == NULL) continue;' unit:test_empty_contact_slots

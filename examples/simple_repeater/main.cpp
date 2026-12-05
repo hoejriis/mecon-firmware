@@ -19,8 +19,7 @@
 #endif
 
 #ifdef DISPLAY_CLASS
-  #include "UITask.h"
-  static UITask ui_task(board, display);
+  // ui_task itself is the board's (target.cpp)
   static uint32_t console_ms = 0;   // when the USB console last received a byte
   static bool console_seen = false;
   static void fillFront(FrontPage::State& st, char* broker, size_t cap);
@@ -298,7 +297,7 @@ void setup() {
   mecon::boot::mark(mecon::boot::MESH, millis());
 
 #ifdef DISPLAY_CLASS
-  ui_task.begin(the_mesh.getNodePrefs(), FIRMWARE_BUILD_DATE, FIRMWARE_VERSION);
+  ui_task.begin(the_mesh.getNodePrefs(), FIRMWARE_BUILD_DATE, FIRMWARE_VERSION, "< Repeater >");
   ui_task.setFrontFill(fillFront);
 #endif
 

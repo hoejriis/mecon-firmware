@@ -9,7 +9,7 @@ from sim import harness
 from sim.harness import CliClient, CompanionClient
 
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-BASE = "v1.18.0-mecon."
+BASE = "v1.19.0-mecon."
 RTC = 1760000000
 
 
@@ -31,8 +31,8 @@ def test_companion_device_info_frame_carries_the_mecon_version_and_the_unchanged
     assert f[1] == 14, "FIRMWARE_VER_CODE is the protocol level and must not change (got %d)" % f[1]
     ver = bytes(f[60:80]).split(b"\0")[0].decode()
     # The short form: "-mecon.<tag>" when it fits the 19 characters, else "-m.<tag>", so the whole tag still shows.
-    assert ver.startswith("v1.18.0-m"), ver
-    assert len(ver) <= 19 and re.fullmatch(r"v1\.18\.0-m(econ)?\.[0-9A-Za-z.+-]+", ver), ver
+    assert ver.startswith("v1.19.0-m"), ver
+    assert len(ver) <= 19 and re.fullmatch(r"v1\.19\.0-m(econ)?\.[0-9A-Za-z.+-]+", ver), ver
     tag = _described_tag()
     if tag and len(tag) <= 9:
         assert ver.endswith("." + tag) or ver.endswith("-m." + tag), (ver, tag)   # not cut
