@@ -51,3 +51,33 @@ mutate loader_halted_boots_any_main $F '  if (!r.digest_set) return true;
 mutate loader_halted_never_reached $F '  if (r->halts >= HALT_TRIES || (r->touched_halts && r->next_halt < 0)) r->state = HALTED;' '  if (r->halts > HALT_TRIES) r->state = HALTED;' $T
 mutate loader_revert_copies_over_old_main $F '          if (shaEquals(main, r.pages * ps, r.digest, buf, ps)) {   // main already holds the old pages: nothing to copy' '          if (false) {' $T
 mutate loader_floor_rises_after_clearing_halted $F '  if (s != CONFIRMED) boot.floor_held = true;   // before anything is written: the hold does not depend on the clear' '  if (s != CONFIRMED && s != HALTED) boot.floor_held = true;' $T
+# The floor hold across resets (src/helpers/updates/UpdFloorPage.h): a hold naming the running image, written into the
+# floor page before an unconfirmed apply's record is touched, read fail-closed (a torn hold or release is held), ended
+# only by a confirm on the loader path or a USB install (another image running), and never written by erasing the page
+P=src/helpers/updates/UpdFloorPage.h
+TP=unit:test_upd_floor_page
+mutate floor_hold_forgotten_after_reset $F '    boot.floor_held = true;
+    if (!Upd::floorPageHold(floor, self)) return false;' '    boot.floor_held = true;' $T
+mutate floor_hold_written_after_the_record $F '    boot.floor_held = true;
+    if (!Upd::floorPageHold(floor, self)) return false;
+  }
+  return clear(p, stage, backup, boot);' '    boot.floor_held = true;
+    if (!clear(p, stage, backup, boot)) return false;
+    return Upd::floorPageHold(floor, self);
+  }
+  return clear(p, stage, backup, boot);' $T
+mutate floor_torn_hold_reads_released $P '  if (!s.readable) { *held = true; return false; }' '  if (!s.readable) { *held = false; return true; }' $T
+mutate floor_usb_install_keeps_hold $P '  *held = tagEqual(t, s.tag);' '  *held = true;' $T
+mutate floor_usb_raise_keeps_hold $P '    if (tagEqual(t, s.tag)) return s.floor >= v;                     // held for this image: no raise' '    return s.floor >= v;' $T
+mutate floor_confirm_keeps_hold $F '  if (!confirm(p)) return false;
+  return Upd::floorPageRelease(floor);' '  if (!confirm(p)) return false;
+  return true;' $T
+mutate floor_clear_after_confirm_keeps_hold $F '  if (s == CONFIRMED) {
+    if (!Upd::floorPageRelease(floor)) return false;
+  } else {' '  if (s == CONFIRMED) {
+  } else {' $T
+mutate floor_torn_release_reads_released $P '  if (w[0] == RELEASE_MAGIC && crc_ok) return SLOT_RELEASE;' '  if (w[0] == RELEASE_MAGIC) return SLOT_RELEASE;' $TP
+mutate floor_hold_erases_a_full_page $P '  if (!floorPageRoom(p, s, 1)) return false;
+  if (!floorPageAppend(p, s.next, HOLD_MAGIC, t.w[0], t.w[1])) return false;' '  if (!floorPageRoom(p, s, 1) && !floorPageCompact(p, s.floor)) return false;
+  if (!floorPageAppend(p, floorPageRoom(p, s, 1) ? s.next : FLOOR_SLOT * (s.floor != 0), HOLD_MAGIC, t.w[0], t.w[1])) return false;' $TP
+mutate floor_no_room_kept_for_holds $P 'const size_t FLOOR_RESERVE = 2;' 'const size_t FLOOR_RESERVE = 0;' $TP

@@ -64,6 +64,12 @@
 // nothing more and starts main if main is a whole image the record names (untouched, the new image, or the old one as
 // backed up), else it stays in the bootloader's USB DFU. A halt entry the flash refuses ends the retries at once.
 //
+// The floor. It rises on this path only after a confirm, never on trial (mayFloorRise()). An apply that ends any other
+// way leaves an image running that was never confirmed here, and the erased record would then read like a USB install;
+// so the running image, before it writes the record to end it, writes a hold naming itself into the floor page
+// (Upd::floorPageHold(), UpdFloorPage.h). The hold outlasts every reset, and only a confirm on the loader path or a USB
+// install (a running image the hold does not name) ends it.
+//
 // Every page copy is: read the source page into RAM, erase the target page, program it whole in one call, then write
 // the progress entry. The ragged last page of the new image is padded with 0xFF (the erased value) after the image's
 // length. The backup and the revert copy the pages the new image covers, whole, so a revert leaves main byte-identical
@@ -73,6 +79,7 @@
 #include <string.h>
 #include "helpers/deployment/DepHmac.h"
 #include "helpers/deployment/DepMarkerPage.h"
+#include "helpers/updates/UpdFloorPage.h"
 
 namespace Ldr {
 
@@ -375,6 +382,14 @@ inline bool confirm(Dep::FlashPage& p) {
   return putMark(p, r, M_CONFIRMED) && recordState(p) == CONFIRMED;
 }
 
+// The confirm as the running image makes it, with the floor page: once the record says confirmed, any hold on the floor
+// ends (Upd::floorPageRelease()), so the floor may rise in this boot. Called again over a confirmed record (a power cut
+// came between the mark and the release), it writes the release.
+inline bool confirm(Dep::FlashPage& p, Dep::FlashPage& floor) {
+  if (!confirm(p)) return false;
+  return Upd::floorPageRelease(floor);
+}
+
 // The trial's deadline passed unconfirmed: the loader reverts at the next boot.
 inline bool signalDeadline(Dep::FlashPage& p) {
   Record r;
@@ -399,12 +414,31 @@ inline bool mayFloorRise(Dep::FlashPage& p) {
 // the next reset: the image running then was never confirmed on the loader path (halted, reverted, refused, corrupt, or
 // being cleared, which cannot say whether a confirm came first), and the erased record it leaves would otherwise read
 // as a USB install. A record being cleared after a confirm had its floor raised before the cleared mark was written.
+// The clear with the floor page (below) also writes a hold there that outlasts the reset.
 struct Boot {
   bool floor_held = false;
 };
 
 // The floor question the running image asks: the record's answer, unless this boot cleared an unconfirmed apply.
 inline bool mayFloorRise(Dep::FlashPage& p, const Boot& boot) { return !boot.floor_held && mayFloorRise(p); }
+
+// The same question with the floor page: also no while the page holds the floor for the running image, or cannot be
+// read, or a hold is on and the image cannot name itself. An image the hold does not name came by USB: yes.
+inline bool mayFloorRise(Dep::FlashPage& p, const Boot& boot, Dep::FlashPage& floor, Upd::SelfImage& self) {
+  if (!mayFloorRise(p, boot)) return false;
+  bool held = true;
+  return Upd::floorPageHeldFor(floor, self, &held) && !held;
+}
+
+// What the running image calls at boot and after a confirm: raises the floor to its compiled security version when it
+// may. True once the floor is at least `version`; false when it is below and may not rise now, or the raise failed. A
+// USB-installed image's raise ends a hold that names another image (Upd::floorPageRaiseAs()).
+inline bool raiseFloor(Dep::FlashPage& p, const Boot& boot, Dep::FlashPage& floor, Upd::SelfImage& self,
+                       uint32_t version) {
+  if (mayFloorRise(p, boot, floor, self)) return Upd::floorPageRaiseAs(floor, version, &self);
+  uint32_t now;
+  return Upd::floorPageRead(floor, &now) && now >= version;   // held, but nothing to raise
+}
 
 // --- The loader's side ---
 
@@ -468,6 +502,26 @@ inline bool clear(Dep::FlashPage& p, Region& stage, Region& backup, Boot& boot) 
     return false;
   if (!stage.erasePage(0) || !backup.erasePage(0)) return false;
   return p.erase() && recordState(p) == NONE;
+}
+
+// The clear as the running image makes it, with the floor page. Before the record is written at all: over a confirmed
+// record any hold ends (a power cut came between the confirm and its release); over any other the floor page gets a hold
+// naming the running image, which holds the floor across resets until a confirm on the loader path or a USB install.
+// Until the hold reads back the record is left as it is, and the record itself holds the floor: a power cut while the
+// hold is written, or a hold that cannot be written (the page unreadable, the image unable to name itself), never leaves
+// an erased record without a hold. The one-boot hold (Boot) is kept as well.
+inline bool clear(Dep::FlashPage& p, Region& stage, Region& backup, Boot& boot, Dep::FlashPage& floor,
+                  Upd::SelfImage& self) {
+  const State s = recordState(p);
+  if (s == NONE) return true;
+  if (s == TRIAL) return false;
+  if (s == CONFIRMED) {
+    if (!Upd::floorPageRelease(floor)) return false;
+  } else {
+    boot.floor_held = true;
+    if (!Upd::floorPageHold(floor, self)) return false;
+  }
+  return clear(p, stage, backup, boot);
 }
 
 // The regions hold the record's image: equal pages, room for every page.

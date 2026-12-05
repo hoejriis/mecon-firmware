@@ -63,11 +63,16 @@ struct Power {
 
 static bool isConstant(uint32_t w) {
   return (w & 0xFFFF0000u) == 0x4B4D0000u || (w & 0xFFFFFF00u) == 0x544F4200u || (w & 0xFFF00000u) == 0x50000000u ||
-         (w & 0xFFFFFF00u) == 0x544C4800u || w == REC_MAGIC || w == DIGEST_MAGIC;
+         (w & 0xFFFFFF00u) == 0x544C4800u || w == REC_MAGIC || w == DIGEST_MAGIC || w == Upd::FLOOR_MAGIC ||
+         w == Upd::HOLD_MAGIC || w == Upd::RELEASE_MAGIC;
 }
 
 // A valid word of another field than v's.
 static uint32_t otherField(uint32_t v) {
+  // the floor page's slot kinds: a hold torn into a release, a release into a floor, a floor into a hold
+  if (v == Upd::HOLD_MAGIC) return Upd::RELEASE_MAGIC;
+  if (v == Upd::RELEASE_MAGIC) return Upd::FLOOR_MAGIC;
+  if (v == Upd::FLOOR_MAGIC) return Upd::HOLD_MAGIC;
   if ((v & 0xFFF00000u) == 0x50000000u) return progressWord((((v >> 16) & 0xF) + 1) % T_COUNT, v & 0xFFFF);
   if ((v & 0xFFFF0000u) == 0x4B4D0000u) {
     const uint32_t m = (v >> 8) & 0xFF;
@@ -156,6 +161,7 @@ public:
   std::vector<uint8_t> b = std::vector<uint8_t>(REC_SIZE, 0xFF);
   Power* pw;
   int writes = 0, erases = 0;
+  bool cut_hit = false;                        // the power cut came during a write or erase of this page
   std::vector<std::vector<uint8_t>> history;   // the page after each write since the last erase
   bool tear_erase = false;                     // the next erase is cut, leaving the page as `pattern` says
   ErasePattern pattern = EP_HALF;
@@ -221,9 +227,11 @@ public:
   bool write(uint32_t off, const void* buf, size_t n) override {
     if (off % 4 || n % 4 || off + n > b.size()) return false;
     const int a = pw->begin();
+    if (a == 2) cut_hit = true;
     if (a < 0 || a == 2) return false;
     writes++;
     if (pw->dead) {
+      cut_hit = true;
       pw->cut_record_write = true;
       pw->cut_off = off;
       pw->cut_words = (uint32_t)(n / 4);
@@ -251,16 +259,18 @@ public:
   State stop_state = NONE;
   bool erase() override {
     const int a = pw->begin();
+    if (a == 2) cut_hit = true;
     if (a < 0 || a == 2) return false;
     erases++;
     if (tear_erase) {
       tear_erase = false;
+      cut_hit = true;
       pw->dead = true;
       pw->cut_record_erase = true;
       tornErase();
       return false;
     }
-    if (pw->dead) pw->cut_record_erase = true;
+    if (pw->dead) { pw->cut_record_erase = true; cut_hit = true; }
     std::fill(b.begin(), b.begin() + (a == 1 ? b.size() / 2 : b.size()), 0xFF);
     if (a == 0) history.clear();
     return a == 0 && !pw->dead;
@@ -281,19 +291,38 @@ static void sha(const std::vector<uint8_t>& v, uint8_t out[32]) { Dep::sha256(v.
 
 // --- A board: the three regions, the record, the old image in main and a new one staged ---
 
+// The running image naming itself: the first 8 bytes of the SHA-256 of main as it lies in flash, whatever main holds.
+struct FakeSelf : Upd::SelfImage {
+  FakeRegion* main;
+  bool fail = false;
+  int calls = 0;
+  explicit FakeSelf(FakeRegion* m) : main(m) {}
+  bool tag(Upd::ImageTag* out) override {
+    calls++;
+    if (fail) return false;
+    uint8_t d[32];
+    Dep::sha256(main->b.data(), main->b.size(), d);
+    *out = Upd::imageTag(d);
+    return true;
+  }
+};
+
 struct World {
   Power pw;
   size_t ps;
   FakeRegion stage, backup, main;
   FakePage rec;
+  FakePage floor;      // the security floor's page, on the same power
+  FakeSelf self;
   std::vector<uint8_t> old_main;   // the whole main region before the apply
   std::vector<uint8_t> image;      // the new image
   std::vector<uint8_t> new_main;   // main as it must read with the new image applied
+  std::vector<uint8_t> stage0;     // the stage as first written
   uint8_t image_sha[32];
 
   World(size_t page_size = 256, size_t main_pages = 16, size_t image_len = 2000, uint32_t seed = 1)
       : ps(page_size), stage(main_pages, page_size, &pw), backup(main_pages, page_size, &pw),
-        main(main_pages, page_size, &pw), rec(&pw) {
+        main(main_pages, page_size, &pw), rec(&pw), floor(&pw), self(&main) {
     old_main = bytes(main_pages * page_size, seed);   // the old image and whatever lies after it, all to be kept
     main.b = old_main;
     image = bytes(image_len, seed + 100);
@@ -304,11 +333,13 @@ struct World {
     const size_t end = (image_len + page_size - 1) / page_size * page_size;
     std::fill(new_main.begin(), new_main.begin() + end, 0xFF);
     memcpy(new_main.data(), image.data(), image.size());
+    stage0 = stage.b;
   }
   bool arm() { return Ldr::arm(rec, (uint32_t)image.size(), (uint32_t)ps, image_sha); }
   Outcome boot() { return Ldr::boot(rec, stage, backup, main); }
   Boot run;   // the running image's RAM for the current boot
   bool clear() { return Ldr::clear(rec, stage, backup, run); }
+  bool clearHold() { return Ldr::clear(rec, stage, backup, run, floor, self); }
   void reset() { run = Boot(); }
   int mainOps() const { return main.erases + main.programs; }
   bool mainIsOld() const { return main.b == old_main; }
@@ -1823,6 +1854,448 @@ TEST(Floor, AUsbInstallWithNoRecordAndAConfirmedApplyMayRaiseIt) {
   EXPECT_TRUE(mayFloorRise(c.rec, c.run)) << "confirmed";
   ASSERT_TRUE(c.clear());
   EXPECT_TRUE(mayFloorRise(c.rec, c.run));
+}
+
+// --- The floor hold across resets: the floor page's hold (UpdFloorPage.h) ---
+
+const uint32_t V_OLD = 1000, V_NEW = 1001, V_USB = 1002;   // each image's compiled security version
+
+static const std::vector<uint8_t>& usbImage(const World& w) {
+  static std::vector<uint8_t> v;
+  if (v.size() != w.main.b.size()) v = bytes(w.main.b.size(), 4242);
+  return v;
+}
+
+static uint32_t versionOf(World& w) {
+  if (w.mainIsOld()) return V_OLD;
+  if (w.mainIsNew()) return V_NEW;
+  if (w.main.b == usbImage(w)) return V_USB;
+  return 0;
+}
+
+static bool floorValue(World& w, uint32_t* f) { return Upd::floorPageRead(w.floor, f); }
+
+// Is the floor held for the image in main (true when that cannot be told)?
+static bool heldForMain(World& w) {
+  bool held = true;
+  Upd::floorPageHeldFor(w.floor, w.self, &held);
+  return held;
+}
+
+static bool mayRise(World& w) { return mayFloorRise(w.rec, w.run, w.floor, w.self); }
+static bool raiseNow(World& w) { return raiseFloor(w.rec, w.run, w.floor, w.self, versionOf(w)); }
+
+// The floor page with `slots` floor slots, the last at V_OLD: the old image came by USB and raised it.
+static void prefillFloor(World& w, size_t slots) {
+  for (uint32_t v = 1; v < slots; v++) ASSERT_TRUE(Upd::floorPageRaise(w.floor, v));
+  ASSERT_TRUE(Upd::floorPageRaise(w.floor, V_OLD));
+  ASSERT_EQ(slots * Upd::FLOOR_SLOT, Upd::floorPageScan(w.floor).next);
+}
+
+// The USB recovery package: the image written into main, the record page erased, the floor page kept.
+static void usbInstall(World& w) {
+  w.main.b = usbImage(w);
+  std::fill(w.rec.b.begin(), w.rec.b.end(), 0xFF);
+  w.rec.history.clear();
+}
+
+// How the board stands when the sweep begins.
+enum HoldStart {
+  HS_HALTED,     // the new image runs, halted, never confirmed: the case the hold is for
+  HS_REVERTED,   // the old image runs again
+  HS_REFUSED,    // the old image runs; main never written
+  HS_REAPPLY,    // the new image runs held (a halted apply cleared), and the same image is applied again and confirmed
+  HS_COUNT
+};
+static const char* startName(int h) {
+  static const char* n[] = {"halted", "reverted", "refused", "re-apply"};
+  return n[h];
+}
+
+static void holdSetup(World& w, HoldStart hs, size_t prefill) {
+  prefillFloor(w, prefill);
+  if (testing::Test::HasFatalFailure()) return;
+  switch (hs) {
+    case HS_REVERTED: endApply(w, E_REVERTED); break;
+    case HS_REFUSED: endApply(w, E_REFUSED); break;
+    default:
+      endApply(w, E_HALTED);
+      if (hs == HS_REAPPLY) {
+        w.reset();
+        ASSERT_TRUE(w.clearHold());
+        ASSERT_TRUE(heldForMain(w));
+        w.stage.b = w.stage0;   // the same image staged again
+      }
+  }
+}
+
+struct HoldRun {
+  bool confirmed = false;     // a confirm reached the record
+  bool ended = false;         // the running image ended an apply
+  bool held_after_confirm = false;   // a clear cut after the confirm left a record that cannot show it: held again
+  bool rose_held = false;     // before the USB install, the floor reached V_NEW without a confirm
+  bool saw_corrupt = false;
+  bool booted_other = false;
+  int halts = 0;
+  bool pre_readable = false, pre_held = false;
+  uint32_t pre_floor = 0;
+  State pre_state = CORRUPT;
+  bool post_readable = false, post_held = false;
+  uint32_t post_floor = 0;
+  long ops = 0;
+};
+
+// One boot of the running image as a loader-path firmware makes it: on trial it confirms (and so releases any hold),
+// it raises its floor when it may, ends an apply that has ended, and asks again.
+static void holdImageBoot(World& w, bool rearm, HoldRun& out) {
+  w.reset();
+  const State s = recordState(w.rec);
+  if (w.pw.dead) return;
+  if (s == CORRUPT) out.saw_corrupt = true;
+  if (s == TRIAL) {
+    confirm(w.rec, w.floor);
+    if (w.pw.dead) return;
+  }
+  const State c = recordState(w.rec);
+  if (w.pw.dead) return;
+  if (c == CONFIRMED) out.confirmed = true;
+  raiseNow(w);
+  if (w.pw.dead) return;
+  if (c == NONE) {
+    if (rearm && !out.ended && !out.confirmed) w.arm();
+    return;
+  }
+  if (c == TRIAL) return;
+  if (out.confirmed && c != CONFIRMED) out.held_after_confirm = true;
+  out.ended = true;
+  w.clearHold();
+  if (w.pw.dead) return;
+  raiseNow(w);
+}
+
+static void checkRose(World& w, HoldRun& out) {
+  uint32_t f;
+  if (floorValue(w, &f) && f >= V_NEW && !out.confirmed) out.rose_held = true;
+}
+
+// From the start, resets until the board is steady with a power cut at operation `cut_at` (0: none), then a USB
+// install of a third image and resets again.
+static HoldRun holdRun(World& w, HoldStart hs, long cut_at, CutMode mode) {
+  HoldRun out;
+  w.pw.cut_at = cut_at;
+  w.pw.mode = mode;
+  for (int b = 0; b < 12; b++) {
+    if (w.pw.dead) w.pw.restore();
+    checkRose(w, out);
+    const Outcome o = w.boot();
+    if (w.pw.dead) continue;
+    if (o.action != BOOT_MAIN) { out.halts++; continue; }
+    if (!w.mainIsNew() && !w.mainIsOld()) { out.booted_other = true; continue; }
+    holdImageBoot(w, hs == HS_REAPPLY, out);
+  }
+  if (w.pw.dead) w.pw.restore();
+  checkRose(w, out);
+  out.pre_readable = floorValue(w, &out.pre_floor);
+  out.pre_held = heldForMain(w);
+  out.pre_state = recordState(w.rec);
+  usbInstall(w);
+  for (int b = 0; b < 4; b++) {
+    if (w.pw.dead) w.pw.restore();
+    const Outcome o = w.boot();
+    if (w.pw.dead) continue;
+    if (o.action != BOOT_MAIN || versionOf(w) != V_USB) { out.halts++; continue; }
+    w.reset();
+    raiseNow(w);
+  }
+  if (w.pw.dead) w.pw.restore();
+  out.post_readable = floorValue(w, &out.post_floor);
+  out.post_held = Upd::floorPageScan(w.floor).held;
+  out.ops = w.pw.ops;
+  return out;
+}
+
+struct HoldCounts {
+  int scenarios = 0, floor_cuts = 0, floor_torn_words = 0, unreadable = 0, compactions = 0;
+};
+
+static void holdOne(HoldStart hs, size_t prefill, long n, CutMode mode, int tv, uint32_t tw, uint32_t seed,
+                    HoldCounts* c, uint32_t* words) {
+  World w;
+  holdSetup(w, hs, prefill);
+  if (testing::Test::HasFatalFailure()) return;
+  const int erases0 = w.floor.erases;
+  w.floor.cut_hit = false;
+  w.pw.tv = (TornValue)tv;
+  w.pw.tear_word = tw;
+  w.pw.rng = 0x9E3779B9u * (uint32_t)(n * 7 + seed) + tw;
+  const HoldRun r = holdRun(w, hs, n == 0 ? 0 : w.pw.ops + n, mode);
+  if (w.pw.cut_record_write && w.pw.cut_words > *words) *words = w.pw.cut_words;
+  SCOPED_TRACE(testing::Message() << startName(hs) << ", " << prefill << " floor slots, cut at op " << n << " "
+                                  << (mode == CUT_WORD ? "torn word" : modeName(mode))
+                                  << (mode == CUT_WORD ? tvName(tv) : "") << " word " << tw
+                                  << (w.floor.cut_hit ? ", on the floor page" : ""));
+  c->scenarios++;
+  if (w.floor.cut_hit) c->floor_cuts++;
+  if (w.floor.cut_hit && mode == CUT_WORD) c->floor_torn_words++;
+  if (w.floor.erases > erases0) c->compactions++;
+  EXPECT_FALSE(r.booted_other);
+  EXPECT_EQ(0, r.halts);
+  EXPECT_FALSE(r.rose_held) << "the floor rose to an image never confirmed on the loader path";
+  if (!r.pre_readable || !r.post_readable) {   // only a cut in a write or erase of the floor page leaves it unreadable
+    c->unreadable++;
+    EXPECT_TRUE(w.floor.cut_hit);
+    EXPECT_FALSE(r.post_readable) << "nothing heals an unreadable page; no install passes";
+    EXPECT_FALSE(r.post_floor >= V_NEW);
+    if (!r.pre_readable) {
+      EXPECT_TRUE(r.pre_held) << "fail closed: held";
+      return;
+    }
+  }
+  EXPECT_EQ(NONE, r.pre_state) << "the apply ends with the record cleared";
+  const bool reapplied = hs == HS_REAPPLY && r.confirmed;
+  if (hs == HS_REAPPLY && !r.confirmed) EXPECT_TRUE(r.saw_corrupt) << "only a torn arm ends the re-apply unconfirmed";
+  EXPECT_EQ(reapplied ? V_NEW : V_OLD, r.pre_floor);
+  if (reapplied && r.held_after_confirm) EXPECT_TRUE(r.pre_held) << "held again, over a floor that already rose";
+  else EXPECT_EQ(!reapplied, r.pre_held) << (reapplied ? "the confirm released the hold" : "held across every reset");
+  if (hs == HS_HALTED || hs == HS_REAPPLY) EXPECT_TRUE(w.mainIsNew() || w.main.b == usbImage(w));
+  if (!r.post_readable) return;
+  EXPECT_EQ(V_USB, r.post_floor) << "a USB install ends the hold, and its floor rises";
+  EXPECT_FALSE(r.post_held);
+}
+
+static void holdSweep(HoldStart hs, size_t prefill, HoldCounts* c) {
+  long total;
+  {
+    World w;
+    holdSetup(w, hs, prefill);
+    ASSERT_FALSE(testing::Test::HasFatalFailure());
+    const long base = w.pw.ops;
+    total = holdRun(w, hs, 0, CUT_BEFORE).ops - base;
+  }
+  ASSERT_GT(total, 4);
+  for (long n = 1; n <= total; n++) {
+    for (CutMode m : {CUT_BEFORE, CUT_TORN, CUT_AFTER}) {
+      if (testing::Test::HasFailure()) return;
+      uint32_t words = 1;
+      holdOne(hs, prefill, n, m, TV_RANDOM, 0, 1, c, &words);
+    }
+    for (int tv = 0; tv < TV_COUNT; tv++) {
+      uint32_t words = 1;
+      for (uint32_t tw = 0; tw < words; tw++) {
+        if (testing::Test::HasFailure()) return;
+        holdOne(hs, prefill, n, CUT_WORD, tv, tw, 1, c, &words);
+      }
+    }
+  }
+}
+
+TEST(LoaderSweep, TheFloorHoldSurvivesEveryCutAndEndsOnlyByConfirmOrUsb) {
+  HoldCounts c;
+  // 1 slot: room everywhere; 252: the release appends and the raise after it erases; 254: the release erases
+  for (size_t prefill : {(size_t)1, (size_t)252, (size_t)254})
+    for (int hs = 0; hs < HS_COUNT; hs++) holdSweep((HoldStart)hs, prefill, &c);
+  EXPECT_GT(c.floor_torn_words, 0);
+  EXPECT_GT(c.compactions, 0);
+  printf("[ sweep ] floor hold: %d scenarios, %d cutting a floor-page write or erase (%d of them torn words), %d "
+         "leaving it unreadable, %d compacting the floor page\n",
+         c.scenarios, c.floor_cuts, c.floor_torn_words, c.unreadable, c.compactions);
+}
+
+// The floor page's compacting erase torn, leaving the page as each torn-erase pattern says (an earlier set of slots
+// resurrected, words kept, erased, random or turned into other slots' values): a hold may come back, never go early.
+TEST(LoaderSweep, ATornEraseOfTheFloorPageNeverLetsTheFloorRiseUnconfirmed) {
+  int scenarios = 0, unreadable = 0, torn = 0;
+  for (HoldStart hs : {HS_HALTED, HS_REAPPLY}) {
+    for (int ep = 0; ep < EP_COUNT; ep++) {
+      const bool snapshots = ep == EP_SNAPSHOT || ep == EP_SNAPSHOT_CLEARED;
+      // snapshots: the page after none to 8 of the prefilled raises, and after each of the last ones and the hold
+      for (size_t j = 0; j < (snapshots ? 260u : 25u); j = (snapshots && j == 8) ? 240 : j + 1) {
+        if (testing::Test::HasFailure()) return;
+        World w;
+        holdSetup(w, hs, 254);
+        ASSERT_FALSE(testing::Test::HasFatalFailure());
+        w.floor.tear_erase = true;
+        w.floor.pattern = (ErasePattern)ep;
+        w.floor.snap = snapshots ? j : 0;
+        w.floor.erng = (uint32_t)(j + 1) * 2654435761u | 1u;
+        const HoldRun r = holdRun(w, hs, 0, CUT_BEFORE);
+        SCOPED_TRACE(testing::Message() << startName(hs) << ", " << epName(ep) << " " << j);
+        scenarios++;
+        if (w.floor.cut_hit) torn++;
+        EXPECT_FALSE(r.rose_held) << "the floor rose to an image never confirmed on the loader path";
+        EXPECT_EQ(0, r.halts);
+        if (!r.post_readable) { unreadable++; continue; }
+        EXPECT_EQ(V_USB, r.post_floor);
+        EXPECT_FALSE(r.post_held);
+      }
+    }
+  }
+  EXPECT_GT(torn, 0);
+  printf("[ sweep ] floor page torn erase: %d scenarios (%d tore an erase), %d left unreadable\n", scenarios, torn,
+         unreadable);
+}
+
+TEST(FloorHold, AHaltedImageStaysHeldAcrossResetsUntilAUsbInstall) {
+  World w;
+  holdSetup(w, HS_HALTED, 1);
+  ASSERT_FALSE(testing::Test::HasFatalFailure());
+  w.reset();
+  ASSERT_TRUE(w.clearHold());
+  EXPECT_TRUE(w.run.floor_held) << "the one-boot hold is kept";
+  EXPECT_FALSE(mayRise(w));
+  for (int b = 0; b < 6; b++) {
+    w.reset();
+    ASSERT_EQ(BOOT_MAIN, w.boot().action);
+    ASSERT_TRUE(w.mainIsNew());
+    EXPECT_EQ(NONE, recordState(w.rec)) << "the record reads like a USB install";
+    EXPECT_TRUE(mayFloorRise(w.rec, w.run)) << "the record alone would let it rise";
+    EXPECT_FALSE(mayRise(w)) << "reset " << b;
+    EXPECT_FALSE(raiseNow(w));
+    uint32_t f;
+    ASSERT_TRUE(floorValue(w, &f));
+    EXPECT_EQ(V_OLD, f);
+  }
+  usbInstall(w);
+  w.reset();
+  ASSERT_EQ(BOOT_MAIN, w.boot().action);
+  EXPECT_TRUE(mayRise(w));
+  ASSERT_TRUE(raiseNow(w));
+  uint32_t f;
+  ASSERT_TRUE(floorValue(w, &f));
+  EXPECT_EQ(V_USB, f);
+  EXPECT_FALSE(Upd::floorPageScan(w.floor).held);
+}
+
+TEST(FloorHold, AConfirmOnTheLoaderPathReleasesTheHoldInThatBoot) {
+  World w;
+  holdSetup(w, HS_REAPPLY, 1);
+  ASSERT_FALSE(testing::Test::HasFatalFailure());
+  w.reset();
+  ASSERT_TRUE(w.arm());
+  ASSERT_EQ(TRIAL, w.boot().state);
+  ASSERT_TRUE(w.mainIsNew());
+  w.reset();
+  EXPECT_FALSE(mayRise(w)) << "on trial";
+  ASSERT_TRUE(confirm(w.rec, w.floor));
+  EXPECT_FALSE(heldForMain(w)) << "the confirm released the hold";
+  EXPECT_TRUE(mayRise(w)) << "before the record is cleared";
+  ASSERT_TRUE(raiseNow(w));
+  uint32_t f;
+  ASSERT_TRUE(floorValue(w, &f));
+  EXPECT_EQ(V_NEW, f);
+  ASSERT_TRUE(w.clearHold());
+  EXPECT_FALSE(w.run.floor_held);
+}
+
+TEST(FloorHold, AClearOverAConfirmedRecordEndsAHoldTheConfirmLeft) {
+  World w;
+  holdSetup(w, HS_REAPPLY, 1);
+  ASSERT_FALSE(testing::Test::HasFatalFailure());
+  w.reset();
+  ASSERT_TRUE(w.arm());
+  ASSERT_EQ(TRIAL, w.boot().state);
+  ASSERT_TRUE(confirm(w.rec)) << "the mark only: the power went before the release";
+  w.reset();
+  ASSERT_EQ(CONFIRMED, recordState(w.rec));
+  EXPECT_FALSE(mayRise(w)) << "still held";
+  ASSERT_TRUE(w.clearHold());
+  EXPECT_FALSE(heldForMain(w));
+  w.reset();
+  ASSERT_TRUE(raiseNow(w));
+  uint32_t f;
+  ASSERT_TRUE(floorValue(w, &f));
+  EXPECT_EQ(V_NEW, f);
+}
+
+TEST(FloorHold, TheHoldIsWrittenBeforeTheRecordIsTouched) {
+  World w;
+  holdSetup(w, HS_HALTED, 1);
+  ASSERT_FALSE(testing::Test::HasFatalFailure());
+  const std::vector<uint8_t> rec0 = w.rec.b;
+  w.reset();
+  w.pw.cut_at = w.pw.ops + 1;   // the hold's write is the first operation of the clear
+  w.pw.mode = CUT_BEFORE;
+  EXPECT_FALSE(w.clearHold());
+  EXPECT_TRUE(w.floor.cut_hit) << "the floor page is written first";
+  w.pw.restore();
+  EXPECT_EQ(rec0, w.rec.b) << "the record untouched";
+  w.reset();
+  EXPECT_EQ(HALTED, recordState(w.rec));
+  EXPECT_FALSE(mayRise(w)) << "the record holds the floor until the hold is written";
+  ASSERT_TRUE(w.clearHold());
+  w.reset();
+  EXPECT_FALSE(mayRise(w));
+}
+
+TEST(FloorHold, ATornHoldReadsHeldAndTheRecordStays) {
+  for (int tv = 0; tv < TV_COUNT; tv++) {
+    for (uint32_t tw = 0; tw < 4; tw++) {
+      World w;
+      holdSetup(w, HS_HALTED, 1);
+      ASSERT_FALSE(testing::Test::HasFatalFailure());
+      w.reset();
+      w.pw.cut_at = w.pw.ops + 1;
+      w.pw.mode = CUT_WORD;
+      w.pw.tv = (TornValue)tv;
+      w.pw.tear_word = tw;
+      w.pw.rng = 77 + tw;
+      EXPECT_FALSE(w.clearHold());
+      w.pw.restore();
+      SCOPED_TRACE(testing::Message() << tvName(tv) << " word " << tw);
+      for (int b = 0; b < 4; b++) {   // the torn hold, at every later boot
+        w.reset();
+        ASSERT_EQ(BOOT_MAIN, w.boot().action);
+        EXPECT_FALSE(mayRise(w)) << "a torn hold is held, never released";
+        EXPECT_FALSE(raiseNow(w));
+        w.clearHold();
+      }
+      if (tv == TV_SAME && tw == 3) {   // the last word whole: the hold was written
+        EXPECT_EQ(NONE, recordState(w.rec));
+        continue;
+      }
+      EXPECT_TRUE(heldForMain(w));
+      uint32_t f;
+      if (!floorValue(w, &f)) EXPECT_EQ(HALTED, recordState(w.rec)) << "no hold can be read: the record stays";
+    }
+  }
+}
+
+TEST(FloorHold, AnImageThatCannotNameItselfNeitherClearsNorRaises) {
+  World w;
+  holdSetup(w, HS_HALTED, 1);
+  ASSERT_FALSE(testing::Test::HasFatalFailure());
+  w.self.fail = true;
+  w.reset();
+  EXPECT_FALSE(w.clearHold());
+  EXPECT_EQ(HALTED, recordState(w.rec));
+  EXPECT_FALSE(mayRise(w));
+  w.self.fail = false;
+  ASSERT_TRUE(w.clearHold());
+  w.self.fail = true;
+  w.reset();
+  EXPECT_FALSE(mayRise(w)) << "a hold is on and the image cannot say it is another";
+}
+
+TEST(FloorHold, TheOldImageRunningAgainIsHeldTooAndAConfirmedApplyEndsIt) {
+  World w;
+  holdSetup(w, HS_REVERTED, 1);
+  ASSERT_FALSE(testing::Test::HasFatalFailure());
+  w.reset();
+  ASSERT_TRUE(w.clearHold());
+  w.reset();
+  EXPECT_FALSE(mayRise(w)) << "never confirmed here either; its floor rose when it came";
+  w.stage.b = w.stage0;   // the new image again, applied and confirmed this time
+  ASSERT_TRUE(w.arm());
+  ASSERT_EQ(TRIAL, w.boot().state);
+  w.reset();
+  ASSERT_TRUE(confirm(w.rec, w.floor));
+  ASSERT_TRUE(raiseNow(w));
+  ASSERT_TRUE(w.clearHold());
+  uint32_t f;
+  ASSERT_TRUE(floorValue(w, &f));
+  EXPECT_EQ(V_NEW, f);
+  w.reset();
+  EXPECT_TRUE(mayRise(w));
 }
 
 int main(int argc, char** argv) {
