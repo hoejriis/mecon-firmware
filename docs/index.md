@@ -1,6 +1,6 @@
 # mecon-firmware
 
-mecon-firmware is MeshCore 1.18.0 with secure management, diagnostics and signed updates added. The mesh keeps working on its own. A manager can configure, monitor and update a device over USB, Bluetooth, MQTT or LoRa, under one authorization model.
+mecon-firmware is MeshCore 1.19.0 with secure management, diagnostics and signed updates added. The mesh keeps working on its own. A manager can configure, monitor and update a device over USB, Bluetooth, MQTT or LoRa, under one authorization model.
 
 - [What it does, and how it compares with stock MeshCore](../README.md)
 - [Fleet profiles: Personal Companion, Repeater Gateway, RF-only Repeater](../README.md#fleet-profiles)

@@ -272,7 +272,7 @@ TEST(Registry, CompanionClassification) {
     {"set wifi.pwd secret", C_WRITE}, {"set mqtt.profile 0 pwd secret", C_WRITE}, {"set mqtt.profile 0 host a.b", C_WRITE},
     {"set mqtt.enabled 1", C_WRITE}, {"rebootnow", C_WRITE}, {"reboot now", C_WRITE}, {"unknowncommand", C_WRITE},
     {"", C_WRITE}, {"set postures hardened", C_WRITE}, {"get auditx", C_READ},
-    {"clock", C_WRITE}, {"neighbors", C_WRITE}, {"gps", C_WRITE}, {"region", C_WRITE}, {"erase", C_WRITE},
+    {"clock", C_WRITE}, {"neighbors", C_WRITE}, {"gps", C_READ}, {"region", C_WRITE}, {"erase", C_WRITE},
     {"stats-packets", C_WRITE},   // Repeater-only: unknown on a Companion
   };
   for (auto& c : cases) EXPECT_EQ(classify(c.line, ROLE_COMPANION), c.cls) << c.line;
@@ -297,6 +297,52 @@ TEST(Registry, RepeaterClassification) {
     {"stats-packets", C_READ}, {"stats-radio", C_READ}, {"stats-core", C_READ}, {"stats-packets x", C_WRITE}, {"stats-packetsx", C_WRITE},
   };
   for (auto& c : cases) EXPECT_EQ(classify(c.line, ROLE_REPEATER), c.cls) << c.line;
+}
+
+// MeshCore 1.19.0 added these command lines; each has a class of its own rather than the generic read or the
+// unregistered write (docs/CLI_REFERENCE.md).
+TEST(Registry, Upstream119CommandsAreClassified) {
+  struct { const char* line; uint8_t role; uint8_t cls; } cases[] = {
+    {"get ro.password", ROLE_REPEATER, C_READ}, {"set ro.password abc", ROLE_REPEATER, C_WRITE},
+    {"set ro.password", ROLE_REPEATER, C_WRITE},   // no value clears it: still a write
+    {"get advert.loc", ROLE_REPEATER, C_READ}, {"set advert.loc share", ROLE_REPEATER, C_WRITE},
+    {"get adc.multiplier", ROLE_COMPANION, C_READ}, {"set adc.multiplier 1.5", ROLE_COMPANION, C_WRITE},
+    {"get ble.name", ROLE_COMPANION, C_READ}, {"set ble.name", ROLE_COMPANION, C_WRITE}, {"set ble.name Car", ROLE_COMPANION, C_WRITE},
+    {"get buzzer", ROLE_COMPANION, C_READ}, {"set buzzer on", ROLE_COMPANION, C_WRITE},
+    {"get ui.show_clock", ROLE_COMPANION, C_READ}, {"set ui.show_clock 1", ROLE_COMPANION, C_WRITE},
+  };
+  for (auto& c : cases) EXPECT_EQ(classify(c.line, c.role), c.cls) << c.line;
+  const uint8_t roles[] = {ROLE_COMPANION, ROLE_REPEATER};
+  for (uint8_t role : roles) {
+    struct { const char* line; uint8_t cls; } gps[] = {
+      {"gps", C_READ}, {"gps period", C_READ}, {"gps firstfix", C_READ}, {"gps fix_stats", C_READ}, {"gps guard", C_READ},
+      {"gps fence", C_READ}, {"gps diag", C_WRITE},   // as before: the gps.get contract
+      {"gps fix", C_PRIVATE}, {"gps ref", C_PRIVATE},   // a position
+      {"gps on", C_WRITE}, {"gps off", C_WRITE}, {"gps once", C_WRITE}, {"gps once -s", C_WRITE}, {"gps period 5m", C_WRITE},
+      {"gps firstfix 300", C_WRITE}, {"gps sync", C_WRITE}, {"gps guard on", C_WRITE}, {"gps guard off", C_WRITE},
+      {"gps fence 500", C_WRITE}, {"gps guard accept", C_DESTRUCTIVE}, {"gps setloc", C_WRITE}, {"gps advert share", C_WRITE},
+    };
+    for (auto& c : gps) EXPECT_EQ(classify(c.line, role), c.cls) << c.line << " role " << (int)role;
+    EXPECT_EQ(resolve("gps guard accept", role).flags, F_CABLE_ONLY);
+    EXPECT_EQ(resolve("gps guard accept", role).what, Posture::W_CLOCK_BACK);
+  }
+  // the private class keeps a position from the LoRa callers and the Ethernet console; the cable, a paired phone and a
+  // verified broker read it
+  const uint8_t priv = classify("gps fix", ROLE_REPEATER);
+  EXPECT_FALSE(decide(Context(T_LORA, A_ADMIN, 0), priv).allow);
+  EXPECT_FALSE(decide(Context(T_LORA, A_CONTACT_FLAG, 0), priv).allow);
+  EXPECT_FALSE(decide(Context(T_NETCON, A_NETCON_ADMIN, 0), priv).allow);
+  EXPECT_TRUE(decide(Context(T_USB, A_CABLE, 0), priv).allow);
+  EXPECT_TRUE(decide(Context(T_BLE, A_PAIRED_PIN, 0), priv).allow);
+  EXPECT_TRUE(decide(Context(T_MQTT, A_TLS_VERIFIED, 0), priv).allow);
+  // accepting the GPS time is for the cable alone, as `clock back`
+  const Resolved acc = resolve("gps guard accept", ROLE_COMPANION);
+  EXPECT_TRUE(decide(Context(T_USB, A_CABLE, 0), acc.cls, acc.flags).allow);
+  EXPECT_FALSE(decide(Context(T_BLE, A_PAIRED_PIN, 0), acc.cls, acc.flags).allow);
+  EXPECT_FALSE(decide(Context(T_MQTT, A_TLS_VERIFIED, 0), acc.cls, acc.flags).allow);
+  // a Hardened remote admin reads the read-only password and may not change it
+  EXPECT_TRUE(decide(Context(T_LORA, A_ADMIN, 1), classify("get ro.password", ROLE_REPEATER)).allow);
+  EXPECT_FALSE(decide(Context(T_LORA, A_ADMIN, 1), classify("set ro.password x", ROLE_REPEATER)).allow);
 }
 
 TEST(Registry, SetPostureArgumentsAreClassifiedLikeThePostureHandlerParsesThem) {

@@ -11,7 +11,7 @@ mutate posture_attempted_password_logged examples/simple_repeater/MyMesh.cpp "//
 mutate posture_lowering_without_confirm src/helpers/Posture.h "if (to_normal && strcmp(arg, \"normal confirm\") != 0) {" "if (false) {" sim/tests/test_postures_admin.py::test_remote_admin_cannot_change_the_posture_and_it_is_audited
 mutate posture_not_persisted_repeater src/helpers/CommonCLI.h "    def(\"posture\", posture);
 " "" sim/tests/test_postures_admin.py::test_posture_and_audit_survive_a_reboot
-mutate posture_not_persisted_companion examples/companion_radio/NodePrefs.h "    def(\"posture\", posture);
+mutate posture_not_persisted_companion src/helpers/CompanionNodePrefs.h "    def(\"posture\", posture);
 " "" sim/tests/test_postures_companion.py::test_hardened_survives_a_reboot
 mutate posture_factory_reset_keeps_posture src/helpers/CommonCLI.cpp "_prefs->posture = Posture::NORMAL;" "" sim/tests/test_postures_admin.py::test_factory_reset_on_the_console_recovers_a_hardened_repeater
 mutate posture_audit_not_folded src/helpers/AuditRing.h "int at = find(event, caller, what);

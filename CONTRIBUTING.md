@@ -1,6 +1,6 @@
 # Contributing
 
-This repository holds the firmware source (MeshCore 1.18.0 with this project's additions), its simulated-board test suite, the documentation and the public contracts. Useful contributions are hardware evidence on the four test boards, bug reports with a reproduction, tests, documentation corrections and contract questions. To build and test, follow [architecture: testing](docs/ARCHITECTURE.md#testing) and the [test harness](docs/SIMULATION.md). Every change to a file that exists upstream is added to [`docs/UPSTREAM_DELTA.md`](docs/UPSTREAM_DELTA.md) in the same pull request.
+This repository holds the firmware source (MeshCore 1.19.0 with this project's additions), its simulated-board test suite, the documentation and the public contracts. Useful contributions are hardware evidence on the four test boards, bug reports with a reproduction, tests, documentation corrections and contract questions. To build and test, follow [architecture: testing](docs/ARCHITECTURE.md#testing) and the [test harness](docs/SIMULATION.md). Every change to a file that exists upstream is added to [`docs/UPSTREAM_DELTA.md`](docs/UPSTREAM_DELTA.md) in the same pull request.
 
 Use [Discussions](https://github.com/hoejriis/mecon-firmware/discussions) for firmware questions and ideas, and [Issues](https://github.com/hoejriis/mecon-firmware/issues) for a specific contract question, documentation correction or hardware evidence. General conversation about MECON lives in [MeshContinuum's Discussions](https://github.com/hoejriis/MeshContinuum/discussions), and beta interest in [its interest form](https://github.com/hoejriis/MeshContinuum/issues/new?template=beta-interest.yml); no invitation or date is promised.
 
@@ -13,7 +13,7 @@ mecon-firmware is an upstream-derived MeshCore firmware project with a public ba
 - Preserve native MeshCore behavior and offline independence.
 - Prefer changes in the shared MECON runtime over role-specific duplication.
 - Keep Companion/Repeater and hardware adapters thin.
-- A new behaviour change needs a test that fails on stock 1.18.0 and passes here, and the mutation check (`sim/mutate.sh`) should show the test can fail. A new mutant goes in its topic's file under `sim/mutants/`, or a new numbered file for a new topic ([mutation check](docs/SIMULATION.md#mutation-check)).
+- A new behaviour change needs a test that fails on stock MeshCore and passes here, and the mutation check (`sim/mutate.sh`) should show the test can fail. A new mutant goes in its topic's file under `sim/mutants/`, or a new numbered file for a new topic ([mutation check](docs/SIMULATION.md#mutation-check)).
 - Do not introduce MeshContinuum-specific hosts, credentials, database concepts or private deployment names into firmware.
 - Treat `docs/contract/` as the public device API.
 

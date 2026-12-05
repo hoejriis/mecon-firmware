@@ -61,9 +61,9 @@ def test_hello_reports_identity_versions_and_capabilities(nodes):
     assert re.fullmatch(r"[0-9a-f]{32}", h["device_id"]), h
     assert h["node_key"] == c.pub_key.hex(), "the native key is reported beside device_id"
     assert h["role"] == "companion"
-    assert h["firmware"].startswith("v1.18.0-mecon"), h
+    assert h["firmware"].startswith("v1.19.0-mecon"), h
     assert h["variant"] == "sim_companion_standalone", "the build, so a manager can offer the matching image: %s" % h
-    assert h["upstream"] == "v1.18.0"
+    assert h["upstream"] == "v1.19.0"
     assert h["epoch"] >= 1
     assert set(h["capabilities"]) >= {"hello", "status.get"}
     # The cable's receive ring (2 KB, as a Heltec V3's) less one 176-byte frame and its 3-byte header: what a request may

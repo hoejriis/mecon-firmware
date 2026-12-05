@@ -21,14 +21,17 @@ static const uint8_t mark_bits[MARK * MARK / 8] = {
   0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
 };
 
-// "v1.18.0-mecon.0.3.7" -> mecon "0.3.7", meshcore "1.18.0". A version without the -mecon. part gives mecon "" and the
-// whole string, less a leading v, as meshcore.
+// "v1.19.0-mecon.0.3.7" -> mecon "0.3.7", meshcore "1.19.0"; the short form of a longer tag, "v1.19.0-m.0.3.28"
+// (MeconVersion.h), the same way. A version without either part gives mecon "" and the whole string, less a leading v,
+// as meshcore.
 inline void splitVersion(const char* fw, char* mecon, size_t mcap, char* meshcore, size_t ccap) {
   if (*fw == 'v') fw++;
   const char* tag = strstr(fw, "-mecon.");
+  size_t skip = 7;
+  if (!tag) { tag = strstr(fw, "-m."); skip = 3; }
   if (tag) {
     snprintf(meshcore, ccap, "%.*s", (int)(tag - fw), fw);
-    snprintf(mecon, mcap, "%s", tag + 7);
+    snprintf(mecon, mcap, "%s", tag + skip);
   } else {
     snprintf(meshcore, ccap, "%s", fw);
     if (mcap) mecon[0] = 0;

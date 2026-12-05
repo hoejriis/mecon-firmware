@@ -16,6 +16,14 @@ TEST(MeconSplash, ADevelopmentTagIsShownAsBuiltAndCutToTheLine) {
   EXPECT_STREQ(c, "MeshCore 1.18.0");
 }
 
+TEST(MeconSplash, TheShortFormOfALongTagSplitsTheSameWay) {
+  // what FIRMWARE_VERSION is from v0.3.10 on: the device-info frame's short form, "-m." in place of "-mecon."
+  char url[22], m[22], c[22];
+  MeconSplash::lines("v1.19.0-m.0.3.28", url, m, c);
+  EXPECT_STREQ(m, "MECON 0.3.28");
+  EXPECT_STREQ(c, "MeshCore 1.19.0");
+}
+
 TEST(MeconSplash, AVersionWithoutTheMeconTagNamesOnlyMeshCore) {
   char url[22], m[22], c[22];
   MeconSplash::lines("v1.18.0", url, m, c);

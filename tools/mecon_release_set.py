@@ -36,7 +36,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import mecon_lora_bulk as bulk  # noqa: E402  (standard library only, as this tool is)
 
-UPSTREAM = "v1.18.0"     # MECON_UPSTREAM_BASE (src/helpers/MeconVersion.h)
+UPSTREAM = "v1.19.0"     # MECON_UPSTREAM_BASE (src/helpers/MeconVersion.h)
 INTERFACE = "1.0"
 # What every image of this release was built with (src/helpers/updates/UpdService.h and UpdFloor.h). A build that changes one
 # of these changes it here in the same commit.

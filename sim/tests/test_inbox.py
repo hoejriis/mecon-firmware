@@ -155,8 +155,10 @@ def test_a_full_inbox_counts_what_it_loses_and_the_oldest_goes(nodes, ether):
 def test_a_page_stops_where_a_reply_would_overflow_and_the_next_read_continues(nodes, ether):
     nr, cs, cr, ir = pair(nodes, ether)
     listed(ir)
-    # All escapes: the longest JSON a text can make. Sent as stock frames, so nothing checks the text on the way.
-    worst = '"\x01' * 80
+    # All escapes: the longest JSON a text can make. Sent as stock frames, so nothing checks the text on the way. A tab, line
+    # feed or carriage return is the one control character a direct text may carry since MeshCore 1.19.0 drops the others,
+    # and it is written as \u000a: six characters, as any control character.
+    worst = '"\n' * 80
     assert len(worst) == 160
     cs.send_direct(cr.pub_key, worst, RTC + 40)
     wait_received(ir, 1)

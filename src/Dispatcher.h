@@ -114,6 +114,7 @@ typedef uint32_t  DispatcherAction;
 #define ERR_EVENT_CAD_TIMEOUT       (1 << 1)
 #define ERR_EVENT_STARTRX_TIMEOUT   (1 << 2)
 #define ERR_EVENT_WORKER            (1 << 3)   // nRF52: the receive worker could not be created; packets are handled on the loop task
+#define ERR_EVENT_DIAG1             (1 << 8)    // role-specific error flag
 
 /**
  * \brief  The low-level task that manages detecting incoming Packets, and the queueing

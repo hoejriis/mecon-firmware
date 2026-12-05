@@ -7,7 +7,7 @@
 #include <cstring>
 #include <string>
 
-#include "../../examples/companion_radio/NodePrefs.h"
+#include "../../src/helpers/CompanionNodePrefs.h"
 #include "helpers/wifi/WifiCore.h"
 
 // CommonRadioPrefs.cpp needs the board layer (target.h); the radio settings are not under test here.

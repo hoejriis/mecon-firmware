@@ -4,15 +4,15 @@
 // passes `git describe --tags --match 'v[0-9]*' --dirty` as -D MECON_VERSION; everything below is derived from it.
 //
 //   describe                  full (ver, get mecon.version)        short (device-info frame, display)
-//   v0.1.2                    v1.18.0-mecon.0.1.2                  v1.18.0-mecon.0.1.2
-//   v0.1.2-5-gabc1234         v1.18.0-mecon.0.1.2+5.gabc1234       v1.18.0-mecon.0.1.2
-//   v0.1.2-5-gabc1234-dirty   v1.18.0-mecon.0.1.2+5.gabc1234.dirty v1.18.0-mecon.0.1.2
-//   v0.1.2-dirty              v1.18.0-mecon.0.1.2+dirty            v1.18.0-mecon.0.1.2
-//   v0.3.14                   v1.18.0-mecon.0.3.14                 v1.18.0-m.0.3.14
-//   v0.10.0-2-gabc1234        v1.18.0-mecon.0.10.0+2.gabc1234      v1.18.0-m.0.10.0
-//   unknown (no git, no tag)  v1.18.0-mecon.unknown                v1.18.0-mecon.unk
+//   v0.1.2                    v1.19.0-mecon.0.1.2                  v1.19.0-mecon.0.1.2
+//   v0.1.2-5-gabc1234         v1.19.0-mecon.0.1.2+5.gabc1234       v1.19.0-mecon.0.1.2
+//   v0.1.2-5-gabc1234-dirty   v1.19.0-mecon.0.1.2+5.gabc1234.dirty v1.19.0-mecon.0.1.2
+//   v0.1.2-dirty              v1.19.0-mecon.0.1.2+dirty            v1.19.0-mecon.0.1.2
+//   v0.3.14                   v1.19.0-mecon.0.3.14                 v1.19.0-m.0.3.14
+//   v0.10.0-2-gabc1234        v1.19.0-mecon.0.10.0+2.gabc1234      v1.19.0-m.0.10.0
+//   unknown (no git, no tag)  v1.19.0-mecon.unknown                v1.19.0-mecon.unk
 //
-// The upstream base stays first so an app that reads the leading "v1.18.0" still does. The short form is what the
+// The upstream base stays first so an app that reads the leading "v1.19.0" still does. The short form is what the
 // Companion device-info frame has room for (a 20-byte field: 19 characters and the terminator). A tag too long for
 // "-mecon." there (from v0.3.10 on) is written after "-m." instead, so the whole tag still shows; only a tag that
 // does not fit even then (over 9 characters) is cut at 19.
@@ -23,7 +23,7 @@
 #include <string.h>
 
 #ifndef MECON_UPSTREAM_BASE
-#define MECON_UPSTREAM_BASE "v1.18.0"
+#define MECON_UPSTREAM_BASE "v1.19.0"
 #endif
 
 #ifndef MECON_VERSION
