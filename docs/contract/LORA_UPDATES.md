@@ -370,10 +370,11 @@ DFU, written only by appending: nothing in it is written twice between two erase
 | Offset | Field | Written by |
 |---|---|---|
 | 0 | header: magic, image length, page size, SHA-256 of the staged image, CRC-32 | the running image, when it arms |
-| 64 | marks: refused, programmed, verified, confirmed, deadline, reverting, reverted; 4 tries of one word each | the loader; confirmed and deadline by the new image |
+| 64 | marks: refused, programmed, verified, confirmed, deadline, reverting, reverted, cleared; 4 tries of one word each | the loader; confirmed and deadline by the new image, cleared by the running image |
 | 192 | backup digest: SHA-256 of main's pages as backed up, magic, CRC-32; 3 tries | the loader, once the backup reads back equal |
 | 320 | boot log, 16 slots: one entry per trial boot | the loader, before it starts the new image |
 | 384 | three progress logs (backup, program, revert), 304 slots each: one entry per page copied | the loader, after each page |
+| 4032 | halt log, 16 slots: one entry each time a step cannot go on, 3 at most | the loader |
 
 An image covers at most 256 pages (1 MB at 4 KB pages). Every slot has one valid value, fixed by where it is: a mark's
 try names its mark and try; a log entry names its log and how many entries come before it in that log, so entry k of the
@@ -397,7 +398,7 @@ reads as "that step not done":
 
 When every slot or try of a field is torn the step cannot be recorded. Before main is written, the apply is refused.
 Once programming has begun, the backup is copied back. A refused, reverting or reverted mark whose 4 tries are all torn
-stops the loader without starting main.
+halts the loader (below).
 
 The state is derived from which fields are set, and the page is read fail-closed. An erased page means nothing is armed.
 A header that does not check, data where nothing is written, a slot written after an erased one, more entries than the
@@ -409,13 +410,14 @@ a copy; the loader starts main and leaves every region alone.
 
 | State | What the loader does |
 |---|---|
-| nothing armed, corrupt, refused, confirmed, reverted | starts main; copies nothing |
+| nothing armed, corrupt, refused, confirmed, reverted, being cleared | starts main; copies nothing |
+| halted | copies nothing; starts main if it is a whole image the record names, else stays in the bootloader's USB DFU |
 | armed | re-hashes the stage against the record; a mismatch, an unreadable stage, or an image larger than the regions is refused before anything is written |
 | backing up | copies main's pages that the image covers into the backup, page by page; once all are copied, the backup must read back equal to main, or the apply is refused with main untouched |
-| programming | copies the stage into main, page by page; an unreadable stage page starts the revert |
+| programming | once per reset, before more of main is written, re-hashes the stage against the record; then copies the stage into main, page by page; a stage that no longer checks, or an unreadable stage page, starts the revert |
 | verifying | checks main's SHA-256 against the record; a mismatch starts the revert |
-| trial | after 3 boots without a confirm, or once the trial's deadline is signalled, starts the revert; otherwise counts a boot and starts the new image |
-| reverting | copies the backup into main, page by page, then checks main against the backup digest; an unreadable backup page stops the loader before that page of main is erased, and the next reset tries again |
+| trial | after 3 boots without a confirm, or once the trial's deadline is signalled, starts the revert; a main that is no longer the armed image starts the revert too; otherwise counts a boot and starts the new image |
+| reverting | once per reset, first: a main that already equals the backup digest is recorded reverted without a copy, and a backup that does not equal the digest halts before any page of main is erased; then copies the backup into main, page by page, and checks main against the backup digest |
 
 Each page copy reads the source page, erases the target page, programs it whole in one write, then sets the page's
 progress entry. The image's ragged last page is padded with 0xFF after its length. A power cut at any point leaves either
@@ -423,9 +425,46 @@ a step not yet recorded or torn, which is done again at the next reset, or a tor
 anything else is written. A revert leaves main byte-identical to what it was before the apply.
 
 **Confirm and the floor.** The new image confirms by setting the confirmed mark, raises the security floor (UPDATES
-section 4) to its own version, then erases the record. On this path the floor rises only after the confirm, never on
-trial: the loader's logic answers whether the floor may rise now, and answers yes only once the record says confirmed,
-or when nothing is armed.
+section 4) to its own version, then ends the apply (below). On this path the floor rises only after the confirm, never
+on trial: the loader's logic answers whether the floor may rise now, and answers yes only once the record says
+confirmed, or when nothing is armed.
+
+When the running image ends an apply that was never confirmed (halted, reverted, refused, corrupt, or being cleared,
+which cannot show whether a confirm came first), the floor is held for the rest of that boot: the answer is no even
+though the erased record would otherwise read like a USB install. The floor rises only after the confirm of an image
+the loader applied, or for a USB install with no loader record at all. A record being cleared after a confirm had its
+floor raised before the cleared mark was written. The hold lasts until the next reset; at later boots the erased record
+answers as a USB install does.
+
+**Ending an apply.** The running image ends an apply after a confirm, a revert, a refusal, a halt, or over a corrupt
+record; never during a trial, which ends by confirm or revert. In this order:
+1. it sets the cleared mark. A record whose header checks and whose cleared tries hold any word at all, whole, torn or
+   left by a torn erase, reads "being cleared": the loader copies nothing and starts main;
+2. it erases the first page of the stage and of the backup, so that neither checks against the record any more;
+3. it erases the record page.
+
+A power cut during that erase can leave any word of the page holding anything, including the value it held before, so
+the page can read as an earlier step of the apply with the cleared mark gone. Such a record cannot copy anything into
+main: programming re-hashes the stage first, and a revert compares the backup with its digest first, and step 2 made
+both fail. A revert that finds main already equal to the backup digest is recorded done without a copy, and only the
+armed image is started on trial. What is left ends in a halt, which starts main, since main is whole.
+
+The running image writes the stage again, for a new transfer, only once the record reads erased: not while it reads
+"being cleared", nor any other state.
+
+**HALT.** A step that cannot go on (a write the flash refuses, a source that does not read or no longer checks, the
+layout changed under an apply, a mark whose 4 tries are all torn) adds an entry to the halt log, and the loader stops
+without starting main; the next reset tries again. After 3 entries, or when every halt slot is torn, the record reads
+"halted", which is final: the loader copies nothing more, and starts main if main is a whole image the record names (main
+untouched, since it is first written only once the backup digest is recorded; the new image by its SHA-256; or the old
+one by the backup digest). Otherwise it stays in the bootloader's USB DFU. An entry the flash refuses to take ends the
+retries at once, the same way. So a board never resets in a loop: at most 3 retries, then main or USB recovery. A torn
+halt entry counts no retry.
+
+**Required of the layout:** the USB recovery package (serial DFU and UF2) writes the record page erased. Without that, a
+halted record whose main is not whole would send a board back to DFU after every USB install, since the installed image
+is neither image the record names. The running image ends a halted apply like any other. What the loader program does for a
+halt (how it resets, how it enters DFU) comes with the program itself.
 
 **Shown on the host:** a power cut before, during and after every write and erase of an apply, and two cuts in one
 apply, each followed by resets until the board is steady, ends with the new image confirmed when it confirms, the old
@@ -433,6 +472,13 @@ image byte-identical when it never confirms, and main untouched when the stage i
 holds when the cut leaves the word it tears holding a random value, all zeros, the next valid word, another field's
 valid word, the erased value or its own value, at every word of every record write, and for two such cuts in one apply:
 the loader never starts a main that is neither image, and the record reads corrupt only after a torn arm or a torn
-erase.
-**Not yet shown:** a QSPI stage writer, the loader as a program, the relinked layout, and any of it on a board. A torn
-erase of the record is modelled as half the page erased; a torn erase that leaves other values is not yet modelled.
+erase. Three cuts in one apply, sampled (every operation as the first cut, the next two at 1, 2, 3, 5 or 8 operations
+after each reset, in each cut mode), end the same way, and a confirming image that ends up old never has its floor
+raised. A torn erase of the record when an apply that was confirmed, reverted, refused or halted is ended, leaving the
+page as it read after each earlier write, with or without the cleared mark, or with its words kept, erased, random,
+zero or turned into other fields' valid values, with the stage left as cleared or overwritten by an unrelated image,
+never writes main again, never stays in DFU, never runs the old image on trial, retries at most 3 times, and ends with
+the record erased before the stage is written again.
+**Not yet shown:** a QSPI stage writer, the loader as a program (including what it does on a halt), the relinked layout,
+and any of it on a board. Whether a torn word or a torn erase reads the same every time is a bench measurement still to
+make: the design assumes that a page which reads erased once stays erased.
