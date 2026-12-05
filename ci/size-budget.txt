@@ -34,17 +34,20 @@
 # cli.run, one signed console line (src/helpers/iface/CliRunOps.cpp, Issue #701): measured by the target-boards workflow on
 # this change, flash +3,184 to +3,536 B on the ESP32 rows with the device interface and +7,216 to +7,520 B on the nRF52 rows
 # (against the latest successful main run), static RAM +8 to +16 B. The 13 rows it put over were raised to the measured use
-# rounded up to a whole KB. WioTrackerL1_companion_radio_ble leaves cli.run out (MECON_NO_CLI_RUN): its part is full.
+# rounded up to a whole KB. WioTrackerL1_companion_radio_ble left cli.run out then: its part was full (see below).
 # BLE debug logging left out of WioTrackerL1_companion_radio_ble (its prints went to a serial port the BLE build does not
 # otherwise use): measured 704,976 to 704,256 B flash (-720), RAM unchanged at 94,596 B. With main's report.now change merged in,
 # measured by the target-boards workflow at 703,856 B flash and 94,652 B RAM (a local build read 705,408 B); its row is set
 # to that flash use rounded up to a whole KB.
 # After merging main's report.now change with cli.run: measured by the target-boards workflow on the merge, nine rows were
 # 340 to 988 B over (both changes' growth together); each was raised to the measured use rounded up to a whole KB.
+# WioTrackerL1_companion_radio_ble compiles its project sources at -O2 (build_src_flags) rather than the platform's -Ofast, and
+# carries cli.run (Issue #706): measured on main (60d66af8) 703,872 B flash, 94,652 B RAM without cli.run, and on this change
+# 655,296 B flash, 94,660 B RAM with it, 53,312 B under the part's 708,608 B. Its row is set to that use rounded up to a whole KB.
 # The floor page reads the apply loader's hold and release slots in every nRF52 build (src/helpers/updates/UpdFloorPage.h), so a
 # board taken back by USB to a build without the loader still reads a page one with it wrote: measured by the target-boards
-# workflow, flash +176 to +192 B on the nRF52 rows, RAM unchanged. The four rows it put over were raised to the measured use
-# rounded up to a whole KB.
+# workflow, flash +176 to +192 B on the nRF52 rows, RAM unchanged. The rows it put over (with the Wio BLE Companion's -O2 row
+# above, which it crossed by the same growth) were raised to the measured use rounded up to a whole KB.
 # environment                             flash        ram
 Heltec_v3_companion_radio_ble           1459200     122880
 Heltec_v3_companion_radio_standalone     1849344     141312
@@ -62,7 +65,7 @@ t1000e_companion_radio_ble               618496      168960
 t1000e_companion_radio_usb               612352      164864
 t1000e_repeater                          558080      43008
 t1000e_room_server                       545792      49152
-WioTrackerL1_companion_radio_ble         704512      95232
+WioTrackerL1_companion_radio_ble         656384      95232
 WioTrackerL1_companion_radio_usb         705536      91136
 WioTrackerL1_repeater                    642048      46080
 WioTrackerL1_room_server                 628736      51200
