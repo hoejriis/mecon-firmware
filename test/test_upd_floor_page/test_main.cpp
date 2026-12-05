@@ -171,8 +171,8 @@ TEST(FloorHold, AHoldBlocksTheRaiseForTheImageItNamesAndKeepsTheFloor) {
   ASSERT_TRUE(floorPageHold(p, a));
   EXPECT_TRUE(heldFor(p, a));
   EXPECT_EQ(5u, floorOf(p)) << "a hold is not a floor";
-  EXPECT_FALSE(floorPageRaiseAs(p, 7, &a)) << "held for this image";
-  EXPECT_TRUE(floorPageRaiseAs(p, 5, &a)) << "no raise needed";
+  EXPECT_FALSE(floorPageRaiseAs(p, 7, a)) << "held for this image";
+  EXPECT_TRUE(floorPageRaiseAs(p, 5, a)) << "no raise needed";
   EXPECT_FALSE(floorPageRaise(p, 7)) << "without a tag, whose hold it is cannot be told";
   EXPECT_EQ(5u, floorOf(p));
   const int writes = p.writes;
@@ -187,7 +187,7 @@ TEST(FloorHold, AnotherImageIsAUsbInstallItsRaiseReleasesTheHold) {
   ASSERT_TRUE(floorPageRaise(p, 5));
   ASSERT_TRUE(floorPageHold(p, a));
   EXPECT_FALSE(heldFor(p, b));
-  ASSERT_TRUE(floorPageRaiseAs(p, 9, &b));
+  ASSERT_TRUE(floorPageRaiseAs(p, 9, b));
   EXPECT_EQ(9u, floorOf(p));
   EXPECT_FALSE(heldFor(p, a)) << "released: the held image coming back later is not held";
   FloorScan s = floorPageScan(p);
@@ -200,7 +200,7 @@ TEST(FloorHold, AUsbInstallBelowTheFloorStillReleases) {
   b.t.w[0] ^= 4;
   ASSERT_TRUE(floorPageRaise(p, 9));
   ASSERT_TRUE(floorPageHold(p, a));
-  ASSERT_TRUE(floorPageRaiseAs(p, 5, &b));
+  ASSERT_TRUE(floorPageRaiseAs(p, 5, b));
   EXPECT_EQ(9u, floorOf(p)) << "never lowered";
   EXPECT_FALSE(heldFor(p, a));
 }
@@ -214,7 +214,7 @@ TEST(FloorHold, AReleaseEndsTheHoldAndARaiseFollows) {
   ASSERT_TRUE(floorPageHold(p, a));
   ASSERT_TRUE(floorPageRelease(p));
   EXPECT_FALSE(heldFor(p, a));
-  ASSERT_TRUE(floorPageRaiseAs(p, 7, &a));
+  ASSERT_TRUE(floorPageRaiseAs(p, 7, a));
   EXPECT_EQ(7u, floorOf(p));
 }
 
@@ -222,7 +222,7 @@ TEST(FloorHold, TheImageIsAskedForItsTagOnlyWhenAHoldIsOn) {
   RamPage p;
   Self a;
   ASSERT_TRUE(floorPageRaise(p, 5));
-  ASSERT_TRUE(floorPageRaiseAs(p, 6, &a));
+  ASSERT_TRUE(floorPageRaiseAs(p, 6, a));
   EXPECT_FALSE(heldFor(p, a));
   EXPECT_EQ(0, a.calls) << "hashing the image costs a boot its time: only when it matters";
   ASSERT_TRUE(floorPageHold(p, a));
@@ -238,7 +238,7 @@ TEST(FloorHold, AnImageThatCannotNameItselfIsHeldAndWritesNoHold) {
   bool held = false;
   EXPECT_FALSE(floorPageHeldFor(p, b, &held));
   EXPECT_TRUE(held);
-  EXPECT_FALSE(floorPageRaiseAs(p, 9, &b));
+  EXPECT_FALSE(floorPageRaiseAs(p, 9, b));
   EXPECT_TRUE(heldFor(p, a));
   RamPage q;
   EXPECT_FALSE(floorPageHold(q, b));
@@ -255,7 +255,7 @@ TEST(FloorHold, ATornHoldOrReleaseReadsAsHeldNeverAsReleased) {
     bool held = false;
     EXPECT_FALSE(floorPageHeldFor(p, a, &held)) << tear;
     EXPECT_TRUE(held) << tear;
-    EXPECT_FALSE(floorPageRaiseAs(p, 7, &a));
+    EXPECT_FALSE(floorPageRaiseAs(p, 7, a));
     RamPage q;   // a release torn after `tear` bytes
     ASSERT_TRUE(floorPageRaise(q, 5));
     ASSERT_TRUE(floorPageHold(q, a));
@@ -264,7 +264,7 @@ TEST(FloorHold, ATornHoldOrReleaseReadsAsHeldNeverAsReleased) {
     held = false;
     EXPECT_FALSE(floorPageHeldFor(q, a, &held)) << tear;
     EXPECT_TRUE(held) << tear << ": a torn release is not a release";
-    EXPECT_FALSE(floorPageRaiseAs(q, 7, &a));
+    EXPECT_FALSE(floorPageRaiseAs(q, 7, a));
     uint32_t f;
     EXPECT_FALSE(floorPageRead(q, &f)) << "and no install passes: the page reads fail-closed as before";
   }

@@ -435,7 +435,7 @@ inline bool mayFloorRise(Dep::FlashPage& p, const Boot& boot, Dep::FlashPage& fl
 // USB-installed image's raise ends a hold that names another image (Upd::floorPageRaiseAs()).
 inline bool raiseFloor(Dep::FlashPage& p, const Boot& boot, Dep::FlashPage& floor, Upd::SelfImage& self,
                        uint32_t version) {
-  if (mayFloorRise(p, boot, floor, self)) return Upd::floorPageRaiseAs(floor, version, &self);
+  if (mayFloorRise(p, boot, floor, self)) return Upd::floorPageRaiseAs(floor, version, self);
   uint32_t now;
   return Upd::floorPageRead(floor, &now) && now >= version;   // held, but nothing to raise
 }

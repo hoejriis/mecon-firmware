@@ -180,21 +180,14 @@ inline bool floorPageRelease(Dep::FlashPage& p) {
   return s.readable && !s.held;
 }
 
-// Stores max(stored, v) for the running image; true once the page reads back at least v. A page that cannot be read is
-// left as it is. While a hold is on, the floor rises only for an image the hold does not name (a USB install), whose
-// raise writes the release first; with no image given (self null) a hold blocks every raise.
-inline bool floorPageRaiseAs(Dep::FlashPage& p, uint32_t v, SelfImage* self) {
+// Stores max(stored, v); true once the page reads back at least v. A page that cannot be read is left as it is, and so
+// is a page with a hold on: without the running image's tag, whose hold it is cannot be told (floorPageRaiseAs()). This
+// is what the builds without the loader call; they never write a hold.
+inline bool floorPageRaise(Dep::FlashPage& p, uint32_t v) {
   FloorScan s = floorPageScan(p);
   if (!s.readable) return false;
-  if (s.held) {
-    ImageTag t;
-    if (!self || !self->tag(&t)) return s.floor >= v;                // cannot tell whose: no raise
-    if (tagEqual(t, s.tag)) return s.floor >= v;                     // held for this image: no raise
-    if (!floorPageRelease(p)) return false;                          // another image runs: it came by USB
-    s = floorPageScan(p);
-    if (!s.readable || s.held) return false;
-  }
   if (s.floor >= v) return true;
+  if (s.held) return false;
   if (!floorPageRoom(p, s, 1 + FLOOR_RESERVE)) {
     if (!p.erase()) return false;
     s.next = 0;
@@ -204,8 +197,19 @@ inline bool floorPageRaiseAs(Dep::FlashPage& p, uint32_t v, SelfImage* self) {
   return floorPageRead(p, &now) && now >= v;
 }
 
-// Stores max(stored, v); true once the page reads back at least v. A page that cannot be read is left as it is, and so
-// is a page with a hold on: without the running image's tag, whose hold it is cannot be told.
-inline bool floorPageRaise(Dep::FlashPage& p, uint32_t v) { return floorPageRaiseAs(p, v, nullptr); }
+// The raise for the running image: while a hold is on, the floor rises only for an image the hold does not name (a USB
+// install), whose raise writes the release first. Held for this image, or unable to tell: true only when no raise is
+// needed.
+inline bool floorPageRaiseAs(Dep::FlashPage& p, uint32_t v, SelfImage& self) {
+  const FloorScan s = floorPageScan(p);
+  if (!s.readable) return false;
+  if (s.held) {
+    ImageTag t;
+    if (!self.tag(&t)) return s.floor >= v;                          // cannot tell whose: no raise
+    if (tagEqual(t, s.tag)) return s.floor >= v;                     // held for this image: no raise
+    if (!floorPageRelease(p)) return false;                          // another image runs: it came by USB
+  }
+  return floorPageRaise(p, v);
+}
 
 }  // namespace Upd
