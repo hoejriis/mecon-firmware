@@ -223,8 +223,9 @@ TEST(EmptyContactSlots, PopulatedTransientAnonSlotStillMatchesEvenWhenLastmodIsZ
 }
 
 // This firmware keeps contacts in a ContactStore (docs/CONTACTS.md), not in upstream's array. A stored record with an
-// all-zero key (an app can add one; an advert can carry one) is nobody's either: the hash and key lookups skip it as
-// they skip an empty anon slot, so a packet from src_hash 0x00 is never opened with the all-zero secret.
+// all-zero key (an app can add one) is no peer either: the hash lookup that picks the keys to open a packet with skips it,
+// as it skips an empty anon slot, so a packet from src_hash 0x00 is never opened with the all-zero secret. The record
+// itself stays manageable by its key (contact.put, contact.remove).
 TEST(EmptyContactSlots, AStoredContactWithAnAllZeroKeyIsNotAPeer) {
   MeshFixture fx;
   const uint8_t zero_hash = 0x00;
@@ -237,9 +238,6 @@ TEST(EmptyContactSlots, AStoredContactWithAnAllZeroKeyIsNotAPeer) {
   ASSERT_TRUE(fx.chat.addContact(zero));
 
   EXPECT_EQ(0, fx.chat.searchPeersByHash(&zero_hash));
-  uint8_t zero_key[PUB_KEY_SIZE] = { 0 };
-  EXPECT_EQ(nullptr, fx.chat.lookupContactByPubKey(zero_key, PUB_KEY_SIZE));
-  EXPECT_EQ(nullptr, fx.chat.lookupContactByPubKey(zero_key, 6));
 
   // a real contact whose key merely starts with zero bytes is still found
   ContactInfo peer;

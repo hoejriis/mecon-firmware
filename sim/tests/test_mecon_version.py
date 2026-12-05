@@ -46,16 +46,16 @@ def test_companion_ver_and_mecon_version_over_the_cli_frame(nodes):
     c.app_start()
     assert c.cli("ver").startswith(BASE)
     mv = c.cli("get mecon.version")
-    assert re.fullmatch(r"> v1\.18\.0-mecon\.\S+ \(describe \S+, upstream v1\.18\.0\)", mv), mv
+    assert re.fullmatch(r"> v1\.19\.0-mecon\.\S+ \(describe \S+, upstream v1\.19\.0\)", mv), mv
 
 
 def test_repeater_and_room_server_ver_and_mecon_version(nodes):
     for kind in ("repeater", "room_server"):
         node = nodes(kind, kind + "1").start()
         cli = CliClient(node)
-        assert re.match(r"v1\.18\.0-mecon\.\S+ \(Build: .+\)", cli.command("ver")), kind
+        assert re.match(r"v1\.19\.0-mecon\.\S+ \(Build: .+\)", cli.command("ver")), kind
         mv = cli.command("get mecon.version")
-        assert re.fullmatch(r"> v1\.18\.0-mecon\.\S+ \(describe \S+, upstream v1\.18\.0\)", mv), (kind, mv)
+        assert re.fullmatch(r"> v1\.19\.0-mecon\.\S+ \(describe \S+, upstream v1\.19\.0\)", mv), (kind, mv)
         cli.close()
 
 

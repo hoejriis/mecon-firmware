@@ -474,7 +474,6 @@ ContactInfo* ContactStore::find(const uint8_t* pub_key, int prefix_len, int* rec
     if (memcmp(e.key, pub_key, n) != 0) continue;
     ContactInfo* c = get(r);
     if (c && memcmp(c->id.pub_key, pub_key, prefix_len) == 0) {
-      if (c->isEmptySlot()) continue;   // an all-zero key is nobody's: its key agreement gives the all-zero secret
       if (rec_out) *rec_out = r;
       return c;
     }

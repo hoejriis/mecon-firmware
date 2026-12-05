@@ -103,7 +103,8 @@ inline const Entry* entries(size_t& count) {
     {"gps fix_stats",          M_EXACT,   ROLE_COMPANION | ROLE_REPEATER, C_READ,        0,            Posture::W_NONE,      nullptr,                      nullptr,                                            nullptr},
     {"gps guard",              M_EXACT,   ROLE_COMPANION | ROLE_REPEATER, C_READ,        0,            Posture::W_NONE,      nullptr,                      nullptr,                                            nullptr},
     {"gps fence",              M_EXACT,   ROLE_COMPANION | ROLE_REPEATER, C_READ,        0,            Posture::W_NONE,      nullptr,                      nullptr,                                            nullptr},
-    {"gps diag",               M_EXACT,   ROLE_COMPANION | ROLE_REPEATER, C_READ,        0,            Posture::W_NONE,      nullptr,                      nullptr,                                            nullptr},
+    // `gps diag` stays a write, as before 1.19.0: the gps.get contract leaves its field null for a caller limited to reads
+    {"gps diag",               M_EXACT,   ROLE_COMPANION | ROLE_REPEATER, C_WRITE,        0,            Posture::W_NONE,      nullptr,                      nullptr,                                            nullptr},
     {"gps once",               M_PREFIX,  ROLE_COMPANION | ROLE_REPEATER, C_WRITE,       0,            Posture::W_NONE,      nullptr,                      nullptr,                                            nullptr},
     {"gps on",                 M_EXACT,   ROLE_COMPANION | ROLE_REPEATER, C_WRITE,       0,            Posture::W_NONE,      nullptr,                      nullptr,                                            nullptr},
     {"gps off",                M_EXACT,   ROLE_COMPANION | ROLE_REPEATER, C_WRITE,       0,            Posture::W_NONE,      nullptr,                      nullptr,                                            nullptr},

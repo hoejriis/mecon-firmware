@@ -316,7 +316,7 @@ TEST(Registry, Upstream119CommandsAreClassified) {
   for (uint8_t role : roles) {
     struct { const char* line; uint8_t cls; } gps[] = {
       {"gps", C_READ}, {"gps period", C_READ}, {"gps firstfix", C_READ}, {"gps fix_stats", C_READ}, {"gps guard", C_READ},
-      {"gps fence", C_READ}, {"gps diag", C_READ},
+      {"gps fence", C_READ}, {"gps diag", C_WRITE},   // as before: the gps.get contract
       {"gps fix", C_PRIVATE}, {"gps ref", C_PRIVATE},   // a position
       {"gps on", C_WRITE}, {"gps off", C_WRITE}, {"gps once", C_WRITE}, {"gps once -s", C_WRITE}, {"gps period 5m", C_WRITE},
       {"gps firstfix 300", C_WRITE}, {"gps sync", C_WRITE}, {"gps guard on", C_WRITE}, {"gps guard off", C_WRITE},

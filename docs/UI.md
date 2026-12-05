@@ -101,7 +101,7 @@ These are the same stock pages as on any MeshCore `ui-new` build; they are captu
 |                     |
 |                     |
 |                     |
-|                     |
+|  No recent adverts  |
 |                     |
 |                     |
 |                     |
