@@ -430,11 +430,29 @@ on trial: the loader's logic answers whether the floor may rise now, and answers
 confirmed, or when nothing is armed.
 
 When the running image ends an apply that was never confirmed (halted, reverted, refused, corrupt, or being cleared,
-which cannot show whether a confirm came first), the floor is held for the rest of that boot: the answer is no even
-though the erased record would otherwise read like a USB install. The floor rises only after the confirm of an image
-the loader applied, or for a USB install with no loader record at all. A record being cleared after a confirm had its
-floor raised before the cleared mark was written. The hold lasts until the next reset; at later boots the erased record
-answers as a USB install does.
+which cannot show whether a confirm came first), the erased record it leaves would read like a USB install. So the floor
+is held, across resets, for the image left running:
+- **The hold.** Before it writes anything to the record, the running image appends a hold slot to the floor page (UPDATES
+  section 4): {magic, a tag naming the image, CRC-32}. The tag is the first 8 bytes of the SHA-256 of the running image
+  as it lies in flash, which the image computes itself, and only when a hold is on or is to be written. Until the hold
+  reads back, the record is left as it is and holds the floor itself, so a power cut never leaves an erased record
+  without a hold. An image that cannot hash itself writes no hold and leaves the record.
+- **While it lasts.** The floor does not rise while the image the hold names runs, at any boot. That boot also keeps the
+  one-boot hold it had before (the answer is no for the rest of the boot that cleared).
+- **What ends it.** A confirm on the loader path appends a release slot (the new image confirms, then releases, then
+  raises its floor). A USB install ends it too: a running image the hold does not name came by USB, since any image the
+  loader applies either confirms, which releases, or ends unconfirmed, which holds again in its own name. Its first
+  raise appends the release. A USB install of the very image held keeps the hold, as that image was still never confirmed.
+- **Torn.** A hold or release torn by a power cut is a slot that does not check, so the page reads fail-closed as it did
+  before: no install passes, and the floor is held, never released.
+- **Room.** A hold never erases the floor page, since an erase loses the floor for a moment and a hold would then keep it
+  lost. Raises and releases leave two erased slots (they compact the page otherwise), so a hold always has room, and so
+  does a second image's hold after it. A further hold over a full page is refused, and the record stays, holding the
+  floor, until a USB install.
+
+A record being cleared after a confirm had its floor raised before the cleared mark was written. Its clear holds the
+confirmed image again, which changes nothing until the next confirm or USB install, since the floor is already at that
+image's version. The floor rises only after the confirm of an image the loader applied, or for a USB install.
 
 **Ending an apply.** The running image ends an apply after a confirm, a revert, a refusal, a halt, or over a corrupt
 record; never during a trial, which ends by confirm or revert. In this order:
@@ -478,7 +496,14 @@ raised. A torn erase of the record when an apply that was confirmed, reverted, r
 page as it read after each earlier write, with or without the cleared mark, or with its words kept, erased, random,
 zero or turned into other fields' valid values, with the stage left as cleared or overwritten by an unrelated image,
 never writes main again, never stays in DFU, never runs the old image on trial, retries at most 3 times, and ends with
-the record erased before the stage is written again.
+the record erased before the stage is written again. The floor hold: a power cut before, during or after every write
+and erase of an apply's end, a re-apply and a confirm, the hold, the release and the floor page's own raises and
+compactions, and the same torn-word values at every word of each floor-page write, with the floor page near empty or
+near full, never lets the floor rise to an image the loader path did not confirm. The hold survives every reset until a
+confirm or a USB install of another image, a torn hold or release reads as held, and a torn erase of the floor page (the
+torn-erase patterns above) brings a hold back at worst, never ends one early.
 **Not yet shown:** a QSPI stage writer, the loader as a program (including what it does on a halt), the relinked layout,
-and any of it on a board. Whether a torn word or a torn erase reads the same every time is a bench measurement still to
+the running image hashing itself for the hold's tag, and any of it on a board. A torn write of the floor page, a hold
+or release included, leaves the page unreadable with no way back in the firmware: every install is refused from then on,
+as for a torn floor slot today. Whether a torn word or a torn erase reads the same every time is a bench measurement still to
 make: the design assumes that a page which reads erased once stays erased.
