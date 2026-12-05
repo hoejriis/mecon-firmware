@@ -34,6 +34,7 @@ The other pages describe the finished product. This page says what you can get t
 
 Other limits:
 
+- On main, not yet released: the Wio-E5 mini (STM32WLE5) Companion has no release build for now. Built on MeshCore 1.19.0 its image is larger than the board's 224 KB app area, and which builds each board gets is still to be decided. No command was removed to make it fit.
 - On main, not yet released: the firmware is built on upstream MeshCore 1.19.0 (before, 1.18.0), with upstream's fixes and its new commands ([CLI reference](CLI_REFERENCE.md)). It has not run on a board.
 - On main, not yet released: nRF52 builds compute signatures on the 8 KB worker task instead of the loop task. It has not run on a board.
 - Heltec V3 with a TLS broker session: since v0.3.21 the heap-floor check allows for the session's own input buffer, so `heap_low` no longer reads set only because of it. The fix has not run on a board.

@@ -72,4 +72,6 @@ WioTrackerL1_room_server                 647168      51200
 LilyGo_TLora_V2_1_1_6_companion_radio_ble           1539072      82944
 # The STM32WLE5 Companion: 229376 B is the board's whole app area (board_upload.maximum_size), so its budget is the
 # area itself rather than use + 4 KB. Measured 226272 B on 2026-10-30.
-wio-e5-mini_companion_radio_usb          229376      20480
+# Parked, not built for release (MeshCore 1.19.0 makes it 6,868 B larger than the app area), pending the decision on which
+# builds each board gets; the row is kept for when it returns.
+# wio-e5-mini_companion_radio_usb          229376      20480
