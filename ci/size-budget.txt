@@ -41,29 +41,32 @@
 # to that flash use rounded up to a whole KB.
 # After merging main's report.now change with cli.run: measured by the target-boards workflow on the merge, nine rows were
 # 340 to 988 B over (both changes' growth together); each was raised to the measured use rounded up to a whole KB.
+# Upstream MeshCore 1.19.0 merged in (its GPS rework, shared UI code, new commands and fixes): measured by the target-boards
+# workflow on the merge, the rows it put over were raised to the measured use rounded up to a whole KB. The Wio Tracker L1 USB
+# Companion (23,840 B over its part) and the STM32WLE5 Companion (6,612 B over its app area) no longer fit and are unchanged.
 # environment                             flash        ram
-Heltec_v3_companion_radio_ble           1459200     122880
-Heltec_v3_companion_radio_standalone     1849344     141312
+Heltec_v3_companion_radio_ble           1471488     122880
+Heltec_v3_companion_radio_standalone     1862656     141312
 Heltec_v3_companion_radio_usb            717824      41984
-Heltec_v3_companion_radio_wifi          1443840     118784
-Heltec_v3_repeater                       1606656     82944
-Heltec_v3_room_server                    1595392     87040
-heltec_v4_companion_radio_ble           1449984     122880
-heltec_v4_companion_radio_standalone     1837056     140288
-heltec_v4_companion_radio_usb            703488      41984
-heltec_v4_companion_radio_wifi          1432576     118784
-heltec_v4_repeater                       1594368     82944
-heltec_v4_room_server                    1583104     87040
-t1000e_companion_radio_ble               618496      168960
-t1000e_companion_radio_usb               611328      164864
-t1000e_repeater                          558080      43008
-t1000e_room_server                       545792      49152
+Heltec_v3_companion_radio_wifi          1454080     118784
+Heltec_v3_repeater                       1617920     82944
+Heltec_v3_room_server                    1607680     87040
+heltec_v4_companion_radio_ble           1498112     122880
+heltec_v4_companion_radio_standalone     1850368     140288
+heltec_v4_companion_radio_usb            715776      41984
+heltec_v4_companion_radio_wifi          1442816     118784
+heltec_v4_repeater                       1605632     82944
+heltec_v4_room_server                    1595392     87040
+t1000e_companion_radio_ble               645120      168960
+t1000e_companion_radio_usb               637952      164864
+t1000e_repeater                          575488      43008
+t1000e_room_server                       559104      49152
 WioTrackerL1_companion_radio_ble         704512      95232
 WioTrackerL1_companion_radio_usb         704512      91136
-WioTrackerL1_repeater                    641024      46080
-WioTrackerL1_room_server                 627712      51200
+WioTrackerL1_repeater                    662528      46080
+WioTrackerL1_room_server                 647168      51200
 # NimBLE twins (Issue #68, docs/NIMBLE_EVALUATION.md) and the LilyGo T-LoRa Bluedroid build they are compared with.
-LilyGo_TLora_V2_1_1_6_companion_radio_ble           1522688      82944
+LilyGo_TLora_V2_1_1_6_companion_radio_ble           1539072      82944
 # The STM32WLE5 Companion: 229376 B is the board's whole app area (board_upload.maximum_size), so its budget is the
 # area itself rather than use + 4 KB. Measured 226272 B on 2026-10-30.
 wio-e5-mini_companion_radio_usb          229376      20480
