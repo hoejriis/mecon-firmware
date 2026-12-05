@@ -46,8 +46,9 @@
 # 655,296 B flash, 94,660 B RAM with it, 53,312 B under the part's 708,608 B. Its row is set to that use rounded up to a whole KB.
 # The floor page reads the apply loader's hold and release slots in every nRF52 build (src/helpers/updates/UpdFloorPage.h), so a
 # board taken back by USB to a build without the loader still reads a page one with it wrote: measured by the target-boards
-# workflow, flash +176 to +192 B on the nRF52 rows, RAM unchanged. The rows it put over (with the Wio BLE Companion's -O2 row
-# above, which it crossed by the same growth) were raised to the measured use rounded up to a whole KB.
+# workflow on the merge with main, flash +160 to +208 B on the eight nRF52 rows, RAM unchanged. The rows it put over on the first
+# measurement (the Wio Tracker L1 USB Companion, Repeater and Room server, and the T1000-E USB Companion) were raised to that use
+# rounded up to a whole KB; the Wio BLE Companion's -O2 row had room.
 # environment                             flash        ram
 Heltec_v3_companion_radio_ble           1459200     122880
 Heltec_v3_companion_radio_standalone     1849344     141312
@@ -65,7 +66,7 @@ t1000e_companion_radio_ble               618496      168960
 t1000e_companion_radio_usb               612352      164864
 t1000e_repeater                          558080      43008
 t1000e_room_server                       545792      49152
-WioTrackerL1_companion_radio_ble         656384      95232
+WioTrackerL1_companion_radio_ble         655360      95232
 WioTrackerL1_companion_radio_usb         705536      91136
 WioTrackerL1_repeater                    642048      46080
 WioTrackerL1_room_server                 628736      51200
