@@ -489,7 +489,7 @@ def test_a_report_now_with_room_goes_at_once_with_its_seq(ether, nodes, kind):
 def test_a_report_now_with_room_answers_the_seq_the_report_carries(ether, nodes, kind):
     d, m = enrolled(nodes, ether, kind, "rs" + kind[:2] + "q")   # the 10 % band: a minute after a boot there is room
     time.sleep(6)
-    r = d.i.request("report.now", {"fields": ["health"], "to": radio_key(m)})
+    r = d.send(wrap(d.node_key, "report.now", {"fields": ["health"], "to": radio_key(m)}, job=1))   # enrolled: signed
     assert r["status"] == "ok" and r["result"]["duty_held"] is False, "with room it goes at once, not held: %s" % r
     assert "seq" in r["result"], "a report that went is numbered in the answer, so the caller can match it: %s" % r
     got = next_report(m, after=r)
@@ -587,8 +587,8 @@ def test_a_companion_standing_report_on_another_channel_never_goes_on_the_air(et
     assert d.i.request("channel.put", {"slot": 2, "name": "other", "secret": OTHER.hex()})["status"] == "ok"
     assert d.i.request("mgmt.channel.bind", {"slot": 1})["status"] == "ok"
     assert d.provision()["status"] == "ok"
-    for sid, slot in (("bound", 1), ("other", 2)):
-        r = d.i.request("standing.put", {"id": sid, "fields": ["health"], "every_s": 900, "slot": slot})
+    for job, (sid, slot) in enumerate((("bound", 1), ("other", 2)), start=1):   # enrolled: signed
+        r = d.send(wrap(d.node_key, "standing.put", {"id": sid, "fields": ["health"], "every_s": 900, "slot": slot}, job=job))
         assert r["status"] == "ok", r
     end = time.time() + 60
     runs = {}
