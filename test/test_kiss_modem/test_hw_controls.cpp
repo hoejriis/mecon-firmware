@@ -136,6 +136,9 @@ protected:
   KissHwControlTest() : modem(serial, identity, rng, radio, board, sensors) {
     g_mock_millis = 1000;
     modem.begin();
+    // This firmware's modem refuses to transmit on an unknown channel (the duty-cycle rule, docs/UPSTREAM_DELTA.md): a band
+    // with no floor, so these tests are about their own subject, as in test_tx_backpressure.cpp.
+    modem.setChannel(915.0f, 250.0f);
   }
 
   std::vector<std::vector<uint8_t>> hw(const std::vector<uint8_t>& payload) {

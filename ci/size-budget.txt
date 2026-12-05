@@ -46,11 +46,14 @@
 # 655,296 B flash, 94,660 B RAM with it, 53,312 B under the part's 708,608 B. Its row is set to that use rounded up to a whole KB.
 # Upstream MeshCore 1.19.0 merged in (its GPS rework, shared UI code, new commands and fixes): measured by the target-boards
 # workflow on the merge, the rows it put over were raised to the measured use rounded up to a whole KB. The Wio Tracker L1 USB
-# Companion (23,840 B over its part) and the STM32WLE5 Companion (6,612 B over its app area) no longer fit and are unchanged.
+# Companion (23,840 B over its part, at the platform's -Ofast) and the STM32WLE5 Companion (6,612 B over its app area) did not fit.
+# The Wio Tracker L1 USB Companion now compiles its project sources at -O2, as the BLE one does: measured 673,768 B (its row
+# stays). After main's -O2 change merged in, two more rows were raised to the measured use rounded up to a whole KB: Heltec
+# V3 USB Companion 728,708 B, Wio Tracker L1 BLE Companion 681,896 B. The STM32WLE5 Companion is parked (below).
 # environment                             flash        ram
 Heltec_v3_companion_radio_ble           1471488     122880
 Heltec_v3_companion_radio_standalone     1862656     141312
-Heltec_v3_companion_radio_usb            717824      41984
+Heltec_v3_companion_radio_usb            729088      41984
 Heltec_v3_companion_radio_wifi          1454080     118784
 Heltec_v3_repeater                       1617920     82944
 Heltec_v3_room_server                    1607680     87040
@@ -64,7 +67,7 @@ t1000e_companion_radio_ble               645120      168960
 t1000e_companion_radio_usb               637952      164864
 t1000e_repeater                          575488      43008
 t1000e_room_server                       559104      49152
-WioTrackerL1_companion_radio_ble         655360      95232
+WioTrackerL1_companion_radio_ble         681984      95232
 WioTrackerL1_companion_radio_usb         704512      91136
 WioTrackerL1_repeater                    662528      46080
 WioTrackerL1_room_server                 647168      51200

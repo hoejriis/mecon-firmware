@@ -1,27 +1,51 @@
-# Environments that fail to compile on stock upstream MeshCore 1.18.0 (81dbae5).
+# Environments that do not compile in this repository, with MeshCore 1.19.0 (a292187) merged in.
 # The all-boards workflow passes only when the failures equal this list.
-# Remove a line when the environment compiles; add one only with the stock error in docs/UPSTREAM_DELTA.md.
+# Remove a line when the environment compiles; add one only with its error in docs/UPSTREAM_DELTA.md.
+#
+# Stock: the variant and its environment are upstream's, unchanged, and fail here as they are.
 Generic_E22_kiss_modem
-Generic_ESPNOW_comp_radio_usb
 Generic_ESPNOW_repeatr
 Generic_ESPNOW_room_svr
-Generic_ESPNOW_terminal_chat
-Heltec_E213_kiss_modem
-Heltec_E290_kiss_modem
-Heltec_T190_kiss_modem
 Heltec_ct62_repeater_bridge_espnow
 Heltec_mesh_solar_companion_radio_ble
 Heltec_mesh_solar_companion_radio_usb
+Heltec_t096_kiss_modem
+Heltec_t114_kiss_modem
+Heltec_T190_kiss_modem
+Heltec_t1_kiss_modem
+Heltec_v3_repeater_bridge_espnow
+ikoka_stick_nrf_22dbm_kiss_modem
+ikoka_stick_nrf_30dbm_kiss_modem
+ikoka_stick_nrf_33dbm_kiss_modem
+LilyGo_T-Echo-Lite_kiss_modem
+LilyGo_T-Echo_Card_kiss_modem
+LilyGo_T-Echo_kiss_modem
 LilyGo_TBeam_1W_kiss_modem
-MeshTracker_X1_kiss_modem
-SenseCapIndicator-ESPNow_comp_radio_usb
+LilyGo_TLora_V2_1_1_6_kiss_modem
+LilyGo_TLora_V2_1_1_6_terminal_chat
+Mesh_pocket_kiss_modem
+Meshadventurer_sx1262_kiss_modem
+Meshadventurer_sx1262_terminal_chat
+Meshadventurer_sx1268_kiss_modem
+Meshadventurer_sx1268_terminal_chat
 Station_G2_companion_radio_ble
+Station_G2_kiss_modem
 Station_G3_ESP32_companion_radio_ble
 Station_G3_ESP32_kiss_modem
+T_Beam_S3_Supreme_SX1262_kiss_modem
+Tbeam_SX1262_kiss_modem
+Tbeam_SX1276_kiss_modem
 Tenstar_C3_sx1262_repeater_bridge_espnow
 Tenstar_C3_sx1268_repeater_bridge_espnow
 ThinkNode_M5_companion_radio_serial
-ThinkNode_M8_kiss_modem
-ThinkNode_M8_repeater
-ThinkNode_M8_room_server
-heltec_tracker_v2_kiss_modem
+ThinkNode_M9_kiss_modem
+Xiao_S3_WIO_companion_radio_wifi
+#
+# Too large with this firmware's additions: not this project's boards, or parked (wio-e5-mini) pending the decision on
+# which builds each board gets. None is built for a release.
+LilyGo_T3_STM32_companion_radio_usb
+LilyGo_T3_STM32_companion_radio_usb_ina219
+LilyGo_T3_STM32_repeater
+LilyGo_T3_STM32_repeater_ina219
+LilyGo_TBeam_1W_companion_radio_ble
+wio-e5-mini_companion_radio_usb

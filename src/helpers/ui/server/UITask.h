@@ -4,6 +4,8 @@
 #include <helpers/CommonCLI.h>
 #include <helpers/ui/FrontPage.h>
 
+#define MECON_UI_FRONT_PAGE 1   // this screen has the Repeater's front page (setFrontFill); a board's own screen may not
+
 // Fills the front page's state from the mesh and the network (main.cpp knows them; broker is a buffer for its name).
 typedef void (*FrontFill)(FrontPage::State& st, char* broker, size_t cap);
 
