@@ -1,6 +1,7 @@
 """The device interface over LoRa, point to point (docs/contract/LORA_MANAGEMENT.md), on the simulated Companion, Repeater and
 Room server. A second Companion is the manager's radio: rf.request sends the signed bytes and the rf stream brings the reply back,
 so both ends run the real firmware over the simulated channel."""
+import hashlib
 import json
 import sys
 import os
@@ -483,6 +484,19 @@ def test_a_report_now_with_room_goes_at_once_with_its_seq(ether, nodes, kind):
     assert radio["report_now_expired"] == 0, "the radio stream counts held report.now requests dropped unsent: %s" % radio
 
 
+@pytest.mark.timescale(10)
+@pytest.mark.parametrize("kind", ["repeater", "companion_standalone"])
+def test_a_report_now_with_room_answers_the_seq_the_report_carries(ether, nodes, kind):
+    d, m = enrolled(nodes, ether, kind, "rs" + kind[:2] + "q")   # the 10 % band: a minute after a boot there is room
+    time.sleep(6)
+    r = d.i.request("report.now", {"fields": ["health"], "to": radio_key(m)})
+    assert r["status"] == "ok" and r["result"]["duty_held"] is False, "with room it goes at once, not held: %s" % r
+    assert "seq" in r["result"], "a report that went is numbered in the answer, so the caller can match it: %s" % r
+    got = next_report(m, after=r)
+    assert got and got["from"] == d.node_key, got
+    assert checked(got, d.node_key)["seq"] == r["result"]["seq"], "the answer's seq is the one on the air"
+
+
 def test_standing_bounds(ether, nodes):
     d = target(nodes, ether, "repeater", "sb")
     key = "ab" * 32
@@ -559,6 +573,33 @@ def test_a_companion_reports_only_on_its_bound_channel(ether, nodes):
     assert (r["status"], r.get("error")) == ("busy", "not-sent"), "slot 0 is Public: %s" % r
     r = d.send(wrap(d.node_key, "report.now", {"fields": ["health"], "slot": 1}, job=2))
     assert r["status"] == "ok", "slot 1 is the bound one: %s" % r
+
+
+OTHER = bytes(range(0x40, 0x50))
+
+
+@pytest.mark.timescale(60)   # a period of 15 minutes in 15 s
+def test_a_companion_standing_report_on_another_channel_never_goes_on_the_air(ether, nodes):
+    # report.now answers not-sent before any send; a standing instruction is stored as asked, and its runs go to the
+    # report sender, which alone keeps a Companion's reports on its bound channel.
+    d, m = on_channel(nodes, ether, "companion_standalone", "cso")
+    assert d.i.request("channel.put", {"slot": 2, "name": "other", "secret": OTHER.hex()})["status"] == "ok"
+    for job, (sid, slot) in enumerate((("bound", 1), ("other", 2)), start=1):
+        r = d.send(wrap(d.node_key, "standing.put", {"id": sid, "fields": ["health"], "every_s": 900, "slot": slot}, job=job))
+        assert r["status"] == "ok", r
+    end = time.time() + 60
+    runs = {}
+    while time.time() < end:
+        runs = {s["id"]: s for s in d.i.request("standing.list")["result"]["instructions"]}
+        if all(s["runs"] + s["failed"] >= 1 for s in runs.values()):
+            break
+        time.sleep(0.5)
+    assert runs["bound"]["runs"] >= 1, "the bound channel's instruction runs: %s" % runs
+    assert runs["other"]["runs"] == 0 and runs["other"]["failed"] >= 1, "the other channel's run is refused: %s" % runs
+    hash_of = lambda key: hashlib.sha256(key).digest()[0]
+    own = [t for t in ether.tx_of("cso") if (t.data[0] >> 2) & 15 == 6 and t.data[1] & 63 == 0]   # its own group datagrams
+    assert [t for t in own if t.data[2] == hash_of(KEY)], "the bound channel's report is on the air (the check sees it)"
+    assert not [t for t in own if t.data[2] == hash_of(OTHER)], "nothing on the other channel"
 
 
 @pytest.mark.timescale(10)   # the first answer after a boot waits for the duty window (docs/SIMULATION.md)
