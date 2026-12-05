@@ -582,10 +582,13 @@ OTHER = bytes(range(0x40, 0x50))
 def test_a_companion_standing_report_on_another_channel_never_goes_on_the_air(ether, nodes):
     # report.now answers not-sent before any send; a standing instruction is stored as asked, and its runs go to the
     # report sender, which alone keeps a Companion's reports on its bound channel.
-    d, m = on_channel(nodes, ether, "companion_standalone", "cso")
+    d = target(nodes, ether, "companion_standalone", "cso")
+    assert d.i.request("channel.put", {"slot": 1, "name": "ops", "secret": KEY.hex()})["status"] == "ok"
     assert d.i.request("channel.put", {"slot": 2, "name": "other", "secret": OTHER.hex()})["status"] == "ok"
-    for job, (sid, slot) in enumerate((("bound", 1), ("other", 2)), start=1):
-        r = d.send(wrap(d.node_key, "standing.put", {"id": sid, "fields": ["health"], "every_s": 900, "slot": slot}, job=job))
+    assert d.i.request("mgmt.channel.bind", {"slot": 1})["status"] == "ok"
+    assert d.provision()["status"] == "ok"
+    for sid, slot in (("bound", 1), ("other", 2)):
+        r = d.i.request("standing.put", {"id": sid, "fields": ["health"], "every_s": 900, "slot": slot})
         assert r["status"] == "ok", r
     end = time.time() + 60
     runs = {}
