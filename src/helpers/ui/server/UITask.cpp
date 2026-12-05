@@ -91,8 +91,26 @@ void UITask::renderHeader(uint8_t pages) {
 
 long UITask::renderCurrScreen() {
   char tmp[80];
-  if (millis() < _started_at + BOOT_SCREEN_MILLIS) { // boot screen: the MECON splash, as on the Companion (docs/UI.md)
+  if (millis() < _started_at + BOOT_SCREEN_MILLIS && _front_fill != nullptr) { // the Repeater: the MECON splash, as on the Companion (docs/UI.md)
     MeconSplash::draw(*_display, UIColor::primary_txt, _firmware_version);
+  } else if (millis() < _started_at + BOOT_SCREEN_MILLIS) { // the Room server and Sensor: the stock boot screen
+    // meshcore logo
+    _display->setColor(UIColor::corp_blue);
+    int logoWidth = 128;
+    _display->drawXbm((_display->width() - logoWidth) / 2, 3, meshcore_logo, logoWidth, 13);
+
+    // meshcore website
+    const char* website = "https://meshcore.io";
+    _display->setColor(UIColor::primary_txt);
+    _display->setTextSize(1);
+    _display->drawTextCentered(_display->width() / 2, 22, website);
+
+    // version info
+    _display->setTextSize(1);
+    _display->drawTextCentered(_display->width() / 2, 35, _version_info);
+
+    // node type
+    _display->drawTextCentered(_display->width() / 2, 48, _role_label);
   } else if (_powering_off_at > 0) {
     // meshcore logo
     _display->setColor(UIColor::corp_blue);

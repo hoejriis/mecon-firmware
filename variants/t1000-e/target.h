@@ -33,7 +33,7 @@ public:
   const char* getSettingValue(int i) const override;
   bool setSettingValue(const char* name, const char* value) override;
   LocationProvider* getLocationProvider() { return _nmea; }
-  bool gpsActive() const { return gps_active; }   // the receiver is powered (start_gps / stop_gps)
+  bool gpsActive() const { return _nmea->isActive(); }   // the receiver is powered now (off, or asleep between periodic fixes, is not)
 };
 
 #ifdef DISPLAY_CLASS
