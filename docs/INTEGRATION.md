@@ -21,6 +21,20 @@ A bridge, such as a browser app relaying USB or BLE to a Backend, forwards envel
 
 A device with no Deployment follows its posture rules, under which a trusted link may change settings. A device joins one Deployment over the USB cable. From then on, a state-changing request needs a manager's signature, whatever path it takes. A TLS broker login is not a signature, and the unsigned cable keeps only reads, reboot and the recovery operations ([caller kinds](contract/AUTHORITY.md#9-caller-kinds)). The Deployment's authority key decides who the managers are. The device persists a replay watermark per manager and signs its results and events ([management authority](contract/AUTHORITY.md)).
 
+### Enrolling over the cable, step by step
+
+The device has no enrolment command beyond `deployment.provision`. Everything a manager sets up first is an ordinary request, sent unsigned over the USB cable while the device holds no Deployment record, so the posture rules let the cable write it.
+
+1. **Open the link.** On a Companion, interface requests go in `0x7F` frames ([framing](contract/DEVICE_INTERFACE.md)), and the device takes them at once: no `APP_START` or `DEVICE_QUERY` is needed first. The Companion's USB reads only `<`-framed Companion frames and drops other bytes, so a plain console line is ignored there. A console line goes in the native `CMD_RUN_CLI_COMMAND` frame, or, once enrolled, signed in `cli.run`. On a Repeater or Room server the requests go on the `mecon> ` console.
+2. **Read the device.** `hello` gives the identity and `device_id_sig`. The Deployment state is not in `hello`: `status.get` carries a `deployment` object once a record exists (`{"state":"corrupt"}` when it cannot be read, absent on a standalone device), and `deployment.get` is the full open read.
+3. **Wi-Fi, where the board has it.** `config.apply` with `wifi.profile.<n>.ssid` and `wifi.profile.<n>.pwd` (and `.priority`), indexes from 0. A build without Wi-Fi lists no `wifi.*` key, and `config.apply` of one is `invalid`.
+4. **Broker profiles.** `config.apply` with the `mqtt.profile.<n>.*` keys: `type`, `host`, `port`, `tls`, `transport`, `path`, `site`, `user`, `pwd`, `priority`. `config.schema` on the device lists the keys its build has. The cable applies these at once; any other caller needs a `confirm` ([operations](contract/OPERATIONS.md)).
+5. **The broker's trust anchor.** `mqtt.profile.anchor` with `{"profile":n}` and the CA as base64 DER (`"ca"`, at most 1,920 characters), or in pieces with `ca_begin`, `ca_add` and `ca_end`, or a certificate `fingerprint`. A manager that holds the anchor as text turns it into these requests; the device takes no other form.
+6. **Provision.** `deployment.provision` with its arguments as one object, `args.deployment` ([provisioning](contract/AUTHORITY.md#61-deploymentprovision)). Its `broker_roles` must name profiles that exist by now, else `bad_broker_roles`, so the profiles come first.
+7. **Check the read-back.** The answer is read back from storage and signed, since the record is committed before the answer is built. The signature covers the whole result object as sent (`id`, the status, `result`, `op` and `job_id`), over the stream name `result` ([signed results](contract/AUTHORITY.md#34-signed-events-and-results)). Strip the trailing `,"usig":"<88 characters>"}`, put the `}` back, and verify against the node key the read-back names. Record its `device_id` and `node_key` together.
+
+From then on the cable is unsigned and keeps only reads, reboot and recovery. Every later change needs a manager's signature.
+
 ## What the firmware does, and what a manager does
 
 | Layer | What it is | Examples |
