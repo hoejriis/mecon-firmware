@@ -16,6 +16,7 @@
 #include <stdio.h>
 #include <string.h>
 #include "BootPresence.h"
+#include "BusyGate.h"
 #include "HangCrumb.h"
 
 #if defined(ESP32)
@@ -183,6 +184,7 @@ inline bool saveFile(FS_T* fs, const char* path, WRITER writer, bool is_new) {
 
 template <typename FS_T, typename WRITER>
 inline bool save(FS_T* fs, const char* path, WRITER writer, bool is_new = false) {
+  BusyGate::FlashScope busy;   // a protective sleep waits for the save (BusyGate.h)
   HangCrumb::InPhase ph(HangCrumb::PH_FLASH);   // a write that never returns is what a watchdog reset then names (HangCrumb.h)
   return saveFile(fs, path, writer, is_new);
 }
