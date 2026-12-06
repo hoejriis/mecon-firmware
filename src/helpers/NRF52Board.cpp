@@ -44,6 +44,15 @@ HangCrumb::Record g_hang_record __attribute__((section(".noinit")));
 // Boots in a row that ended while reading the file systems (BootGuard.h), in the same RAM.
 BootGuard::Record g_boot_guard __attribute__((section(".noinit")));
 
+// A failed assert resets the board, as the core's HardFault_Handler does. newlib's own __assert_func ends in abort(), which
+// spins: LittleFS asserts on damaged metadata, so in the file-system phase (before the watchdog is armed) a board hung there
+// for good, and the boot guard never saw a boot end. With a reset, the guard counts it and recovers (BootGuard.h).
+extern "C" void __assert_func(const char* file, int line, const char* func, const char* expr) {
+  (void)file; (void)line; (void)func; (void)expr;
+  NVIC_SystemReset();
+  while (true) { }
+}
+
 // The hardware watchdog (Issue #641). Without it, a wedged nRF52 never recovered: a Companion held over USB stopped
 // answering even USB control requests and stayed that way until someone reset it by hand. Armed on the first
 // board.loop(), so only a build whose main loop feeds it ever runs it, and fed on every pass. It keeps counting while the
