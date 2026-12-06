@@ -187,6 +187,8 @@ class Companion:
         if f[0] != RESP_SELF_INFO:
             raise CompanionError("app start answered %d" % f[0])
         self.self_info = {"pub_key": bytes(f[4:36])}
+        if len(f) >= 58:   # the radio, as examples/companion_radio/MyMesh.cpp writes it: freq in kHz, bandwidth in Hz
+            self.self_info["freq_khz"], self.self_info["bw_hz"] = struct.unpack_from("<II", f, 48)
         return self.self_info
 
     def open(self):

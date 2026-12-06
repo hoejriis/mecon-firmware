@@ -21,11 +21,13 @@ import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
+sys.path.insert(0, os.path.join(HERE, "bench"))
 import mecon_iface        # noqa: E402
+import radio_guard        # noqa: E402  (tools/bench/radio_guard.py: never on a public preset)
 from mecon_iface_hw import serial_transport   # noqa: E402
 
 TO = "ab" * 32
-TEST_RADIO = "868.3,125,10,5"   # a private 1 % band (36 s an hour): a boot's full window holds a SF10 report for minutes
+TEST_RADIO = radio_guard.TEST_RADIO   # a private 1 % band (36 s an hour): a boot's full window holds a SF10 report for minutes
 results = []
 
 
@@ -61,10 +63,14 @@ def main():
     i, close = set_radio_and_reboot(i, close, port, TEST_RADIO)
     t0 = time.time()
     now = i.request("config.get", {"keys": ["radio"]}).get("result", {}).get("values", {}).get("radio", "")
-    if not same_radio(now, TEST_RADIO):
+    try:
+        if not radio_guard.same_radio(now, TEST_RADIO):
+            raise radio_guard.RadioGuardError("the test radio did not take (%s)" % now)
+        radio_guard.require_private(now)   # the board's own read-back, in whole kHz, before anything is sent
+    except radio_guard.RadioGuardError as e:
         i, close = set_radio_and_reboot(i, close, port, radio)
         close()
-        sys.exit("the test radio did not take (%s): put back, nothing sent" % now)
+        sys.exit("%s: put back, nothing sent" % e)
     try:
         run_checks(i, t0)
     finally:
@@ -74,15 +80,6 @@ def main():
         close()
     print("%d of %d passed" % (sum(results), len(results)))
     return 0 if all(results) else 1
-
-
-def same_radio(a, b):
-    """The device stores the frequency as a float: 868.3 reads back as 868.2999877."""
-    try:
-        x, y = [float(v) for v in a.split(",")], [float(v) for v in b.split(",")]
-    except ValueError:
-        return False
-    return len(x) == len(y) and all(abs(p - q) < 0.001 for p, q in zip(x, y))
 
 
 def set_radio_and_reboot(i, close, port, value):
