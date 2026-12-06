@@ -219,6 +219,14 @@ def test_the_bench_tool_sends_a_flood_scoped_to_an_unknown_region(ether, nodes):
     import subprocess
     tool = os.path.join(os.path.dirname(__file__), "..", "..", "tools", "bench", "scoped_flood.py")
     r = Rig(ether, nodes)
+    # The tool refuses to transmit on or near a public preset (tools/bench/radio_guard.py), so the rig moves to the private
+    # test band first: the Companions at once, the Repeater by a restart.
+    for c in (r.a, r.b):
+        assert c.set_radio(868.3, 125, 10)[0] == 0
+    assert r.cli.command("set radio 868.3,125,10,5").startswith("OK")
+    r.rr.restart()
+    assert ether.wait_for_nodes(["rr"])
+    r.cli = CliClient(r.rr)
     r.a.close()   # the tool opens its own connection to the sender
 
     def run(text):
