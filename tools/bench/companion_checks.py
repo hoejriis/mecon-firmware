@@ -18,6 +18,7 @@ import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import meshcore_companion as mc  # noqa: E402
+import radio_guard  # noqa: E402
 
 # ---- 1. delegated receive identities (docs/contract/AUTHORITY.md section 10b) --------------------------------------------
 
@@ -285,6 +286,13 @@ def main(argv=None):
             raise
         print("FAIL %s" % a.cmd)
         print("  could not open the Companion over BLE: %s" % e)
+        return 2
+    try:   # every command here transmits: never on a public preset
+        radio_guard.require_private_self_info(c.self_info)
+    except radio_guard.RadioGuardError as e:
+        t.close()
+        print("FAIL %s" % a.cmd)
+        print("  %s" % e)
         return 2
     try:
         if a.cmd == "delegates":

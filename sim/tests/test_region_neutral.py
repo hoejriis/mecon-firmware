@@ -219,6 +219,25 @@ def test_the_bench_tool_sends_a_flood_scoped_to_an_unknown_region(ether, nodes):
     import subprocess
     tool = os.path.join(os.path.dirname(__file__), "..", "..", "tools", "bench", "scoped_flood.py")
     r = Rig(ether, nodes)
+    # The tool refuses to transmit on or near a public preset (tools/bench/radio_guard.py), so the rig moves to the private
+    # test band first. Every node restarts on it: a boot seeds the airtime window at the band's limit, and a window seeded
+    # at the preset's 10 % would hold a 1 % band shut for most of an hour. Ten minutes then give each node about 6 s of
+    # airtime, room for its boot advert and the messages below.
+    for c in (r.a, r.b):
+        c.set_radio(868.3, 125, 10)
+    assert r.cli.command("set radio 868.3,125,10,5").startswith("OK")
+    r.a.close()
+    r.b.close()
+    for n in (r.ca, r.cb, r.rr):
+        n.restart()
+    assert ether.wait_for_nodes(["ca", "cb", "rr"])
+    r.a, r.b = CompanionClient(r.ca), CompanionClient(r.cb)
+    for c in (r.a, r.b):
+        c.device_query()
+        c.app_start()
+        assert c.set_channel(1, "simchan", SECRET)[0] == 0
+    r.cli = CliClient(r.rr)
+    assert ether.wait_until_us(ether.now_us() + 600e6, timeout=120)
     r.a.close()   # the tool opens its own connection to the sender
 
     def run(text):

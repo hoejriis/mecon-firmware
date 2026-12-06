@@ -25,10 +25,12 @@ import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from serial_cli import Link  # noqa: E402
+import radio_guard  # noqa: E402
 
 CMD_SEND_CHANNEL_TXT_MSG = 3
 CMD_SET_FLOOD_SCOPE_KEY = 54
 RESP_CODE_OK, RESP_CODE_ERR, RESP_CODE_SENT = 0, 1, 6
+CMD_APP_START, RESP_CODE_SELF_INFO = 1, 5
 
 
 def scope_key(region):
@@ -75,6 +77,13 @@ def main():
     if a.channel <= 0:
         ap.error("--channel must be a private channel slot, not 0")
     link = Link(a.port, a.baud, a.tcp, a.dtr)
+    f = request(link, bytes([CMD_APP_START, 3]) + bytes(6) + b"scoped", a.timeout)   # SELF_INFO carries the radio
+    try:
+        radio_guard.require_private_khz(struct.unpack_from("<I", f, 48)[0] if f and f[0] == RESP_CODE_SELF_INFO
+                                        and len(f) >= 52 else None)
+    except radio_guard.RadioGuardError as e:
+        print("not sent: %s" % e)
+        return 1
     f = request(link, bytes([CMD_SET_FLOOD_SCOPE_KEY, 0]) + scope_key(a.region), a.timeout)
     if not f or f[0] != RESP_CODE_OK:
         print("scope not set: %r" % (f,))
