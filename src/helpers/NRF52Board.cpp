@@ -34,12 +34,24 @@ void NRF52Board::begin() {
 
 #include "nrf.h"
 #include "HangCrumb.h"
+#include "BootGuard.h"
 #include "Uptime.h"
 
 // What the loop was doing when it stopped (HangCrumb.h): in RAM the C runtime leaves alone, so a watchdog reset keeps it. The
 // .noinit output section is placed after .bss in boards/*.ld, outside the range Reset_Handler zeroes and the range it copies
 // initial values into.
 HangCrumb::Record g_hang_record __attribute__((section(".noinit")));
+// Boots in a row that ended while reading the file systems (BootGuard.h), in the same RAM.
+BootGuard::Record g_boot_guard __attribute__((section(".noinit")));
+
+// A failed assert resets the board, as the core's HardFault_Handler does. newlib's own __assert_func ends in abort(), which
+// spins: LittleFS asserts on damaged metadata, so in the file-system phase (before the watchdog is armed) a board hung there
+// for good, and the boot guard never saw a boot end. With a reset, the guard counts it and recovers (BootGuard.h).
+extern "C" void __assert_func(const char* file, int line, const char* func, const char* expr) {
+  (void)file; (void)line; (void)func; (void)expr;
+  NVIC_SystemReset();
+  while (true) { }
+}
 
 // The hardware watchdog (Issue #641). Without it, a wedged nRF52 never recovered: a Companion held over USB stopped
 // answering even USB control requests and stayed that way until someone reset it by hand. Armed on the first
