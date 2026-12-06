@@ -1,4 +1,5 @@
 #include <Arduino.h>   // needed for PlatformIO
+#include <helpers/BootGuard.h>
 #include <helpers/BootTimes.h>
 #include <helpers/BootTrace.h>
 #include <helpers/PassBlame.h>
@@ -275,23 +276,44 @@ void setup() {
   fast_rng.begin(radio_driver.getRngSeed());
 
 #if defined(NRF52_PLATFORM) || defined(STM32_PLATFORM)
+  #ifdef MECON_BOOT_GUARD
+  // A damaged file system makes LittleFS assert at the same read every boot (BootGuard.h): after boots in a row that ended
+  // in this phase, format before anything reads.
+    #if defined(QSPIFLASH) || defined(EXTRAFS)
+  const BootGuard::Action fs_guard = BootGuard::begin(true);
+    #else
+  const BootGuard::Action fs_guard = BootGuard::begin(false);
+    #endif
+  #endif
   InternalFS.begin();
+  #ifdef MECON_BOOT_GUARD
+  if (fs_guard == BootGuard::ACT_FORMAT_ALL) InternalFS.format();
+  #endif
   #if defined(QSPIFLASH)
     if (!QSPIFlash.begin()) {
       // debug output might not be available at this point, might be too early. maybe should fall back to InternalFS here?
       MESH_DEBUG_PRINTLN("CustomLFS_QSPIFlash: failed to initialize");
     } else {
       MESH_DEBUG_PRINTLN("CustomLFS_QSPIFlash: initialized successfully");
+    #ifdef MECON_BOOT_GUARD
+      if (fs_guard != BootGuard::ACT_NONE) QSPIFlash.format();
+    #endif
     }
   #else
   #if defined(EXTRAFS)
       ExtraFS.begin();
+    #ifdef MECON_BOOT_GUARD
+      if (fs_guard != BootGuard::ACT_NONE) ExtraFS.format();
+    #endif
   #endif
   #endif
   store.begin();
   mecon::boot::mark(mecon::boot::STORE, millis());
   the_mesh.begin();
   mecon::boot::mark(mecon::boot::MESH, millis());
+  #ifdef MECON_BOOT_GUARD
+  BootGuard::done();   // the file systems read without a reset: the count starts again
+  #endif
 #elif defined(RP2040_PLATFORM)
   LittleFS.begin();
   store.begin();

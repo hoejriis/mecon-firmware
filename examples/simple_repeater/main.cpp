@@ -1,4 +1,5 @@
 #include <Arduino.h>   // needed for PlatformIO
+#include <helpers/BootGuard.h>
 #include <helpers/HeapFloor.h>
 #include <helpers/HeapWatch.h>
 #include <helpers/BatterySleepRun.h>
@@ -207,7 +208,15 @@ void setup() {
 
   FILESYSTEM* fs;
 #if defined(NRF52_PLATFORM) || defined(STM32_PLATFORM)
+#ifdef MECON_BOOT_GUARD
+  // A damaged file system makes LittleFS assert at the same read every boot (BootGuard.h): after boots in a row that ended
+  // in this phase, format before anything reads.
+  const BootGuard::Action fs_guard = BootGuard::begin(false);
+#endif
   InternalFS.begin();
+#ifdef MECON_BOOT_GUARD
+  if (fs_guard == BootGuard::ACT_FORMAT_ALL) InternalFS.format();
+#endif
   fs = &InternalFS;
   IdentityStore store(InternalFS, "");
 #elif defined(ESP32)
@@ -247,6 +256,9 @@ void setup() {
   sensors.begin();
 
   the_mesh.begin(fs);
+#ifdef MECON_BOOT_GUARD
+  BootGuard::done();   // the file system read without a reset: the count starts again
+#endif
 #ifdef ENABLE_MECON_IFACE
   the_mesh.rotationBegin();
   {

@@ -97,6 +97,13 @@
         "uptime_s": {"type": "integer", "minimum": 0}
       }
     },
+    "fs_recovery": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["action", "boots"],
+      "description": "boot event only, nRF52 only, and only after the firmware formatted a file system on its own: boots in a row had ended while reading the file systems (a damaged file system makes the library reset the board at the same read every boot). action is format-extra (the second file system: contacts, channels and advert data) or format-all (the main one as well: identity, settings and the Deployment record, so the device comes back with a new node key and its Deployment record reads corrupt: the provisioned marker outside the file system is kept, as for any lost record); boots is how many boots in a row had ended there. Kept until a power-on reset.",
+      "properties": {"action": {"type": "string", "enum": ["format-extra", "format-all"]}, "boots": {"type": "integer", "minimum": 1}}
+    },
     "heap_low": {
       "type": "boolean",
       "description": "the low-memory state the Companion's display shows (HeapFloor); absent where the build does not check the heap floor"

@@ -103,6 +103,11 @@ Connect by advertised name (`--name`) or BlueZ address (`--address`). Each comma
 These commands transmit.
 
 - Bench channels and bench contacts only. Never a public channel, never a hashtag channel, never an address you do not own.
+- Never a public preset. Every script that transmits (these checks, `scoped_flood.py`, `tools/mecon_reportnow_hw.py`) calls
+  `radio_guard.py` first and refuses to send when the board's frequency is within 150 kHz of a public MeshCore preset, or cannot
+  be read. The guard compares whole kHz: a board stores its frequency as a float, so 869.618 reads back as 869.6179809 and a text
+  match would miss it. Set a private band before such a run (`radio_guard.TEST_RADIO`, 868.3 MHz, 125 kHz, SF10, CR5), and
+  put the board's own setting back after it. `tools/tests/test_radio_guard.py` fails if a transmitting script stops calling it.
 - User pace: one run of one check at a time, and about 5 messages per radio per hour. `ping` alone sends 3 and draws replies from
   every device on the channel; do not repeat it within the hour. Duty cycle is the hard limit.
 - Nothing here sends a firmware image over LoRa.
