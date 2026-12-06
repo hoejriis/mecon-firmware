@@ -67,11 +67,7 @@ inline Action onBoot(Record& r, bool power_on, bool has_extra, Policy policy) {
     r.last_action = ACT_NONE;
     r.last_count = 0;
   }
-  if (r.in_fs) {
-    if (r.count < 255) r.count++;
-  } else {
-    r.count = 0;
-  }
+  if (r.in_fs && r.count < 255) r.count++;   // a boot that left the phase cleared the count in fsDone()
   Action a = ACT_NONE;
   if (policy == POLICY_ALL && r.count >= ALL_AFTER && (r.count - ALL_AFTER) % ALL_AFTER == 0) {
     a = ACT_FORMAT_ALL;   // at 5, 10, 15...: formatting at every boot would wear the flash for nothing
