@@ -31,7 +31,10 @@ permissions:
 
 jobs:
   build:
-    runs-on: ubuntu-latest
+    # The nRF52 envs overflow to the project's self-hosted runners (no keys, the mecon-public label), never for a pull request
+    # from a fork; they use no ESP32 library set, so they share the runner's PlatformIO volume safely (docs/PLATFORM.md).
+    # The repository variable SELF_HOSTED_OVERFLOW set to off keeps every env on GitHub's runners.
+    runs-on: ${{ (startsWith(matrix.env, 't1000e_') || startsWith(matrix.env, 'WioTrackerL1_')) && vars.SELF_HOSTED_OVERFLOW != 'off' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted", "mecon-public", "X64"]') || 'ubuntu-latest' }}
     strategy:
       fail-fast: false
       matrix:
@@ -64,6 +67,7 @@ jobs:
         with:
           python-version: '3.13'
       - uses: actions/cache@v5
+        if: runner.environment == 'github-hosted'   # a self-hosted runner keeps its PlatformIO directory on a volume
         with:
           path: ~/.platformio
           key: pio-6.2.0-${{ matrix.env }}-${{ hashFiles('platformio.ini', 'variants/**/platformio.ini') }}

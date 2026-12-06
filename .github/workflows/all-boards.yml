@@ -51,6 +51,9 @@ jobs:
       - id: plan
         env:
           FORCE_FAIL: ${{ github.event_name == 'workflow_dispatch' && inputs.force_fail }}
+          # Every third shard overflows to the project's self-hosted runners (no keys, the mecon-public label), never for a
+          # pull request from a fork. The repository variable SELF_HOSTED_OVERFLOW set to off keeps every shard on GitHub's runners.
+          SELF_HOSTED_OK: ${{ vars.SELF_HOSTED_OVERFLOW != 'off' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
         run: |
           if [ "$FORCE_FAIL" = "true" ]; then   # the alarm test needs a failure, not a full build: one empty shard
             echo 'shards=[{"id": 0, "envs": ""}]' >> "$GITHUB_OUTPUT"; exit 0
@@ -61,7 +64,8 @@ jobs:
           envs = sorted(s[0][4:] for s in json.load(open('pio-config.json'))
                         if s[0].startswith('env:') and not s[0].startswith(('env:native', 'env:idf5_')))
           n = int(os.environ['SHARDS'])
-          shards = [{'id': i, 'envs': ' '.join(envs[i::n])} for i in range(n)]
+          self_hosted = os.environ.get('SELF_HOSTED_OK') == 'true'
+          shards = [{'id': i, 'envs': ' '.join(envs[i::n]), 'lane': 'self-hosted' if self_hosted and i % 3 == 0 else 'hosted'} for i in range(n)]
           with open(os.environ['GITHUB_OUTPUT'], 'a') as f:
               f.write('shards=' + json.dumps(shards) + '\n')
           print(f'{len(envs)} environments in {n} shards')
@@ -69,7 +73,7 @@ jobs:
 
   build:
     needs: plan
-    runs-on: ubuntu-latest
+    runs-on: ${{ matrix.shard.lane == 'self-hosted' && fromJSON('["self-hosted", "mecon-public", "X64"]') || 'ubuntu-latest' }}
     strategy:
       fail-fast: false
       matrix:
@@ -81,6 +85,7 @@ jobs:
           python-version: '3.13'
       # One runner image starts with 14G free where another has 86G, and a shard's packages alone can take 21G. No env uses these.
       - name: Free disk
+        if: runner.environment == 'github-hosted'   # a self-hosted runner has no sudo and keeps its own disk
         run: |
           df -h /
           sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /opt/hostedtoolcache/CodeQL
