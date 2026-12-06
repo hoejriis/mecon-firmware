@@ -92,8 +92,10 @@ jobs:
     runs-on: ${{ matrix.mutant.lane == 'self-hosted' && fromJSON('["self-hosted", "mecon-public", "X64"]') || 'ubuntu-latest' }}
     # A batch takes 4.5 min typically and 9.7 min at the most (198 batches on main, 2026-10-30). A job that runs
     # three times that long is stuck or has lost its runner: it fails, and on main the alarm says so, rather than
-    # sitting with no result.
-    timeout-minutes: 30
+    # sitting with no result. Batches have grown since: a full run on 2026-12-06 took 11 to 29 min a batch on the hosted
+    # runners (median 17), and five batches of the run before were cut at 30. Hosted gets 45. A self-hosted overflow runner
+    # has 2 CPUs on a shared host, where a batch ran over 27 min that day, so it gets 60.
+    timeout-minutes: ${{ matrix.mutant.lane == 'self-hosted' && 60 || 45 }}
     strategy:
       fail-fast: false
       matrix:
