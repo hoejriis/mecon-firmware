@@ -1,0 +1,31 @@
+name: Floor layout
+
+# Every nRF52 build with a security floor page (MECON_FLOOR_PAGE) must have a linker script whose FLASH region ends at or
+# below that page, with the provisioned marker page above it (ci/floor_layout.py). The linker then fails an image that
+# would grow over either page, so a serial DFU or a recovery UF2 cannot overwrite a board's enrolment or its floor.
+# The check reads only platformio.ini and the linker scripts, so it runs in seconds; its self-test runs first.
+
+on:
+  pull_request:
+    paths: ['platformio.ini', 'variants/**', 'boards/**', 'ci/floor_layout.py', '.github/workflows/floor-layout.yml']
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  floor-layout:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Self-test of the check
+        run: python3 ci/floor_layout.py --self-test
+      - name: Every build with a floor page ends its image below it
+        run: python3 ci/floor_layout.py

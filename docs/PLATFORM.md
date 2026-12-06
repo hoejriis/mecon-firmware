@@ -62,6 +62,18 @@ On ESP-IDF 5.3, Bluedroid against NimBLE for the same build (before the switch):
 
 The size budgets in `ci/size-budget.txt` were seeded from the "after" column (use + 4 KB). Each has since been raised in the PR that needed it, by the same rule, so the file, not this table, is the current budget.
 
+### nRF52 flash layout: the image stays below the floor and marker pages
+
+On the nRF52 builds, the security floor and the provisioned marker each live in their own 4 KB flash page (`MECON_FLOOR_PAGE`, `MECON_MARKER_PAGE`). The linker script's FLASH region ends at or below the floor page, so an image that would grow over either page fails to link instead of being written over them by a serial DFU or a recovery UF2:
+
+| Builds | Linker script | Image region | Floor page | Marker page |
+|---|---|---|---|---|
+| Wio Tracker L1 Repeater, Room server | `boards/nrf52840_s140_v7_floor_eb.ld` | 0x27000–0xEB000 | 0xEB000 | 0xEC000 |
+| Wio Tracker L1 Companion (USB, BLE) | `boards/nrf52840_s140_v7_extrafs.ld` | 0x27000–0xD4000 | 0xEB000 | 0xEC000 |
+| SenseCAP T1000-E, every role | `boards/nrf52840_s140_v7_extrafs_marker.ld` | 0x27000–0xD2000 | 0xD2000 | 0xD3000 |
+
+`ci/floor_layout.py` checks this for every build that defines a floor page, and runs in CI.
+
 ## Heap: rebuilt Arduino IDF libraries (hybrid compile)
 
 The Heltec V3 envs (`esp32s3_idf5_base` in `platformio.ini`) carry a `custom_sdkconfig` and a `custom_component_remove` list. On the first build pioarduino's "hybrid compile" rebuilds the Arduino ESP-IDF libraries for the ESP32-S3 with them, instead of using the prebuilt set.

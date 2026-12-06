@@ -450,7 +450,7 @@ A Repeater's and a Room server's native region tree, the one the console's `regi
 | `region default <name>`, `region default <null>` | `region.default` | `null` for none. A name that does not exist is created by the console and is `not-found` here: put it first. |
 | `region put <name> [parent]` | `region.put` | Exact names, and the checks listed above. |
 | `region remove <name>` | `region.remove` | `busy` `not-empty` or `referenced` where the console would orphan something. |
-| `region allowf <name>`, `region denyf <name>` | `region.flood` | `"flood":"allow"` and `"deny"`; `name` may be `"*"`, which the console cannot do. |
+| `region allowf <name>`, `region denyf <name>` | `region.flood` | `"flood":"allow"` and `"deny"`; `name` may be `"*"`, the wildcard, as on the console (`region allowf *`). |
 | `region save` | none | Excluded: every managed change is saved at once (see above), so there is nothing left to save. The console's `region save` also stamps the discovery modification time and the prefs; no operation does, because a managed change is not an edit the stock discovery reply needs to announce. |
 | `region def <path...>`, `region load` | `region.put` (one call per region) | Excluded as batch editors over the same tree. |
 | Frame 54 `CMD_SET_FLOOD_SCOPE_KEY` | `message.send {scope}` for one send | The stock app's override is the app's own and is not persisted. |
