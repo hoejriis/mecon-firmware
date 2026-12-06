@@ -58,6 +58,9 @@ jobs:
         env:
           FULL: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && github.event.pull_request.draft == false && contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.action != 'labeled' || github.event.label.name == 'full-ci'))) }}
           BEFORE: ${{ github.event.before }}
+          # Every third batch overflows to the project's self-hosted runners (no keys, the mecon-public label), never for a
+          # pull request from a fork. The repository variable SELF_HOSTED_OVERFLOW set to off keeps every batch on GitHub's runners.
+          SELF_HOSTED_OK: ${{ vars.SELF_HOSTED_OVERFLOW != 'off' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
         run: |
           if [ "$FULL" = true ]; then
             echo "mode: full"; python3 sim/mutate_select.py full > mutants.txt
@@ -76,7 +79,7 @@ jobs:
           echo "$(wc -l < mutants.txt) mutants"
           # four to a batch, more once four would need over 240 jobs: the suite grows with every change
           size=$(( ($(wc -l < mutants.txt) + 239) / 240 )); [ "$size" -ge 4 ] || size=4
-          batches=$(jq -R -s -c --argjson size "$size" 'split("\n") | map(select(length > 0)) | [range(0; length; $size) as $i | .[$i:$i+$size] | join(" ")]' mutants.txt)
+          batches=$(jq -R -s -c --argjson size "$size" 'split("\n") | map(select(length > 0)) | [range(0; length; $size) as $i | .[$i:$i+$size] | join(" ")] | to_entries | map({m: .value, lane: (if $self and .key % 3 == 0 then "self-hosted" else "hosted" end)})' --argjson self "$SELF_HOSTED_OK" mutants.txt)
           n=$(echo "$batches" | jq length)
           echo "$n batches of up to $size"
           # fail loudly here (a visible check) rather than let an oversized matrix fail the run with no check at all
@@ -86,7 +89,7 @@ jobs:
   mutant:
     needs: list
     if: needs.list.outputs.mutants != '[]'   # a change that touches no mutant: nothing to run (the check shows skipped)
-    runs-on: ubuntu-latest
+    runs-on: ${{ matrix.mutant.lane == 'self-hosted' && fromJSON('["self-hosted", "mecon-public", "X64"]') || 'ubuntu-latest' }}
     # A batch takes 4.5 min typically and 9.7 min at the most (198 batches on main, 2026-10-30). A job that runs
     # three times that long is stuck or has lost its runner: it fails, and on main the alarm says so, rather than
     # sitting with no result.
@@ -103,6 +106,7 @@ jobs:
         with:
           python-version: '3.13'
       - uses: actions/cache@v5
+        if: runner.environment == 'github-hosted'   # a self-hosted runner keeps its PlatformIO directory on a volume
         with:
           path: ~/.platformio
           key: pio-6.2.0-sim-${{ hashFiles('platformio.ini', 'variants/sim/**') }}
@@ -111,6 +115,10 @@ jobs:
         # A hung Ubuntu mirror once held this step for the job's whole 30 min (#232): bound it, time apt out, retry once.
         timeout-minutes: 8
         run: |
+          # The self-hosted image carries these packages already (and allows sudo only for apt-get): nothing to do there.
+          if command -v mosquitto >/dev/null && command -v openssl >/dev/null && dpkg -s libssl-dev >/dev/null 2>&1; then
+            echo "mosquitto, openssl and libssl-dev are installed"; exit 0
+          fi
           APT="sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30"
           # Only the Ubuntu archive is needed (mosquitto, openssl, libssl-dev). The runner image's third-party lists, among them
           # packages.microsoft.com, can refuse an update (a 403 on 2026-11-27) and fail this step: drop them first.
@@ -133,15 +141,15 @@ jobs:
       - name: PlatformIO packages, with retries
         # Before the first build, so a download outage fails here as infrastructure, not as "does not build" (#258).
         run: python3 tools/pio_fetch.py $(sim/build.sh --envs) native native_kiss_modem
-      - name: Mutants ${{ matrix.mutant }} must all be killed
+      - name: Mutants ${{ matrix.mutant.m }} must all be killed
         run: |
           status=0
-          for m in ${{ matrix.mutant }}; do
+          for m in ${{ matrix.mutant.m }}; do
             sh sim/mutate.sh "$m" || status=1
           done
           exit $status
       - if: always()
-        run: for m in ${{ matrix.mutant }}; do echo "== $m"; tail -15 ".sim-logs/mut_$m.log" 2>/dev/null; done
+        run: for m in ${{ matrix.mutant.m }}; do echo "== $m"; tail -15 ".sim-logs/mut_$m.log" 2>/dev/null; done
 
   alarm:
     # The nightly is the only place the whole set runs, and a merge's spot run is main's verdict on that merge: a failed
