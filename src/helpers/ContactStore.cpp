@@ -505,7 +505,12 @@ int ContactStore::findByHash(const uint8_t* hash, int* out, int max) {
     Idx& e = _idx[r];
     if (!(e.flags & F_USED)) continue;
     if ((e.flags & F_PROV) && e.slot != NOSLOT) syncIndex(e.slot);
-    if (memcmp(e.key, hash, PATH_HASH_SIZE) == 0) out[n++] = r;
+    if (memcmp(e.key, hash, PATH_HASH_SIZE) != 0) continue;
+    if ((e.key[0] | e.key[1] | e.key[2] | e.key[3]) == 0) {   // could be an all-zero key, which is nobody's (as an empty anon slot)
+      ContactInfo* c = get(r);
+      if (c == NULL || c->isEmptySlot()) continue;
+    }
+    out[n++] = r;
   }
   return n;
 }

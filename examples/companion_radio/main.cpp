@@ -15,6 +15,11 @@
   #include <esp_bt.h>   // esp_bt_controller_mem_release, in Wi-Fi mode
 #endif
 
+#if defined(ENABLE_WIFI_INTERFACE) && defined(ENABLE_ESP_MDNS)
+#define HAS_ESP_MDNS
+#include <ESPmDNS.h>
+#endif
+
 // Believe it or not, this std C function is busted on some platforms!
 static uint32_t _atoi(const char* sp) {
   uint32_t n = 0;
@@ -122,14 +127,19 @@ MultiSerialInterface interface_manager;
 #endif
 
 /* GLOBAL OBJECTS */
-#ifdef DISPLAY_CLASS
-  #include "UITask.h"
-  UITask ui_task(&board, &interface_manager);
-#endif
-
 StdRNG fast_rng;
 SimpleMeshTables tables;
 MyMesh the_mesh(radio_driver, fast_rng, rtc_clock, tables, store);
+
+#ifdef DISPLAY_CLASS
+#include <helpers/ui/companion-new/CompanionHost.h>
+// The screen's view of this Companion (src/helpers/ui/companion-new/CompanionHost.h).
+bool CompanionHost::lastRx(uint32_t* ms) { return the_mesh.lastRx(ms); }
+#ifdef ENABLE_CONNMODE
+uint8_t CompanionHost::connectivityMode() { return the_mesh.getConnectivityMode(); }
+bool CompanionHost::requestConnectivityMode(uint8_t want, uint8_t caller) { return the_mesh.requestConnectivityMode(want, caller); }
+#endif
+#endif
 
 #ifdef ENABLE_MQTT
 // The MQTT controller hands each request from the broker here (docs/CLI.md).
@@ -204,6 +214,9 @@ static uint64_t ifaceConnSignature() {
   return sig;
 }
 #endif  // ENABLE_MECON_IFACE
+#if defined(DISPLAY_CLASS) && defined(EINK_REFRESH_LOOP)
+static void loopDuringDisplayRefresh();
+#endif
 
 void setup() {
 #ifdef BATTERY_SLEEP
@@ -362,7 +375,14 @@ void setup() {
 #if defined(NRF52_PLATFORM)
     bluetooth_interface.setPinChosenByUser(the_mesh.getNodePrefs()->ble_pin != 0);   // issue #143: BLE DFU only then
 #endif
-    bluetooth_interface.begin(BLE_NAME_PREFIX, the_mesh.getNodePrefs()->node_name, the_mesh.getBLEPin());
+    // the advertised name: the prefix and the node name, or the custom BLE name in full when one is set (set ble.name)
+    const char* prefix = BLE_NAME_PREFIX;
+    char* ble_name = the_mesh.getNodePrefs()->node_name;
+    if (the_mesh.getNodePrefs()->ble_name[0]) {
+      prefix = "";
+      ble_name = the_mesh.getNodePrefs()->ble_name;
+    }
+    bluetooth_interface.begin(prefix, ble_name, the_mesh.getBLEPin());
 #ifdef ENABLE_MECON_IFACE
     // device.reset bonds: the clear asked for runs here, the stack up and not yet advertising, and is then checked
     if (the_mesh.bondsClearPending()) the_mesh.bondsCleared(bluetooth_interface.clearBonds() && bluetooth_interface.bondCount() == 0);
@@ -443,6 +463,36 @@ void setup() {
   }
 #endif
 
+#ifdef HAS_ESP_MDNS
+  const char* nodeName = the_mesh.getNodeName();
+
+  // "meshcore_" prefix + sanitized node name, capped at 63 chars (max DNS label length)
+  char mdnsName[64];
+  const size_t prefixLen = snprintf(mdnsName, sizeof(mdnsName), "meshcore_");
+  size_t pos = prefixLen;
+  for (size_t i = 0; nodeName[i] != '\0' && pos < sizeof(mdnsName) - 1; ++i) {
+    const char c = nodeName[i];
+    if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+        (c >= '0' && c <= '9') || c == '-' || c == '_') {
+      mdnsName[pos++] = c;
+    }
+  }
+  mdnsName[pos] = '\0';
+
+  if (!MDNS.begin(mdnsName)) {
+    WIFI_DEBUG_PRINTLN("mDNS failed to start!");
+  } else {
+    MDNS.addService("meshcore", "tcp", TCP_PORT);
+    MDNS.addServiceTxt("meshcore", "tcp", "node-name", nodeName);
+    MDNS.addServiceTxt("meshcore", "tcp", "firmware-version", FIRMWARE_VERSION);
+    char protocol[12];
+    snprintf(protocol, sizeof(protocol), "%d", (int)FIRMWARE_VER_CODE);
+    MDNS.addServiceTxt("meshcore", "tcp", "protocol-version", (const char*)protocol);
+    MDNS.addServiceTxt("meshcore", "tcp", "build-date", __DATE__);
+    MDNS.addServiceTxt("meshcore", "tcp", "build-time", __TIME__);
+  }
+#endif
+
 // add hardware serial interface
 #if defined(SERIAL_RX)
   companion_serial.setPins(SERIAL_RX, SERIAL_TX);
@@ -468,23 +518,44 @@ void setup() {
 #endif
 
 #ifdef DISPLAY_CLASS
-  ui_task.begin(disp, &sensors, the_mesh.getNodePrefs());  // still want to pass this in as dependency, as prefs might be moved
+  ui_task.begin(disp, &sensors, the_mesh.getNodePrefs(), &interface_manager, &the_mesh, the_mesh.getBLEPin(), FIRMWARE_VERSION, FIRMWARE_BUILD_DATE);
   the_mesh.setListener(&ui_task);
+#ifdef EINK_REFRESH_LOOP
+  if (disp != NULL) disp->setBusyHook(loopDuringDisplayRefresh);
+#endif
 #endif
 
   board.onBootComplete();
   mecon::boot::mark(mecon::boot::SETUP, millis());
 }
 
-void loop() {
-#ifdef ENABLE_MECON_IFACE
-  passBlame().begin(millis());   // which section of the longest pass took its time (helpers/PassBlame.h)
-#endif
+// Work that must keep running even while the UI is blocked (e.g. by an e-ink refresh).
+// Called from loop() and from the display busy hook, so both always run the same set.
+static void loopCore() {
   { TimeScope ts("mesh"); the_mesh.loop(); }
   heapFloor().loop(millis(), rtc_clock.getCurrentTime());
   heapWatchTick();   // what the heap was doing at its lowest (helpers/HeapWatch.h)
   { TimeScope ts("interfaces"); interface_manager.loop(); }
   { TimeScope ts("sensors"); sensors.loop(); }
+}
+
+#if defined(DISPLAY_CLASS) && defined(EINK_REFRESH_LOOP)
+// Runs from inside the e-ink busy wait, so radio/BLE/sensors keep going during a panel refresh.
+// Must not touch the display: UI listener callbacks only update state and schedule the next frame.
+static void loopDuringDisplayRefresh() {
+  static bool active = false;
+  if (active) return;
+  active = true;
+  loopCore();
+  active = false;
+}
+#endif
+
+void loop() {
+#ifdef ENABLE_MECON_IFACE
+  passBlame().begin(millis());   // which section of the longest pass took its time (helpers/PassBlame.h)
+#endif
+  loopCore();
 #ifdef DISPLAY_CLASS
   { TimeScope ts("screen"); ui_task.loop(); }
 #endif

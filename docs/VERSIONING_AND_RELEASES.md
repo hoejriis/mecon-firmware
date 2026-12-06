@@ -1,6 +1,6 @@
 # Versioning and releases
 
-mecon-firmware is built on upstream MeshCore 1.18.0 (commit `81dbae5`). Each release pins its upstream revision. A build on upstream's moving `dev` branch, or on an unpinned revision, is a development build.
+mecon-firmware is built on upstream MeshCore 1.19.0 (commit `a292187`, tagged `companion-v1.19.0`, `repeater-v1.19.0` and `room-server-v1.19.0` upstream; before that on 1.18.0, commit `81dbae5`). Each release pins its upstream revision. A build on upstream's moving `dev` branch, or on an unpinned revision, is a development build.
 
 ## What a device reports
 
@@ -8,21 +8,22 @@ Clients gate on the interface version and capabilities, never on firmware releas
 
 ## The version string a build reports
 
-One source: the build script `bin/mecon_version.py` (a PlatformIO `pre:` script on every platform base and the simulator base) passes `git describe --tags --match 'v[0-9]*' --dirty` as `-D MECON_VERSION`. `src/helpers/MeconVersion.h` turns it into two strings. The upstream base stays first, so an app that reads the leading `v1.18.0` still does.
+One source: the build script `bin/mecon_version.py` (a PlatformIO `pre:` script on every platform base and the simulator base) passes `git describe --tags --match 'v[0-9]*' --dirty` as `-D MECON_VERSION`. `src/helpers/MeconVersion.h` turns it into two strings. The upstream base stays first, so an app that reads the leading `v1.19.0` still does.
 
 | `git describe` | Full (`ver`, `get mecon.version`) | Short (device-info frame, display) |
 |---|---|---|
-| `v0.1.2` (clean tag build) | `v1.18.0-mecon.0.1.2` | `v1.18.0-mecon.0.1.2` |
-| `v0.1.2-5-gabc1234` (5 commits after the tag) | `v1.18.0-mecon.0.1.2+5.gabc1234` | `v1.18.0-mecon.0.1.2` |
-| `v0.1.2-5-gabc1234-dirty` | `v1.18.0-mecon.0.1.2+5.gabc1234.dirty` | `v1.18.0-mecon.0.1.2` |
-| `v0.1.2-dirty` | `v1.18.0-mecon.0.1.2+dirty` | `v1.18.0-mecon.0.1.2` |
-| `v0.3.14` | `v1.18.0-mecon.0.3.14` | `v1.18.0-m.0.3.14` |
-| `v0.10.0-2-gabc1234` | `v1.18.0-mecon.0.10.0+2.gabc1234` | `v1.18.0-m.0.10.0` |
-| no git or no `v*` tag (source tarball) | `v1.18.0-mecon.unknown` | `v1.18.0-mecon.unk` |
+| `v0.1.2` (clean tag build) | `v1.19.0-mecon.0.1.2` | `v1.19.0-mecon.0.1.2` |
+| `v0.1.2-5-gabc1234` (5 commits after the tag) | `v1.19.0-mecon.0.1.2+5.gabc1234` | `v1.19.0-mecon.0.1.2` |
+| `v0.1.2-5-gabc1234-dirty` | `v1.19.0-mecon.0.1.2+5.gabc1234.dirty` | `v1.19.0-mecon.0.1.2` |
+| `v0.1.2-dirty` | `v1.19.0-mecon.0.1.2+dirty` | `v1.19.0-mecon.0.1.2` |
+| `v0.3.14` | `v1.19.0-mecon.0.3.14` | `v1.19.0-m.0.3.14` |
+| `v0.10.0-2-gabc1234` | `v1.19.0-mecon.0.10.0+2.gabc1234` | `v1.19.0-m.0.10.0` |
+| no git or no `v*` tag (source tarball) | `v1.19.0-mecon.unknown` | `v1.19.0-mecon.unk` |
 
-- The Companion device-info frame has a 20-byte version field (19 characters and the terminator), so it carries the short form. A release tag of the form `v0.1.2` fills it exactly as `v1.18.0-mecon.<tag>`. A longer tag (any two-digit component, from `v0.3.10` on) is written as `v1.18.0-m.<tag>`, so the whole tag still shows. Only a tag over 9 characters is cut at 19. The frame does not grow.
+- The Companion device-info frame has a 20-byte version field (19 characters and the terminator), so it carries the short form. A release tag of the form `v0.1.2` fills it exactly as `v1.19.0-mecon.<tag>`. A longer tag (any two-digit component, from `v0.3.10` on) is written as `v1.19.0-m.<tag>`, so the whole tag still shows. Only a tag over 9 characters is cut at 19. The frame does not grow.
 - `ver` prints the full form on the Companion, Repeater, Room server and Sensor. `get mecon.version` answers `> <full> (describe <git describe>, upstream <base>)`.
 - `FIRMWARE_VER_CODE` (the Companion protocol level) is a separate number and does not change with the version string.
+- A new upstream base changes the leading part and `hello`'s `upstream` (from `v1.18.0` to `v1.19.0` with the first release on 1.19.0); the MECON tag goes on counting. Signed updates order versions by the MECON part alone ([signed updates](contract/UPDATES.md)), so a release on the new base installs over one on the old base like any later tag.
 - A build with `-D FIRMWARE_VERSION=...` overrides only the short form that the Companion app and the screen show. `hello`, the runtime stream and the console still report the described version. Release artifacts take their version from the tag they are built from.
 - A development or dirty build carries `+N.g<hash>` or `+dirty` in the full form, so it cannot be mistaken for a release artifact.
 

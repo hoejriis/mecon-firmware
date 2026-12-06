@@ -24,7 +24,7 @@ mutate signed_logs_on_an_unverified_broker examples/companion_radio/MeconIface.c
 # the screen stream
 TS=sim/tests/test_telemetry_streams.py
 mutate screen_pin_frame_sent src/helpers/iface/ScreenFeed.h '    if (_d->secretDrawn()) { _withheld = "pairing-pin"; return; }' '' $TS::test_a_frame_that_shows_the_pairing_pin_is_withheld
-mutate screen_pin_not_noted examples/companion_radio/ui-new/UITask.cpp '        display.noteSecretDrawn();' '' $TS::test_a_frame_that_shows_the_pairing_pin_is_withheld
+mutate screen_pin_not_noted src/helpers/ui/companion-new/UITask.cpp '      if (show_pin) display.noteSecretDrawn();' '' $TS::test_a_frame_that_shows_the_pairing_pin_is_withheld
 mutate screen_pin_mark_never_clears variants/sim/sim_display.cpp 'void SimDisplay::startFrame(ColorVal) { frameBegun(); ' 'void SimDisplay::startFrame(ColorVal) { ' $TS::test_a_frame_that_shows_the_pairing_pin_is_withheld
 mutate screen_one_part_only src/helpers/iface/ScreenFeed.h 'const bool last = _withheld || _off + n >= _bytes;' 'const bool last = true;' $TS::test_a_screen_frame_arrives_in_parts_and_is_what_the_display_shows
 mutate screen_offset_stuck src/helpers/iface/ScreenFeed.h '    _off += n;' '' $TS::test_a_screen_frame_arrives_in_parts_and_is_what_the_display_shows

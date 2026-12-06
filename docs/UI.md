@@ -10,12 +10,14 @@ What the on-device display shows and how the button drives it, for the Companion
 
 | UI code | Used by | Display | Notes |
 |---|---|---|---|
-| `examples/companion_radio/ui-new` | Companion builds for boards with a 128x64 OLED or TFT, including every Heltec V3 and V4 Companion env (`_usb`, `_ble`, `_wifi`, `_standalone`) | multi-page home screen, message preview, alerts | the UI this document describes in detail |
-| `examples/companion_radio/ui-orig` | older and smaller-screen boards (for example Wio E5 mini, RAK3112, T1000-E, Thinknode M3/M4/M7, Xiao nRF52) | one home screen, message preview, one-line alerts | stock, plus the [screen privacy](#screen-privacy) rules |
-| `examples/companion_radio/ui-tiny` | the T-Echo card | small-display (U8g2) screens with a scrolling status bar; same pages and gestures as `ui-new` minus the Bluetooth-skip, Wi-Fi line and connectivity additions (pages: home, recent, radio, Bluetooth, advert, GPS, sensors, hibernate) | stock, plus the [screen privacy](#screen-privacy) rules |
+| `src/helpers/ui/companion-new` | Companion builds for boards with a 128x64 OLED or TFT, including every Heltec V3 and V4 Companion env (`_usb`, `_ble`, `_wifi`, `_standalone`) | multi-page home screen, message preview, alerts | the UI this document describes in detail |
+| `src/helpers/ui/companion-orig` | older and smaller-screen boards (for example Wio E5 mini, RAK3112, T1000-E, Thinknode M3/M4/M7, Xiao nRF52) | one home screen, message preview, one-line alerts | stock, plus the [screen privacy](#screen-privacy) rules |
+| `src/helpers/ui/companion-tiny` | the T-Echo card | small-display (U8g2) screens with a scrolling status bar; same pages and gestures as `ui-new` minus the Bluetooth-skip, Wi-Fi line and connectivity additions (pages: home, recent, radio, Bluetooth, advert, GPS, sensors, hibernate) | stock, plus the [screen privacy](#screen-privacy) rules |
 | none | Companion builds on boards without a display (`DISPLAY_CLASS` not defined) | nothing | the device is driven by the phone app, USB or the CLI; the button, where there is one, still handles the first-8-seconds rescue |
-| `examples/simple_repeater/UITask.cpp` | Repeater on boards with a display | the [boot splash](#boot-splash), then the [front page](#front-page) and the stock radio page | splash, front page and page dots |
-| `simple_room_server`, `simple_sensor` | Room server, Sensor on boards with a display | boot splash, then node name and radio settings | stock, unchanged |
+| `src/helpers/ui/server` (Repeater) | Repeater on boards with a display | the [boot splash](#boot-splash), then the [front page](#front-page) and the stock radio page | splash, front page and page dots |
+| `src/helpers/ui/server` (Room server, Sensor) | Room server, Sensor on boards with a display | boot splash, then node name and radio settings | stock, unchanged. Since MeshCore 1.19.0 the three roles share this code; only the Repeater gives it the front page |
+
+Below, `ui-new`, `ui-orig` and `ui-tiny` name the three Companion UIs, which MeshCore 1.19.0 moved from `examples/companion_radio/` to `src/helpers/ui/` (`companion-new`, `companion-orig`, `companion-tiny`).
 
 **What this firmware changed:**
 - **In every Companion UI (`ui-new`, `ui-orig`, `ui-tiny`) and every env:** the [screen privacy](#screen-privacy) rules, which apply in both postures.
@@ -99,7 +101,7 @@ These are the same stock pages as on any MeshCore `ui-new` build; they are captu
 |                     |
 |                     |
 |                     |
-|                     |
+|  No recent adverts  |
 |                     |
 |                     |
 |                     |
@@ -627,7 +629,7 @@ The simulated suite checks this: `test_no_secret_is_ever_drawn` sets Wi-Fi and M
 
 ## Repeater, Room server and Sensor
 
-The Room server and Sensor screens are **unchanged from stock**. The Repeater (`examples/simple_repeater/UITask.cpp`) changed:
+The Room server and Sensor screens are **unchanged from stock**. The Repeater (`src/helpers/ui/server/UITask.cpp`, shared with them since MeshCore 1.19.0) changed:
 
 - **changed:** the [boot splash](#boot-splash) for 4 s, the same as the Companion's (the Room server and Sensor keep the stock one: logo, `https://meshcore.io`, version and build date, and `< Room Server >` or `< Sensor >`);
 - **changed:** then two pages under a header with the node name, the battery (drawn only when the board reads a battery voltage, 2.5 V or more) and two page dots. Page 1 is the [front page](#front-page). Page 2 is the stock radio lines, `FREQ: 869.618 SF8` and `BW: 62.50 CR: 5`. Both refresh every second;

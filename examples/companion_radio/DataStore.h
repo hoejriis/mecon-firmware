@@ -4,7 +4,7 @@
 #include <helpers/ContactInfo.h>
 #include <helpers/ChannelDetails.h>
 #include <helpers/ContactStore.h>
-#include "NodePrefs.h"
+#include <helpers/CompanionNodePrefs.h>
 
 #define LEGACY_CONTACT_BYTES 152   // one record of the stock /contacts3 file
 

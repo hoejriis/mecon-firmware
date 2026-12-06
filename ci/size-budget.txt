@@ -55,29 +55,37 @@
 # workflow on the merge with main, flash +160 to +208 B on the eight nRF52 rows, RAM unchanged. The rows it put over on the first
 # measurement (the Wio Tracker L1 USB Companion, Repeater and Room server, and the T1000-E USB Companion) were raised to that use
 # rounded up to a whole KB; the Wio BLE Companion's -O2 row had room.
+# Upstream MeshCore 1.19.0 merged in (its GPS rework, shared UI code, new commands and fixes): measured by the target-boards
+# workflow on the merge, the rows it put over were raised to the measured use rounded up to a whole KB. The Wio Tracker L1 USB
+# Companion (23,840 B over its part, at the platform's -Ofast) and the STM32WLE5 Companion (6,612 B over its app area) did not fit.
+# The Wio Tracker L1 USB Companion now compiles its project sources at -O2, as the BLE one does: measured 673,768 B (its row
+# stays). After main's -O2 change merged in, two more rows were raised to the measured use rounded up to a whole KB: Heltec
+# V3 USB Companion 728,708 B, Wio Tracker L1 BLE Companion 681,896 B. The STM32WLE5 Companion is parked (below).
 # environment                             flash        ram
-Heltec_v3_companion_radio_ble           1459200     122880
-Heltec_v3_companion_radio_standalone     1855488     141312
-Heltec_v3_companion_radio_usb            717824      41984
-Heltec_v3_companion_radio_wifi          1443840     118784
-Heltec_v3_repeater                       1612800     82944
-Heltec_v3_room_server                    1595392     87040
-heltec_v4_companion_radio_ble           1449984     122880
-heltec_v4_companion_radio_standalone     1844224     140288
-heltec_v4_companion_radio_usb            704512      41984
-heltec_v4_companion_radio_wifi          1432576     118784
-heltec_v4_repeater                       1600512     82944
-heltec_v4_room_server                    1583104     87040
-t1000e_companion_radio_ble               618496      168960
-t1000e_companion_radio_usb               612352      164864
-t1000e_repeater                          558080      43008
-t1000e_room_server                       545792      49152
-WioTrackerL1_companion_radio_ble         655360      95232
+Heltec_v3_companion_radio_ble           1471488     122880
+Heltec_v3_companion_radio_standalone    1862656     141312
+Heltec_v3_companion_radio_usb            729088      41984
+Heltec_v3_companion_radio_wifi          1454080     118784
+Heltec_v3_repeater                      1617920      82944
+Heltec_v3_room_server                   1607680      87040
+heltec_v4_companion_radio_ble           1498112     122880
+heltec_v4_companion_radio_standalone    1850368     140288
+heltec_v4_companion_radio_usb            715776      41984
+heltec_v4_companion_radio_wifi          1442816     118784
+heltec_v4_repeater                      1605632      82944
+heltec_v4_room_server                   1595392      87040
+t1000e_companion_radio_ble               645120     168960
+t1000e_companion_radio_usb               637952     164864
+t1000e_repeater                          575488      43008
+t1000e_room_server                       559104      49152
+WioTrackerL1_companion_radio_ble         681984      95232
 WioTrackerL1_companion_radio_usb         705536      91136
-WioTrackerL1_repeater                    642048      46080
-WioTrackerL1_room_server                 628736      51200
+WioTrackerL1_repeater                    662528      46080
+WioTrackerL1_room_server                 647168      51200
 # NimBLE twins (Issue #68, docs/NIMBLE_EVALUATION.md) and the LilyGo T-LoRa Bluedroid build they are compared with.
-LilyGo_TLora_V2_1_1_6_companion_radio_ble           1522688      82944
+LilyGo_TLora_V2_1_1_6_companion_radio_ble           1539072      82944
 # The STM32WLE5 Companion: 229376 B is the board's whole app area (board_upload.maximum_size), so its budget is the
 # area itself rather than use + 4 KB. Measured 226272 B on 2026-10-30.
-wio-e5-mini_companion_radio_usb          229376      20480
+# Parked, not built for release (MeshCore 1.19.0 makes it 6,868 B larger than the app area), pending the decision on which
+# builds each board gets; the row is kept for when it returns.
+# wio-e5-mini_companion_radio_usb          229376      20480

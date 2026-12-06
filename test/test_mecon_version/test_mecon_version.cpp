@@ -76,8 +76,8 @@ TEST(MeconVersion, FullFormIsAlwaysTerminatedInASmallBuffer) {
 }
 
 TEST(MeconVersion, RunningBuildStartsWithTheUpstreamBase) {
-  EXPECT_EQ(strncmp(mecon::versionFull(), "v1.18.0-mecon.", 14), 0);
-  EXPECT_EQ(strncmp(mecon::versionShort(), "v1.18.0-mecon.", 14), 0);
+  EXPECT_EQ(strncmp(mecon::versionFull(), "v1.19.0-mecon.", 14), 0);
+  EXPECT_EQ(strncmp(mecon::versionShort(), "v1.19.0-mecon.", 14), 0);
 }
 
 }  // namespace

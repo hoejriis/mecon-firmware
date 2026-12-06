@@ -19,7 +19,7 @@ mutate heap_floor_value_not_reported src/helpers/cli/MeconCli.h "(unsigned long)
 mutate heap_floor_marker_dropped src/helpers/connmode/ConnStatus.h "  if (!s.heap_low) return;" "  return;" unit:test_heap_floor
 mutate heap_floor_marker_dropped_sim src/helpers/connmode/ConnStatus.h "  if (!s.heap_low) return;" "  return;" sim/tests/test_heap_floor.py::test_the_marker_is_on_the_home_status_line_only_while_low
 mutate heap_floor_marker_overflows_the_line src/helpers/connmode/ConnStatus.h "if (len + 1 + (sizeof(MARK) - 1) <= HOME_COLUMNS &&" "if (len + 1 + (sizeof(MARK) - 1) <= 99 &&" unit:test_heap_floor
-mutate heap_floor_marker_not_filled_in examples/companion_radio/ui-new/ConnStatusScreen.h "  s.heap_low = heapFloor().low();
+mutate heap_floor_marker_not_filled_in src/helpers/ui/companion-new/ConnStatusScreen.h "  s.heap_low = heapFloor().low();
 " "" sim/tests/test_heap_floor.py::test_the_marker_is_on_the_home_status_line_only_while_low
 mutate heap_floor_not_run_from_the_loop examples/companion_radio/main.cpp "  heapFloor().loop(millis(), rtc_clock.getCurrentTime());
 " "" sim/tests/test_heap_floor.py::test_an_episode_starts_below_the_floor_holds_until_the_hysteresis_and_ends

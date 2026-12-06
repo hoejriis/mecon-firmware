@@ -62,14 +62,14 @@ def test_tz_offset_is_a_key_and_the_cli_no_longer_wraps(nodes):
     r = i.request("config.apply", {"set": {"tz.offset": -5}})
     assert r["status"] == "ok", r
     assert i.request("config.get", {"keys": ["tz.offset"]})["result"]["values"] == {"tz.offset": -5}
-    assert c.cli("get tz.offset") == "> -5"
+    assert c.cli("get tz.offset") == "> -5.0"   # MeshCore 1.19.0 keeps the offset as a float
     for bad in (15, -13, "2"):
         r = i.request("config.apply", {"set": {"tz.offset": bad}})
         assert r["status"] == "invalid", (bad, r)
     keys = [k["key"] for k in i.request("config.schema")["result"]["keys"]]
     assert "tz.offset" in keys, keys
     assert c.cli("set tz.offset 250").startswith("Error"), "250 must not wrap to -6"
-    assert c.cli("get tz.offset") == "> -5"
+    assert c.cli("get tz.offset") == "> -5.0"   # MeshCore 1.19.0 keeps the offset as a float
 
 
 def test_clock_back_from_the_cable_goes_back_says_how_far_and_is_audited(nodes):

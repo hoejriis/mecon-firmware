@@ -21,11 +21,6 @@
   #endif
 #endif
 
-#ifdef DISPLAY_CLASS
-  #include "UITask.h"
-  static UITask ui_task(display);
-#endif
-
 StdRNG fast_rng;
 SimpleMeshTables tables;
 MyMesh the_mesh(board, radio_driver, *new ArduinoMillis(), fast_rng, rtc_clock, tables);
@@ -151,7 +146,7 @@ void setup() {
   fast_rng.begin(radio_driver.getRngSeed());
 
   FILESYSTEM* fs;
-#if defined(NRF52_PLATFORM)
+#if defined(NRF52_PLATFORM) || defined(STM32_PLATFORM)
 #ifdef MECON_BOOT_GUARD
   // A damaged file system makes LittleFS assert at the same read every boot (BootGuard.h): after boots in a row that ended
   // in this phase, format before anything reads.
@@ -263,7 +258,7 @@ void setup() {
   mecon::boot::mark(mecon::boot::MESH, millis());
 
 #ifdef DISPLAY_CLASS
-  ui_task.begin(the_mesh.getNodePrefs(), FIRMWARE_BUILD_DATE, FIRMWARE_VERSION);
+  ui_task.begin(the_mesh.getNodePrefs(), FIRMWARE_BUILD_DATE, FIRMWARE_VERSION, "< Room Server >");
 #endif
 
 #ifdef ETHERNET_ENABLED
