@@ -1,3 +1,4 @@
+#include <helpers/BootGuard.h>
 #include "SensorMesh.h"
 #include <helpers/AuditLog.h>
 #ifdef ESP32
@@ -82,7 +83,15 @@ void setup() {
 
   FILESYSTEM* fs;
 #if defined(NRF52_PLATFORM) || defined(STM32_PLATFORM)
+#ifdef MECON_BOOT_GUARD
+  // A damaged file system makes LittleFS assert at the same read every boot (BootGuard.h): after boots in a row that ended
+  // in this phase, format before anything reads.
+  const BootGuard::Action fs_guard = BootGuard::begin(false);
+#endif
   InternalFS.begin();
+#ifdef MECON_BOOT_GUARD
+  if (fs_guard == BootGuard::ACT_FORMAT_ALL) InternalFS.format();
+#endif
   fs = &InternalFS;
   IdentityStore store(InternalFS, "");
 #elif defined(ESP32)
@@ -115,6 +124,9 @@ void setup() {
   sensors.begin();
 
   the_mesh.begin(fs);
+#ifdef MECON_BOOT_GUARD
+  BootGuard::done();   // the file system read without a reset: the count starts again
+#endif
 
 #ifdef DISPLAY_CLASS
   ui_task.begin(the_mesh.getNodePrefs(), FIRMWARE_BUILD_DATE, FIRMWARE_VERSION);

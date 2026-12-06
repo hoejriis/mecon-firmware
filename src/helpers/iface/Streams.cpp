@@ -1,4 +1,5 @@
 #include "Streams.h"
+#include "../BootGuard.h"
 #include "../HeapWatch.h"
 #include "CompactReport.h"
 #include "RawHeader.h"
@@ -359,9 +360,18 @@ void writeRuntime(JsonWriter& w, mesh::MainBoard& b, LoopGap& gap, int heap_low,
 __attribute__((noinline)) void writeLastHang(JsonWriter& w) {   // one copy: the boot event, status.get on two roles
 #ifdef MECON_HANG_CRUMB
   writeHang(w, HangCrumb::lastHang());
-#else
-  (void)w;
 #endif
+#ifdef MECON_BOOT_GUARD
+  // fs_recovery: a file system formatted after boots in a row ended while reading it (BootGuard.h), until a power-on reset.
+  const BootGuard::Record& g = BootGuard::record();
+  if (BootGuard::valid(g) && g.last_action != BootGuard::ACT_NONE) {
+    w.key("fs_recovery"); w.beginObject();
+    w.key("action"); w.str(BootGuard::actionName(g.last_action));
+    w.key("boots"); w.unum(g.last_count);
+    w.endObject();
+  }
+#endif
+  (void)w;
 }
 
 void writeBoot(JsonWriter& w, mesh::MainBoard& b, const char* role, const char* hardware) {
