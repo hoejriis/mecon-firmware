@@ -73,3 +73,21 @@ def test_a_host_polling_faster_than_the_delay_does_not_postpone_the_restart(node
     print("restart %.2f s after the reply, %d hellos in between" % (took, k))
     assert k >= 3, "the host did poll while the restart was pending"
     assert took < 3.5, "the restart came 1.5 s after the reply, however often the host asked"
+
+
+def test_a_discovery_broker_name_is_set_and_read_over_the_device_interface(nodes, tmp_path):
+    # Issue #684: mqtt.profile.{n}.name, beside site, over config.apply and config.get.
+    n = nodes("companion_standalone", "bn", wifi=WifiEnv(str(tmp_path / "bn.wifi")), mqtt=MqttEnv(str(tmp_path / "bn.mqtt")),
+              seed=83, rtc=RTC).start()
+    c, i = client(n)
+    r = i.request("config.apply", {"set": {"mqtt.profile.1.type": "discovery", "mqtt.profile.1.site": "alpha",
+                                           "mqtt.profile.1.name": "broker.lan"}}, rid="bn-1", timeout=10)
+    assert r is not None and r["status"] == "ok", r
+    g = i.request("config.get", {"keys": ["mqtt.profile.1.name", "mqtt.profile.1.site"]}, rid="bn-2")
+    assert g["result"]["values"] == {"mqtt.profile.1.name": "broker.lan", "mqtt.profile.1.site": "alpha"}, g
+    bad = i.request("config.apply", {"set": {"mqtt.profile.1.name": "192.168.1.10"}}, rid="bn-3", timeout=10)
+    assert bad["status"] != "ok", "an address is not a broker name: %s" % bad
+    assert i.request("config.get", {"keys": ["mqtt.profile.1.name"]}, rid="bn-4")["result"]["values"] == {"mqtt.profile.1.name": "broker.lan"}
+    r = i.request("config.apply", {"set": {"mqtt.profile.1.name": ""}}, rid="bn-5", timeout=10)
+    assert r["status"] == "ok", r
+    assert i.request("config.get", {"keys": ["mqtt.profile.1.name"]}, rid="bn-6")["result"]["values"] == {"mqtt.profile.1.name": ""}

@@ -619,6 +619,84 @@ def test_a_discovery_ca_anchor_checks_the_chain_and_a_rogue_ca_is_refused(nodes,
     assert "anchor=ca" in c.cli("get mqtt.profile 0")
 
 
+def _named_discovery(tmp_path, name, ca, cmds_extra=()):
+    cmds = ["set mqtt.profile 0 type discovery", "set mqtt.profile 0 site alpha", "set mqtt.profile 0 priority 90"]
+    if name:
+        cmds.append("set mqtt.profile 0 name %s" % name)
+    return cmds + ca_commands(0, ca[0]) + list(cmds_extra)
+
+
+def test_a_discovery_broker_name_takes_only_a_certificate_for_that_name(nodes, tmp_path, brokers, ca_brokers):
+    # Issue #684: the same CA issued both certificates; only the provisioned name tells the site's broker from the other.
+    ca = make_ca(str(tmp_path), "ca")
+    plain = brokers("plain", "127.0.0.2")
+    other = ca_brokers("other", "127.0.0.5", ca, dns="other.lan")
+    real = ca_brokers("real", "127.0.0.4", ca, dns="broker.lan")
+    menv = MqttEnv(str(tmp_path / "dnm.mqtt"))
+    menv.advertise("alpha", "127.0.0.5", TLS)              # the other certificate answers first with the right site ID
+    menv.advertise("alpha", "127.0.0.4", TLS)
+    n, c, _ = boot(nodes, tmp_path, "dnm", _named_discovery(tmp_path, "broker.lan", ca) + static(1, "127.0.0.2", PLAIN, 10),
+                   menv=menv)
+    s = wait_status(c, "connected")
+    assert "profile=0" in s and "broker=127.0.0.4:%d" % TLS in s and "tls=verified" in s, s
+    assert real.client_connects() == 1
+    assert other.client_connects() == 0, "a certificate for another name: no MQTT session, no credentials"
+    assert plain.client_connects() == 0
+    assert c.cli("get mqtt.profile 0 name") == "> broker.lan"
+
+
+def test_a_discovery_broker_name_refuses_the_wrong_certificate_as_pin(nodes, tmp_path, brokers, ca_brokers):
+    ca = make_ca(str(tmp_path), "ca")
+    plain = brokers("plain", "127.0.0.2")
+    other = ca_brokers("other", "127.0.0.5", ca, dns="other.lan")
+    menv = MqttEnv(str(tmp_path / "dnw.mqtt"))
+    menv.advertise("alpha", "127.0.0.5", TLS)
+    n, c, _ = boot(nodes, tmp_path, "dnw", _named_discovery(tmp_path, "broker.lan", ca) + static(1, "127.0.0.2", PLAIN, 10),
+                   menv=menv)
+    wait_status(c, "profile=1")                            # fell back to the static broker
+    assert last(c, 0) == "pin"
+    assert "open-fail pin" in mqtt_events(n)
+    assert other.client_connects() == 0, "refused before any CONNECT"
+
+
+def test_a_discovery_profile_without_a_name_still_takes_any_certificate_of_its_ca(nodes, tmp_path, brokers, ca_brokers):
+    ca = make_ca(str(tmp_path), "ca")
+    brokers("plain", "127.0.0.2")
+    other = ca_brokers("other", "127.0.0.5", ca, dns="other.lan")
+    menv = MqttEnv(str(tmp_path / "dnn.mqtt"))
+    menv.advertise("alpha", "127.0.0.5", TLS)
+    n, c, _ = boot(nodes, tmp_path, "dnn", _named_discovery(tmp_path, None, ca) + static(1, "127.0.0.2", PLAIN, 10),
+                   menv=menv)
+    s = wait_status(c, "connected")
+    assert "profile=0" in s and "broker=127.0.0.5:%d" % TLS in s, "chain only, as before: %s" % s
+    assert other.client_connects() == 1
+    assert c.cli("get mqtt.profile 0 name").rstrip() == ">"
+
+
+def test_a_discovery_broker_name_is_sent_as_the_server_name(nodes, tmp_path):
+    probe = SniProbe(tmp_path, "127.0.0.6", TLS).start()
+    try:
+        menv = MqttEnv(str(tmp_path / "dsn.mqtt"))
+        menv.advertise("alpha", "127.0.0.6", TLS)
+        cmds = discovery(0, "alpha", probe.fingerprint, 90) + ["set mqtt.profile 0 name broker.lan"]
+        n, c, _ = boot(nodes, tmp_path, "dsn", cmds, menv=menv)
+        wait_until(lambda: "broker.lan" in probe.names, "a ClientHello with the provisioned name")
+    finally:
+        probe.stop()
+
+
+def test_the_broker_name_is_for_discovery_profiles_and_a_host_name_only(nodes, tmp_path):
+    n, c, _ = boot(nodes, tmp_path, "dnc", static(0, "127.0.0.2", PLAIN, 10) + discovery(1, "alpha", "ab" * 32, 20))
+    assert c.cli("set mqtt.profile 0 name broker.lan").startswith("ERR")
+    assert c.cli("set mqtt.profile 1 name 192.168.1.10").startswith("ERR"), "an address is not a name"
+    assert c.cli("set mqtt.profile 1 name bad_name").startswith("ERR")
+    assert c.cli("set mqtt.profile 1 name broker.lan").startswith(">")
+    c = reboot(n, c)
+    assert c.cli("get mqtt.profile 1 name") == "> broker.lan", "kept across a reboot"
+    assert c.cli("set mqtt.profile 1 name clear").startswith(">")
+    assert c.cli("get mqtt.profile 1 name").rstrip() == ">"
+
+
 def test_the_server_name_is_sent_with_every_tls_profile_that_has_a_host_name(nodes, tmp_path):
     probe = SniProbe(tmp_path, "127.0.0.6", TLS).start()
     try:
