@@ -59,7 +59,7 @@ No reply, log line or status carries a password; `get` shows only whether one is
 
 ## Postures
 
-Normal serves the TCP companion port, on a build that has one, on whatever link the controller holds. Hardened never starts the TCP server. It starts Wi-Fi only when MQTT has a profile Hardened permits (TLS static with an anchor, or discovery; the anchor rule is on main, not yet in a release), and then only for MQTT; with no such profile it starts no Wi-Fi at all ([Standalone security postures](STANDALONE_POSTURES.md), [MQTT broker profiles](MQTT.md)).
+Normal serves the TCP companion port, on a build that has one, on whatever link the controller holds. Hardened never starts the TCP server. It starts Wi-Fi only when MQTT has a profile Hardened permits (TLS static with an anchor, or discovery; the anchor rule dates from v0.4.0), and then only for MQTT; with no such profile it starts no Wi-Fi at all ([Standalone security postures](STANDALONE_POSTURES.md), [MQTT broker profiles](MQTT.md)).
 
 ## Known limits
 

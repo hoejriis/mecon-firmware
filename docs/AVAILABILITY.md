@@ -2,7 +2,7 @@
 
 The other pages describe the finished product. This page says what you can get today and how far each capability has been checked. [Hardware evidence](HARDWARE_VERIFIED.md) says what has run on which board, and the [conformance matrix](CONFORMANCE_MATRIX.md) lays it out per board and role.
 
-**As of 27 November 2026.** The latest release is [v0.3.22](https://github.com/hoejriis/mecon-firmware/releases/tag/v0.3.22). The [releases page](https://github.com/hoejriis/mecon-firmware/releases) is the current source: if it shows a newer tag, the table below has not been reviewed against it. Each release's notes say what it contains and what was and was not run.
+**As of 27 November 2026.** The latest release is [v0.4.0](https://github.com/hoejriis/mecon-firmware/releases/tag/v0.4.0). The [releases page](https://github.com/hoejriis/mecon-firmware/releases) is the current source: if it shows a newer tag, the table below has not been reviewed against it. Each release's notes say what it contains and what was and was not run.
 
 ## What you can get
 
