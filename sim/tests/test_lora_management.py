@@ -40,16 +40,20 @@ class Radio:
         r = self.i.request("sub.start", {"stream": "rf", "lifetime_s": 300})
         assert r["status"] == "ok", r
 
-    def send(self, to, message, timeout=45.0, slot=None):
-        """The message as text to node key `to`; the reply as a parsed message, with .raw, or None. With a slot, on that channel."""
+    def send(self, to, message, timeout=45.0, slot=None, xid=None):
+        """The message as text to node key `to`; the reply as a parsed message, with .raw, or None. With a slot, on that channel;
+        with an xid, re-sent under that number. The xid used is kept in .last_xid."""
         text = message if isinstance(message, str) else json.dumps(message, separators=(",", ":"))
         args = {"to": to, "message": text}
         if slot is not None:
             args["slot"] = slot
+        if xid is not None:
+            args["xid"] = xid
         r = self.i.request("rf.request", args)
         assert r["status"] == "ok", r
         assert not mecon_schema.check(r["result"], mecon_schema.load("rf.request.result.json")), r
         xid = r["result"]["xid"]
+        self.last_xid = xid
         sender = to if slot is None else to[:16]
         end = time.time() + timeout
         while time.time() < end:
@@ -101,6 +105,21 @@ def test_a_signed_request_runs_once_and_its_signed_result_comes_back(ether, node
     assert again and again["status"] == "ok" and again["result"] == r["result"], "the stored result, not a second run: %s" % again
     assert d.i.request("deployment.get")["result"]["members"][0]["mark"] == 1, "nothing ran twice"
     assert d.i.request("status.get")["result"]["lora"]["frames"] >= 5, "the link counts what it heard"
+
+
+def test_a_retry_under_the_same_number_is_answered_again_point_to_point(ether, nodes):
+    # Issue #689: the stored result under the same xid is the same answer; without a trailer it would be the same packet,
+    # and the manager's own radio, which heard the first, would drop it as already seen.
+    d, m = enrolled(nodes, ether, "repeater", "lrx")
+    w = wrap(d.node_key, "config.apply", apply_name("Twice"), job=1)
+    first = m.send(d.node_key, w)
+    assert first and first["status"] == "ok", first
+    again = m.send(d.node_key, w, xid=m.last_xid)
+    assert again is not None, "a retry under the same number must be answered"
+    assert again["status"] == "ok" and again["result"] == first["result"], again
+    third = m.send(d.node_key, w, xid=m.last_xid)
+    assert third is not None and third["result"] == first["result"], "and so must the next one: %s" % third
+    assert d.i.request("deployment.get")["result"]["members"][0]["mark"] == 1, "nothing ran twice"
 
 
 @pytest.mark.parametrize("kind", ["repeater"])
