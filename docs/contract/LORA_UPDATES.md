@@ -350,8 +350,9 @@ A Backend implements the manager side of sections 3 to 7 against the same fixtur
 
 ### The nRF52 apply loader
 
-> **Status: designed, and its logic built and tested on the host only (`src/helpers/updates/UpdLoader.h`); not yet in any
-> build, and nothing here has run on a board.** Section 8's table and the nRF52 builds are unchanged until it ships.
+> **Status: designed, and its logic built and tested on the host only (`src/helpers/updates/UpdLoader.h`). The loader
+> program and the relinked Wio Repeater build are on `main`, not yet in a release (below, "The loader program and its
+> layout"); nothing here has run on a board.** Section 8's table and the released nRF52 builds are unchanged until it ships.
 
 **Decided by the maintainer (2026-12-03):**
 - **The SenseCAP T1000-E** has no LoRa updates, in any role: it has no external flash, and too little internal room for a
@@ -519,8 +520,59 @@ and size there, but a UF2 install records the bank valid with a CRC of 0 and a s
 "not checked". So the page cannot tell a fresh UF2 install from one before the apply. A CRC-16 also matches a mix of two
 images once in 65,536.
 
-The running image ends a halted apply like any other. What the loader program does for a halt (how it resets, how it
-enters DFU) comes with the program itself.
+The running image ends a halted apply like any other. What the loader program does for a halt is below.
+
+**The loader program and its layout** *(on `main`, not yet in a release; nothing of it has run on a board)*. For the Wio
+Tracker L1 Repeater, the build `WioTrackerL1_repeater_loader`:
+
+| Where | What |
+|---|---|
+| internal 0x27000-0x29000 | the loader, at most 8 KB: the application the stock bootloader starts after the S140 7.3.0 SoftDevice. Its link fails if it grows past 0x29000 |
+| internal 0x29000-0xEA000 | the main image, self-described, at most 193 pages |
+| internal 0xEA000 | the record page; 0xEB000 the floor page and 0xEC000 the marker page as before |
+| QSPI 0x000000-0x0FFFFF | the stage |
+| QSPI 0x100000-0x1FFFFF | the backup |
+
+The release Repeater build (`WioTrackerL1_repeater`) keeps the old layout, with the image at 0x27000 and no loader, until
+the loader layout ships.
+
+At every reset the loader reads the record and runs the steps above. When nothing is armed it reads only the record page,
+and starts main without touching the QSPI flash. Then:
+- **Main starts** when the steps say so and main's first two words name a stack in the application's RAM and a reset
+  handler inside main, past its vector table, in Thumb state. The loader first moves the SoftDevice's interrupt
+  forwarding to main's vector table (`sd_softdevice_vector_table_base_set(0x29000)`), the call the bootloader makes for
+  0x27000 when it starts the application. It then loads main's stack pointer and branches to its reset handler, as the
+  bootloader does. A main that fails that check, a board with only the loader, or a forwarding call the SoftDevice
+  refuses, ends in USB DFU instead.
+- **A halt** resets the board, and the next boot tries again. A halt returns only once its entry is in the halt log, so
+  after 3 the record reads halted and the resets end. The one halt with no entry, the loader's step limit, which the steps
+  never reach, stays in USB DFU rather than reset with nothing counted.
+- **DFU** sets the bootloader's UF2 magic in `GPREGRET` (0x57) and resets. The bootloader then stays in its USB DFU (the
+  UF2 drive and serial DFU) until an install or a reset. A reset runs the loader again, which finds the same record.
+- **A fault** in the loader, or an interrupt it never enables, also ends in USB DFU. It never resets in a loop.
+
+It writes internal flash through the NVMC (the SoftDevice is disabled while it runs) and reads every page back. It drives
+the QSPI flash with the QSPI peripheral in single-line SPI at 8 MHz: FAST_READ, PP in 256-byte pages, 4 KB sector erase,
+a write enable before each, and the status register polled until the chip is idle. It reads back every erase and program.
+A chip that does not answer its JEDEC ID makes every QSPI access fail, so the apply is refused or halts. The loader leaves
+the QSPI peripheral disabled before main starts. Every page operation feeds the watchdog, which a main image may have left
+running through a soft reset. Its RAM is a window at the top (0x2003A000 to 0x20040000), clear of the SoftDevice's RAM,
+the bootloader's double-reset word and the main image's breadcrumb.
+
+**Installing the layout.** One serial DFU, or one UF2, of the build's package. Its post-build step builds the loader and
+joins the two into one image from 0x27000: the loader, 0xFF up to 0x29000, then main. So the `.hex`, the package's
+`firmware.bin` and the UF2 carry both. The bootloader writes a serial DFU's image from 0x27000 whatever address the
+`.hex` named, so a main linked at 0x29000 must never be packaged alone, and the step fails the build instead. A later
+serial DFU or UF2 of an old-layout image overwrites the loader and returns the board to the old layout. The record page
+is kept, and an old image does not read it.
+
+The bootloader does not check the application's CRC at boot after a serial DFU or a UF2, according to its source. Both
+paths store a CRC of 0, which means "not checked", and that is what lets the loader rewrite main. The paragraph above
+about the settings page assumed a serial DFU records a CRC; the source shows 0 for both paths. The bootloader version on a
+board still has to be checked.
+
+Measured on one local build: the loader is 6,448 of its 8,192 bytes, and the joined image is 669,748 bytes from 0x27000,
+with main ending at 0xCA834.
 
 **Shown on the host:** a power cut before, during and after every write and erase of an apply, and two cuts in one
 apply, each followed by resets until the board is steady, ends with the new image confirmed when it confirms, the old
@@ -547,8 +599,15 @@ is not taken for one. A power cut before, during or after every write and erase 
 each kind, two cuts, and a torn erase of the record in each pattern never write main, never leave the board in DFU, and
 end with the record erased (or left holding the floor where a cut tore the floor page). The apply sweeps, run again with
 both images self-described, end as before, a revert part way that already holds the old image whole included.
-**Not yet shown:** a QSPI stage writer, the loader as a program (including what it does on a halt), the relinked layout,
-a release build carrying the descriptor and trailer, the loader's own reading of them on a board, a serial DFU and a UF2 leaving the record page as the bootloader's
+**Shown on the host for the program:** the layout's addresses as the loader's header, both linker scripts and the join
+step name them; whether main's vectors may start; the action for each outcome; a halt that recurs resets at most 3 times,
+then main starts if it is whole or the board stays in DFU; the join refuses a loader over its room, linked elsewhere, or
+with a stack or reset handler outside it, and a main linked for the old layout, not self-described, changed in any byte,
+or running over the record page. CI checks that the image ends below the record page and the record page below the floor
+(`ci/floor_layout.py`).
+**Not yet shown:** a QSPI stage writer, the loader program on a board (the SoftDevice forwarding call from the loader,
+the QSPI driver against the Wio's chip, the NVMC writes, the DFU entry, a power cut during each), the relinked image
+running on a board, the running image's confirm and clear in the loader layout, a release build of the loader layout, a release build carrying the descriptor and trailer, the loader's own reading of them on a board, a serial DFU and a UF2 leaving the record page as the bootloader's
 source says, the running image hashing itself for the hold's tag, and any of it on a board. A torn write of the floor page, a hold
 or release included, leaves the page unreadable with no way back in the firmware: every install is refused from then on,
 as for a torn floor slot today. Whether a torn word or a torn erase reads the same every time is a bench measurement still to

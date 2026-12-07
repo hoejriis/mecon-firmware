@@ -59,13 +59,24 @@ def resolve(cp: configparser.ConfigParser, section: str, key: str, seen=()):
     return None
 
 
+REF_RE = re.compile(r"\$\{([^.}]+)\.([^}]+)\}")
+
+
+def expand(cp: configparser.ConfigParser, text: str, depth: int = 0) -> str:
+    """PlatformIO's ${section.key} references, expanded (an env that takes its parent's build_flags names its defines only
+    through one)."""
+    if depth > 8:
+        return text
+    return REF_RE.sub(lambda m: expand(cp, resolve(cp, m.group(1), m.group(2)) or "", depth + 1), text)
+
+
 def check(root: str):
     cp = load(root)
     faults, checked = [], 0
     for section in cp.sections():
         if not section.startswith("env:"):
             continue
-        flags = cp.get(section, "build_flags", fallback="")
+        flags = expand(cp, cp.get(section, "build_flags", fallback=""))
         floor = define(flags, "MECON_FLOOR_PAGE")
         if floor is None:
             continue
@@ -81,6 +92,13 @@ def check(root: str):
         marker = define(flags, "MECON_MARKER_PAGE")
         if marker is not None and marker <= floor:
             faults.append(f"{env}: the marker page {marker:#x} is not above the floor page {floor:#x}")
+        # The loader layout: the apply loader's record page lies below the floor page, and the main image ends below it.
+        record = define(flags, "MECON_LOADER_RECORD_PAGE")
+        if record is not None:
+            if record >= floor:
+                faults.append(f"{env}: the loader's record page {record:#x} is not below the floor page {floor:#x}")
+            if end > record:
+                faults.append(f"{env}: {ld.strip()} lets the image run to {end:#x}, over the loader's record page {record:#x}")
     return checked, faults
 
 
@@ -99,8 +117,18 @@ def self_test() -> int:
         ("region over the floor and marker below it", "0xED000", "0xEB000", "0xEA000", "env", 2),
         ("a floor page and no linker script", "0xEB000", "0xEB000", "0xEC000", "none", 1),
     ]
+    # The loader layout's record page: (name, region end, floor, record, expected fault count)
+    record_cases = [
+        ("loader layout, clean", "0xEA000", "0xEB000", "0xEA000", 0),
+        ("loader layout, image over the record page", "0xEB000", "0xEB000", "0xEA000", 1),
+        ("loader layout, record page on the floor page", "0xEA000", "0xEB000", "0xEB000", 1),
+        ("loader layout, record page above the floor", "0xEB000", "0xEB000", "0xEC000", 1),
+    ]
+    cases += [(n, end, floor, "0xEC000", "env", want, rec) for n, end, floor, rec, want in record_cases]
     bad = 0
-    for name, end, floor, marker, where, want in cases:
+    for case in cases:
+        name, end, floor, marker, where, want = case[:6]
+        record = case[6] if len(case) > 6 else None
         with tempfile.TemporaryDirectory() as root:
             os.makedirs(os.path.join(root, "boards"))
             os.makedirs(os.path.join(root, "variants", "x"))
@@ -111,7 +139,8 @@ def self_test() -> int:
                 f.write("[base]\n" + (script if where == "base" else "") + "build_flags = -D X=1\n")
             with open(os.path.join(root, "variants", "x", "platformio.ini"), "w") as f:
                 f.write("[env:x_role]\nextends = base\n" + (script if where == "env" else "") +
-                        f"build_flags = ${{base.build_flags}}\n  -D MECON_MARKER_PAGE={marker}\n  -D MECON_FLOOR_PAGE={floor}   ; a comment\n"
+                        f"build_flags = ${{base.build_flags}}\n  -D MECON_MARKER_PAGE={marker}\n  -D MECON_FLOOR_PAGE={floor}   ; a comment\n" +
+                        (f"  -D MECON_LOADER_RECORD_PAGE={record}\n" if record else "") +
                         "[env:x_plain]\nextends = base\n")
             checked, faults = check(root)
             ok = checked == (0 if where == "none" else 1) and len(faults) == want

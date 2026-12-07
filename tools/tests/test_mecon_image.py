@@ -87,6 +87,7 @@ def test_the_flash_region_is_read_from_the_linker_script():
             assert "ASSERT(mecon_img_desc == ORIGIN(FLASH) + 0x200" in text, name + " does not place the descriptor"
     assert ends["nrf52840_s140_v7_floor_eb.ld"][1] == 0xEB000
     assert ends["nrf52840_s140_v7_extrafs_marker.ld"][1] == 0xD2000
+    assert ends["nrf52840_s140_v7_floor_eb_loader.ld"] == (0x29000, 0xEA000), "above the loader, below its record page"
 
 
 def hex_of(base, image, keep=()):
