@@ -566,20 +566,6 @@ TEST(MqttCore, AMissedBrowseRestartsTheHoldDownOfAResponder) {
   (void)t1;
 }
 
-TEST(MqttCore, ALostResponderFailsOver) {
-  Rig r;
-  r.disc(0, "never", 99);                 // keeps the device browsing while it is on the lower profile
-  r.disc(1, "alpha", 70); r.stat(2, "backup", 10);
-  r.responders = {{A1, 8883, true, "alpha"}};
-  r.start();
-  r.runUntilConnected();
-  ASSERT_EQ(1, r.cur());
-  r.responders.clear();                   // the broker leaves the network
-  r.run(65000);
-  EXPECT_EQ(2, r.cur());
-  EXPECT_EQ(MqttFail::Lost, r.core.lastFail(1));
-}
-
 TEST(MqttCore, ABrowseThatNeverReportsIsAbandoned) {
   Rig r;
   r.disc(0, "alpha", 90); r.stat(1, "backup", 50);
@@ -604,6 +590,175 @@ TEST(MqttCore, ACandidateIsForgottenWhenItsProfileIsEdited) {
   r.core.profileChanged(r.now, 0, true);
   r.run(20000);
   EXPECT_EQ(1, r.cur());
+}
+
+// ------------------------------------------------------------------ a responder that vanishes (Issue #683)
+
+TEST(MqttCore, AConnectedDiscoverySessionSurvivesABrowseThatMissesItsResponder) {
+  Rig r;
+  r.disc(0, "never", 99);                 // keeps the device browsing while it is on the lower profile
+  r.disc(1, "alpha", 70); r.stat(2, "backup", 10);
+  r.responders = {{A1, 8883, true, "alpha"}};
+  r.start();
+  r.runUntilConnected();
+  ASSERT_EQ(1, r.cur());
+  const int seen = r.browses;
+  r.responders.clear();                   // mDNS loses the answer (or the responder left): the session is not touched
+  r.run(130000);
+  ASSERT_GE(r.browses, seen + 2);         // two browses missed it
+  EXPECT_EQ(MqttState::Connected, r.core.state());
+  EXPECT_EQ(1, r.cur());
+  EXPECT_EQ(0, r.disconnects);
+  EXPECT_EQ((std::vector<uint8_t>{1}), r.connects);
+  EXPECT_EQ(MqttFail::None, r.core.lastFail(1));
+}
+
+TEST(MqttCore, AVanishedResponderIsNoLongerACandidateForANewConnect) {
+  Rig r;
+  r.t.rescan_ms = 600000;                 // no browse between the drop and the return check below
+  r.disc(0, "never", 99);
+  r.disc(1, "alpha", 70); r.stat(2, "backup", 10);
+  r.responders = {{A1, 8883, true, "alpha"}};
+  r.start();
+  r.runUntilConnected();
+  ASSERT_EQ(1, r.cur());
+  r.responders.clear();
+  r.run(601000);                          // the next browse misses it; the session stays
+  ASSERT_EQ(2, r.browses);
+  ASSERT_EQ(1, r.cur());
+  r.core.onSessionLost(r.now, MqttFail::Dropped);   // a real drop of a good session
+  r.run(120000);                          // past the drop retry and the hold-down
+  EXPECT_EQ(2, r.cur());
+  EXPECT_EQ(1, r.connectsTo(1)) << "the vanished responder was used again without a browse seeing it";
+}
+
+// ------------------------------------------------------------------ a refused candidate that is away (Issue #683)
+
+TEST(MqttCore, ARefusedCandidateThatVanishesAndReturnsIsStillCoolingDownAndEscalates) {
+  Rig r;
+  r.disc(0, "alpha", 90); r.stat(1, "backup", 50);
+  std::vector<uint32_t> tries;            // when the rogue was tried, ms from the start
+  r.outcome = [&](uint8_t p, uint32_t) {
+    if (p != 0) return MqttFail::None;
+    tries.push_back(r.now - 1000);
+    return MqttFail::Pin;
+  };
+  auto until = [&](uint32_t t) { r.run(t + 1000 - r.now); };
+  r.responders = {{A1, 8883, true, "alpha"}};
+  r.start();
+  until(2000);
+  ASSERT_EQ(1u, tries.size());            // refused at ~1.3 s: cools down for 5 minutes
+  ASSERT_EQ(1, r.cur());
+  r.responders.clear();
+  until(72000);                           // the browse at ~61 s misses it
+  r.responders = {{A1, 8883, true, "alpha"}};
+  until(295000);                          // seen again from ~121 s on
+  EXPECT_EQ(1u, tries.size()) << "retried before its cool-down ended: the cool-down was forgotten while it was away";
+  until(310000);
+  ASSERT_EQ(2u, tries.size());
+  EXPECT_GE(tries[1] - tries[0], 300000u);
+  r.responders.clear();
+  until(370000);                          // away again for the browse at ~362 s
+  r.responders = {{A1, 8883, true, "alpha"}};
+  until(890000);
+  EXPECT_EQ(2u, tries.size()) << "the second refusal did not escalate (10 minutes)";
+  until(920000);
+  ASSERT_EQ(3u, tries.size());
+  EXPECT_GE(tries[2] - tries[1], 600000u);
+  EXPECT_EQ(1, r.cur());
+}
+
+TEST(MqttCore, ARefusedCandidateIsForgottenOnceItsMemoryHasEnded) {
+  Rig r;
+  r.t.cand_memory_ms = 100000;            // remembered until its cool-down ends (~301 s) and 100 s after
+  r.disc(0, "alpha", 90); r.stat(1, "backup", 50);
+  std::vector<uint32_t> tries;
+  r.outcome = [&](uint8_t p, uint32_t) {
+    if (p != 0) return MqttFail::None;
+    tries.push_back(r.now - 1000);
+    return MqttFail::Pin;
+  };
+  auto until = [&](uint32_t t) { r.run(t + 1000 - r.now); };
+  r.responders = {{A1, 8883, true, "alpha"}};
+  r.start();
+  until(2000);
+  ASSERT_EQ(1u, tries.size());
+  r.responders.clear();
+  until(430000);                          // away past ~401 s: the browse at ~422 s forgets it
+  r.responders = {{A1, 8883, true, "alpha"}};
+  until(560000);                          // seen from ~483 s, tried after the hold-down
+  ASSERT_EQ(2u, tries.size());
+  until(870000);                          // forgotten, so this refusal is a first one again: 5 minutes, not 10
+  ASSERT_EQ(3u, tries.size()) << "the memory of the refusal was not bounded in time";
+  EXPECT_LT(tries[2] - tries[1], 330000u);
+}
+
+TEST(MqttCore, RespondersThatAnswerNowWinSlotsOverRememberedRefusals) {
+  Rig r;
+  r.disc(0, "alpha", 90);
+  r.outcome = [](uint8_t, uint32_t) { return MqttFail::Pin; };
+  for (uint32_t a = 1; a <= MqttCore::MAX_CANDS; a++) r.responders.push_back({0x0A000000 + a, 8883, true, "alpha"});
+  r.start();
+  r.run(2000);
+  ASSERT_EQ((size_t)MqttCore::MAX_CANDS, r.cand_addrs.size());   // every slot holds a refused candidate ...
+  r.responders.clear();
+  r.run(70000);                                                  // ... remembered while away
+  const uint32_t B1 = 0xC0A80001, B2 = 0xC0A80002;
+  r.responders = {{B1, 8883, true, "alpha"}, {B2, 8883, true, "alpha"}};
+  r.run(61000);                                                  // one browse sees both
+  std::vector<uint32_t> after(r.cand_addrs.begin() + MqttCore::MAX_CANDS, r.cand_addrs.end());
+  EXPECT_EQ((std::vector<uint32_t>{B1, B2}), after) << "an answer pushed out another answer instead of a memory";
+}
+
+// ------------------------------------------------------------------ the address filter (Issue #683)
+
+static uint32_t ip(uint32_t a, uint32_t b, uint32_t c, uint32_t d) { return a << 24 | b << 16 | c << 8 | d; }
+
+TEST(MqttCore, OnlyIpv4PrivateAddressesAreOnTheLan) {
+  for (uint32_t a : {ip(10, 0, 0, 0), ip(10, 255, 255, 255), ip(172, 16, 0, 0), ip(172, 31, 255, 255), ip(192, 168, 0, 0),
+                     ip(192, 168, 255, 255)})
+    EXPECT_TRUE(MqttCore::privateAddress(a)) << std::hex << a;
+  for (uint32_t a : {ip(9, 255, 255, 255), ip(11, 0, 0, 0), ip(172, 15, 255, 255), ip(172, 32, 0, 0), ip(192, 167, 255, 255),
+                     ip(192, 169, 0, 0), ip(169, 254, 1, 2), ip(100, 64, 0, 1), ip(100, 127, 255, 255), ip(127, 0, 0, 1),
+                     ip(0, 0, 0, 0), ip(224, 0, 0, 251), ip(255, 255, 255, 255), ip(8, 8, 8, 8)})
+    EXPECT_FALSE(MqttCore::privateAddress(a)) << std::hex << a;
+}
+
+TEST(MqttCore, EachPrivateAddressClassIsADiscoveryCandidate) {
+  for (uint32_t a : {ip(10, 1, 2, 3), ip(172, 20, 0, 1), ip(192, 168, 1, 10)}) {
+    Rig r;
+    r.disc(0, "alpha", 90); r.stat(1, "backup", 50);
+    r.responders = {{a, 8883, true, "alpha"}};
+    r.start();
+    r.runUntilConnected();
+    EXPECT_EQ(0, r.cur()) << std::hex << a;
+    EXPECT_EQ((std::vector<uint32_t>{a}), r.cand_addrs) << std::hex << a;
+  }
+}
+
+TEST(MqttCore, AResponderOffTheLanIsIgnoredWithAReason) {
+  Rig r;
+  r.disc(0, "alpha", 90); r.stat(1, "backup", 50);
+  r.responders = {{ip(169, 254, 1, 2), 8883, true, "alpha"}, {ip(100, 64, 0, 1), 8883, true, "alpha"},
+                  {ip(8, 8, 8, 8), 8883, true, "alpha"}, {ip(127, 0, 0, 1), 8883, true, "alpha"},
+                  {ip(172, 32, 0, 1), 8883, true, "alpha"}};
+  r.start();
+  r.runUntilConnected();
+  EXPECT_EQ(1, r.cur());
+  EXPECT_TRUE(r.cand_addrs.empty());
+  EXPECT_EQ(MqttFail::Address, r.core.lastFail(0));
+  EXPECT_STREQ("address", MqttCore::failName(r.core.lastFail(0)));
+}
+
+TEST(MqttCore, LoopbackIsTheLanOnlyWhenThePlatformSaysSo) {
+  Rig r;
+  r.core.setLoopbackLan(true);            // the simulator's brokers listen on 127.0.0.N
+  r.disc(0, "alpha", 90); r.stat(1, "backup", 50);
+  r.responders = {{ip(127, 0, 0, 4), 8883, true, "alpha"}, {ip(100, 64, 0, 1), 8883, true, "alpha"}};
+  r.start();                              // configure() keeps the setting
+  r.runUntilConnected();
+  EXPECT_EQ(0, r.cur());
+  EXPECT_EQ((std::vector<uint32_t>{ip(127, 0, 0, 4)}), r.cand_addrs);
 }
 
 // ------------------------------------------------------------------ posture
@@ -693,6 +848,7 @@ TEST(MqttCore, StateAndFailureNames) {
   EXPECT_STREQ("no-link", MqttCore::stateName(MqttState::NoLink));
   EXPECT_STREQ("pin", MqttCore::failName(MqttFail::Pin));
   EXPECT_STREQ("posture", MqttCore::failName(MqttFail::Posture));
+  EXPECT_STREQ("address", MqttCore::failName(MqttFail::Address));
 }
 
 int main(int argc, char** argv) {

@@ -59,6 +59,10 @@ public:
   // True when no job is running (never started, or finished). Everything the job wrote is visible once this returns
   // true (acquire), which is how the result is handed to the main loop.
   virtual bool asyncIdle() = 0;
+
+  // True only in the simulator, whose brokers listen on loopback addresses (127/8): a discovered responder there is
+  // taken as on the LAN. A real platform keeps the default, so only IPv4 private addresses are discovery candidates.
+  virtual bool loopbackLan() { return false; }
 };
 
 MqttNet& mqttPlatformNet();

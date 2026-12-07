@@ -373,6 +373,7 @@ public:
   bool asyncIdle() override { return _w.idle(); }
 
   bool linkUp() override { return WiFi.status() == WL_CONNECTED; }
+  bool loopbackLan() override { return true; }   // the test brokers listen on 127.0.0.N
 
   bool resolve(const char* host, uint32_t& addr) override {
     bool found = false;
