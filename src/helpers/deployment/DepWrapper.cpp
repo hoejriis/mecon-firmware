@@ -24,6 +24,8 @@ const char* wrapErrCode(WrapErr e) {
     case WR_STALE_AUTHORITY: return "stale_authority";
     case WR_PAYLOAD_TOO_LARGE: return "payload_too_large";
     case WR_BAD_CHANNEL_NONCE: return "bad_channel_nonce";
+    // Kept as AUTHORITY.md section 8 spells it (ids 0 and 4294967295 included): a distinct code would be a contract
+    // change every manager must learn, for a case that is only ever the manager's own bug, visible in its own request.
     case WR_MALFORMED: return "unauthenticated";
   }
   return "failed";
