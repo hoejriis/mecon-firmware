@@ -305,8 +305,7 @@ void CommonCLI::handleCommand(uint32_t sender_timestamp, char* command, char* re
       } else {
         strcpy(_prefs->password, pw);
         savePrefs();
-        sprintf(reply, "password now: ");
-        StrHelper::strncpy(&reply[14], _prefs->password, 160-15);   // echo back just to let admin know for sure!!
+        strcpy(reply, "password now set");   // never echoes the password (stock echoed it back)
       }
     } else if (memcmp(command, "clear stats", 11) == 0) {
       _callbacks->clearStats();
@@ -751,9 +750,9 @@ void CommonCLI::handleGetCmd(uint32_t sender_timestamp, char* command, char* rep
       default:
         strcpy(reply, "Error, invalid policy");
     }    
-  } else if (memcmp(config, "guest.password", 14) == 0) {
+  } else if (memcmp(config, "guest.password", 14) == 0) {   // from the local console, outside Hardened: the gate in handleCommand() saw to that
     sprintf(reply, "> %s", _prefs->guest_password);
-  } else if (memcmp(config, "ro.password", 11) == 0) {
+  } else if (memcmp(config, "ro.password", 11) == 0) {   // as guest.password: the local console, outside Hardened
     sprintf(reply, "> %s", _prefs->ro_password);
   } else if (memcmp(config, "prv.key", 7) == 0) {  // from the local console, outside Hardened: the gate in handleCommand() saw to that
     uint8_t prv_key[PRV_KEY_SIZE];

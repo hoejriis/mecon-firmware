@@ -72,6 +72,8 @@ inline const Entry* entries(size_t& count) {
 #endif
     {"get prv.key",            M_PREFIX,  ROLE_COMPANION | ROLE_REPEATER, C_SECRET,      0,            Posture::W_KEY_EXPORT, nullptr,                     "ERR: key export is refused in hardened posture",   nullptr},
     {"set prv.key",            M_PREFIX,  ROLE_COMPANION | ROLE_REPEATER, C_SECRET,      F_QUIET,      Posture::W_KEY_IMPORT, nullptr,                     "ERR: key import is refused in hardened posture",   "ERR: prv.key can only be set from the local console"},
+    // the guest password is a login credential: read back in clear only at the local console outside Hardened, like the key it sits beside
+    {"get guest.password",     M_PREFIX,  ROLE_REPEATER,                  C_SECRET,      0,            Posture::W_NONE,      nullptr,                      "ERR: guest.password cannot be read in hardened posture", "ERR: guest.password can only be read from the local console"},
     {"get wifi.pwd",           M_EXACT,   ROLE_COMPANION | ROLE_REPEATER, C_READ,        0,            Posture::W_NONE,      "> wifi.pwd is write-only",   nullptr,                                            nullptr},
     {"erase",                  M_EXACT,   ROLE_REPEATER,                  C_DESTRUCTIVE, 0,            Posture::W_NONE,      nullptr,                      nullptr,                                            nullptr},
     // Issue #143: replaces the firmware (BLE OTA), so destructive, never the unregistered write default
@@ -86,8 +88,8 @@ inline const Entry* entries(size_t& count) {
 #endif
     {"shutdown",               M_PREFIX,  ROLE_COMPANION | ROLE_REPEATER, C_DESTRUCTIVE, 0,            Posture::W_NONE,      nullptr,                      nullptr,                                            nullptr},
     // MeshCore 1.19.0 commands, classified here so none rides the generic "get " read or the unregistered write by accident.
-    // The read-only login password: shown to an admin as stock shows the guest password, set as the other passwords are
-    {"get ro.password",        M_EXACT,   ROLE_REPEATER,                  C_READ,        0,            Posture::W_NONE,      nullptr,                      nullptr,                                            nullptr},
+    // The read-only login password: a login credential, read back as the guest password is (the local console, outside Hardened)
+    {"get ro.password",        M_EXACT,   ROLE_REPEATER,                  C_SECRET,      0,            Posture::W_NONE,      nullptr,                      "ERR: ro.password cannot be read in hardened posture", "ERR: ro.password can only be read from the local console"},
     {"set ro.password",        M_WORD,    ROLE_REPEATER,                  C_WRITE,       0,            Posture::W_NONE,      nullptr,                      nullptr,                                            nullptr},
     // whether the advert carries a position (upstream's counterpart of `gps advert`); the Companion has advert.location
     {"get advert.loc",         M_EXACT,   ROLE_REPEATER,                  C_READ,        0,            Posture::W_NONE,      nullptr,                      nullptr,                                            nullptr},
