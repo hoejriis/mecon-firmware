@@ -58,6 +58,7 @@ protected:
       key[0] = 'g'; def(key, q.manage);
       key[0] = 'x'; def(key, q.ws);
       key[0] = 'r'; def(key, q.path, sizeof(q.path));
+      key[0] = 'n'; def(key, q.name, sizeof(q.name));
       // A CA anchor, as base64 in pieces of CA_CHUNK characters (one prefs token holds 127). Only the pieces that
       // exist are written, so a profile without a CA adds nothing to the file. Keys: c<profile><piece, two digits>.
       char ck[6] = { 'c', (char)('0' + i), '0', '0', 0, 0 };

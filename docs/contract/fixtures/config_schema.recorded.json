@@ -536,6 +536,21 @@
             "confirm": true
           },
           {
+            "key": "mqtt.profile.{n}.name",
+            "type": "string",
+            "min_len": 0,
+            "max_len": 63,
+            "index": [
+              0,
+              5
+            ],
+            "writable": true,
+            "write_only": false,
+            "reboot": false,
+            "restarts": false,
+            "confirm": true
+          },
+          {
             "key": "mqtt.profile.{n}.user",
             "type": "string",
             "min_len": 0,
@@ -564,7 +579,16 @@
             "reboot": false,
             "restarts": false,
             "confirm": true
-          },
+          }
+        ],
+        "next": 42
+      }
+    },
+    {
+      "cursor": 42,
+      "result": {
+        "profile": "config/1.0",
+        "keys": [
           {
             "key": "mqtt.profile.{n}.priority",
             "type": "integer",

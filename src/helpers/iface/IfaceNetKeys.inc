@@ -21,6 +21,8 @@
    "set mqtt.profile %u path %s"},
   {"mqtt.profile.{n}.site", K_STRING, 1, 23, nullptr, KF_WRITABLE | KF_CONFIRM, 5, "get mqtt.profile %u", F_MQTT_SITE,
    "set mqtt.profile %u site %s"},
+  {"mqtt.profile.{n}.name", K_STRING, 0, 63, nullptr, KF_WRITABLE | KF_CONFIRM, 5, "get mqtt.profile %u name", F_WHOLE,
+   "set mqtt.profile %u name %s"},
   {"mqtt.profile.{n}.user", K_STRING, 0, 63, nullptr, KF_WRITABLE | KF_CONFIRM | KF_WRITE_ONLY, 5, "get mqtt.profile %u", F_MQTT_USER,
    "set mqtt.profile %u user %s"},
   {"mqtt.profile.{n}.pwd", K_STRING, 0, 63, nullptr, KF_WRITABLE | KF_CONFIRM | KF_WRITE_ONLY, 5, "get mqtt.profile %u", F_MQTT_PWD,

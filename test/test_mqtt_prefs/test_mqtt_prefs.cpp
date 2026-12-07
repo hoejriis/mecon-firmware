@@ -87,6 +87,7 @@ TEST(MqttPrefs, SixFullProfilesRoundTrip) {
     snprintf(q.pwd, sizeof(q.pwd), "pw%u-%s", i, "0123456789012345678901234567890123456789012345678901234567");   // 63 chars
     q.ws = (i % 2) == 0;
     snprintf(q.path, sizeof(q.path), "/p%u-%s", i, "abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstu");   // 63 chars
+    snprintf(q.name, sizeof(q.name), "n%u-%s", i, "abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvw");   // 63 chars
   }
   a.mqtt_enabled = 0;
   CaptureStream out;
@@ -110,6 +111,7 @@ TEST(MqttPrefs, SixFullProfilesRoundTrip) {
     EXPECT_STREQ(x.pwd, y.pwd) << int(i);
     EXPECT_EQ(x.ws, y.ws) << int(i);
     EXPECT_STREQ(x.path, y.path) << int(i);
+    EXPECT_STREQ(x.name, y.name) << int(i);
   }
 }
 
@@ -160,6 +162,29 @@ TEST(MqttProfileCli, SetsADiscoveryProfileAndNormalisesTheAnchor) {
   EXPECT_EQ("> 1: discovery site=home-1 anchor=fingerprint prio=50 user=unset pwd=unset last=none", cmd(p, "get mqtt.profile 1"));
   EXPECT_EQ("> profile 1 anchor cleared", cmd(p, "set mqtt.profile 1 anchor clear"));
   EXPECT_FALSE(p.configured(1));
+}
+
+// Issue #684: a discovery profile's provisioned broker name, a host name only, kept out of the listing line.
+TEST(MqttProfileCli, ADiscoveryProfileTakesABrokerNameThatIsAHostName) {
+  MqttProfiles p;
+  cmd(p, "set mqtt.profile 0 type static");
+  EXPECT_EQ(0u, cmd(p, "set mqtt.profile 0 name broker.lan").find("ERR")) << "a static profile's host is its name";
+  cmd(p, "set mqtt.profile 1 type discovery");
+  EXPECT_EQ(0u, cmd(p, "set mqtt.profile 1 name 192.168.1.10").find("ERR")) << "an address is not a name";
+  EXPECT_EQ(0u, cmd(p, "set mqtt.profile 1 name 10.0.0.1.").find("ERR"));
+  EXPECT_EQ(0u, cmd(p, "set mqtt.profile 1 name bad_name").find("ERR"));
+  EXPECT_EQ(0u, cmd(p, "set mqtt.profile 1 name -lead.lan").find("ERR"));
+  EXPECT_EQ(0u, cmd(p, "set mqtt.profile 1 name 1234567890123456789012345678901234567890123456789012345678901234").find("ERR"));   // 64
+  EXPECT_STREQ("", p.p[1].name);
+  EXPECT_EQ("> profile 1 broker name updated", cmd(p, "set mqtt.profile 1 name broker.lan"));
+  EXPECT_STREQ("broker.lan", p.p[1].name);
+  EXPECT_EQ("> broker.lan", cmd(p, "get mqtt.profile 1 name"));
+  EXPECT_EQ("> profile 1 broker name updated", cmd(p, "set mqtt.profile 1 name 9-host.lan"));
+  EXPECT_EQ(std::string::npos, cmd(p, "get mqtt.profile 1").find("name=")) << "not in the 150-byte line";
+  EXPECT_EQ("> profile 1 broker name cleared", cmd(p, "set mqtt.profile 1 name clear"));
+  EXPECT_STREQ("", p.p[1].name);
+  cmd(p, "set mqtt.profile 1 name broker.lan");
+  EXPECT_EQ("> profile 1 broker name cleared", cmd(p, "set mqtt.profile 1 name"));
 }
 
 TEST(MqttProfileCli, ADiscoveryProfileRefusesPlainMqtt) {
