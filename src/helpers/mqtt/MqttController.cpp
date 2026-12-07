@@ -73,6 +73,7 @@ void MqttController::begin(MqttProfiles* profiles, MqttNet* net, const uint8_t* 
   Cli::Mqtt::responseTopic(_resp_topic, sizeof(_resp_topic), node_id);
   _net->init(node_id);
   _core.configure(profiles, timing);
+  _core.setLoopbackLan(_net->loopbackLan());
   _psc.setKeepAlive(KEEPALIVE_S);
   _psc.setSocketTimeout(SOCKET_TIMEOUT_S);
   _psc.setBufferSize(_iface_fn ? IFACE_PACKET_BUFFER : PACKET_BUFFER);

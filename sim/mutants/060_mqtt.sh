@@ -30,7 +30,6 @@ mutate mqtt_rogue_cools_the_whole_profile_sim $MQ_CORE "    // The certificate i
     if (cand) {" "    // The certificate is not the anchor: that one broker is wrong, not the whole profile.
     if (false) {" $MQ_SIM::test_a_rogue_does_not_shut_out_the_real_broker_that_carries_the_same_site_id
 mutate mqtt_rogue_not_cooled $MQ_CORE "c.cool_until = now + escalate(_t.pin_cooldown_ms, _t.pin_cooldown_max_ms, c.fails);" "c.cool_until = now;" unit:test_mqtt_core
-mutate mqtt_lost_responder_not_failed_over $MQ_CORE "      if (in_use) {" "      if (false) {" unit:test_mqtt_core
 mutate mqtt_edit_keeps_the_cooldown $MQ_CORE "  p.cooling = false;
   p.fails = 0;
   p.skip_hold = true;" "  p.fails = 0;

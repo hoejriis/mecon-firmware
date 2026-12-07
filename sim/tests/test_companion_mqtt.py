@@ -317,6 +317,42 @@ def test_a_responder_that_appears_later_is_taken_after_the_hold_down(nodes, tmp_
     assert "profile=0" in c.cli("get mqtt.status") and t.client_connects() == 1
 
 
+def test_a_discovery_session_outlives_its_responder_vanishing_from_a_browse(nodes, tmp_path, brokers):
+    # Profile 0 is a better discovery profile nobody answers for, so the device keeps browsing while on profile 1.
+    t = brokers("t", "127.0.0.4", TLS, tls=True)
+    menv = MqttEnv(str(tmp_path / "dv.mqtt"))
+    menv.advertise("alpha", "127.0.0.4", TLS)
+    n, c, _ = boot(nodes, tmp_path, "dv", discovery(0, "never", "cd" * 32, 99) + discovery(1, "alpha", t.fingerprint, 70),
+                   menv=menv)
+    s = wait_status(c, "profile=1")
+    assert "broker=127.0.0.4:%d" % TLS in s and "tls=verified" in s, s
+
+    def browses():
+        return sum(1 for e in mqtt_events(n) if e == "browse")
+
+    seen = browses()
+    menv.withdraw("alpha", "127.0.0.4", TLS)                   # the answer is gone; the broker itself is still up
+    wait_until(lambda: browses() >= seen + 2, "two browses that miss the responder", timeout=40)
+    time.sleep(0.5)                                            # the second one has reported (200 ms of node time)
+    s = c.cli("get mqtt.status")
+    assert "connected profile=1" in s and "broker=127.0.0.4:%d" % TLS in s, s
+    assert t.client_connects() == 1                           # the broker's own log: the session was never redone
+    assert last(c, 1) == "none"
+
+
+def test_a_responder_off_the_lan_is_ignored_with_a_reason(nodes, tmp_path, brokers):
+    a = brokers("a", "127.0.0.2")
+    menv = MqttEnv(str(tmp_path / "dx.mqtt"))
+    for ip in ("169.254.0.4", "100.64.0.4", "203.0.113.4"):    # link-local, carrier-grade NAT, public
+        menv.advertise("alpha", ip, TLS)
+    n, c, _ = boot(nodes, tmp_path, "dx", discovery(0, "alpha", "ab" * 32, 90) + static(1, "127.0.0.2", PLAIN, 10),
+                   menv=menv)
+    wait_status(c, "profile=1")
+    time.sleep(1.0)
+    assert last(c, 0) == "address"
+    assert not [e for e in mqtt_events(n) if e.startswith("open addr=") and "127.0.0.2" not in e]
+
+
 # ------------------------------------------------------------------ credentials
 
 def test_credentials_are_used_and_a_wrong_password_fails_over(nodes, tmp_path, brokers):
