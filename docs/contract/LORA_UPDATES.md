@@ -411,7 +411,7 @@ a copy; the loader starts main and leaves every region alone.
 | State | What the loader does |
 |---|---|
 | nothing armed, corrupt, refused, confirmed, reverted, being cleared | starts main; copies nothing |
-| halted | copies nothing; starts main if it is a whole image the record names, else stays in the bootloader's USB DFU |
+| halted | copies nothing; starts main if it is a whole image the record names, ends the apply and starts main over a USB install (below), else stays in the bootloader's USB DFU |
 | armed | re-hashes the stage against the record; a mismatch, an unreadable stage, or an image larger than the regions is refused before anything is written |
 | backing up | copies main's pages that the image covers into the backup, page by page; once all are copied, the backup must read back equal to main, or the apply is refused with main untouched |
 | programming | once per reset, before more of main is written, re-hashes the stage against the record; then copies the stage into main, page by page; a stage that no longer checks, or an unreadable stage page, starts the revert |
@@ -479,10 +479,42 @@ one by the backup digest). Otherwise it stays in the bootloader's USB DFU. An en
 retries at once, the same way. So a board never resets in a loop: at most 3 retries, then main or USB recovery. A torn
 halt entry counts no retry.
 
-**Required of the layout:** the USB recovery package (serial DFU and UF2) writes the record page erased. Without that, a
-halted record whose main is not whole would send a board back to DFU after every USB install, since the installed image
-is neither image the record names. The running image ends a halted apply like any other. What the loader program does for a
-halt (how it resets, how it enters DFU) comes with the program itself.
+**A USB install over an apply** *(on `main`, not yet in a release)*. A USB install leaves the record page as it was.
+The Adafruit bootloader keeps the pages from 0xEA000 to 0xF4000, the record page among them, across a serial DFU and a
+UF2:
+- a serial DFU package carries only the application, and the bootloader erases only the pages the image covers;
+- the bootloader writes a UF2's application blocks only below those pages and ignores a block addressed to them.
+
+So the loader tells a USB install by main itself. A release image for the loader layout describes itself (the release
+build does not write this yet):
+- at offset 0x100 of main, after the vector table, a descriptor {magic, length};
+- at that length, a 48-byte trailer {SHA-256 of the bytes before it, magic, the same length, CRC-32}.
+
+Main is a USB install over an apply when it is a whole self-described image (the trailer checks and the hash matches)
+and neither image the record names (the staged image by its SHA-256, the old one by the backup digest). The loader asks
+where it would halt or stay in DFU, and once per reset before it writes main (programming, reverting). It then ends the
+apply in the clear's order (cleared mark, the first pages of the stage and the backup, the record page) and starts main.
+- **The same image.** A USB image equal to an image the record names takes the halted path: it starts, and the running
+  image ends the apply with a hold in its own name.
+- **A revert part way.** Restored pages can hold the old image whole before the revert ends. An image in main equal to
+  the one at the start of the backup is the revert's own work, and the revert goes on. A revert that halts there starts
+  that old image rather than staying in DFU.
+- **Before the backup digest.** Main is untouched then, so the loader cannot tell an install. What main holds when the
+  backup is taken is what a revert restores, and a backup that no longer matches main refuses the apply.
+- **A power cut in that clear** leaves the record as it was, being cleared, or (a torn erase) an earlier step over the
+  spoiled stage and backup. Main is never written, and the running image ends what is left like any record. Being
+  cleared cannot show who began the clear, so the running image holds the floor in its own name, until a confirm or a
+  USB install of another image.
+- **Not recognised:** an image without the descriptor and trailer. Over a halted record whose main is not whole, the
+  board stays in DFU after such an install, as before.
+
+The bootloader's settings page (0xFF000) was not used to recognise an install. A serial DFU records the image's CRC-16
+and size there, but a UF2 install records the bank valid with a CRC of 0 and a size of 0, which the bootloader reads as
+"not checked". So the page cannot tell a fresh UF2 install from one before the apply. A CRC-16 also matches a mix of two
+images once in 65,536.
+
+The running image ends a halted apply like any other. What the loader program does for a halt (how it resets, how it
+enters DFU) comes with the program itself.
 
 **Shown on the host:** a power cut before, during and after every write and erase of an apply, and two cuts in one
 apply, each followed by resets until the board is steady, ends with the new image confirmed when it confirms, the old
@@ -501,9 +533,17 @@ and erase of an apply's end, a re-apply and a confirm, the hold, the release and
 compactions, and the same torn-word values at every word of each floor-page write, with the floor page near empty or
 near full, never lets the floor rise to an image the loader path did not confirm. The hold survives every reset until a
 confirm or a USB install of another image, a torn hold or release reads as held, and a torn erase of the floor page (the
-torn-erase patterns above) brings a hold back at worst, never ends one early.
+torn-erase patterns above) brings a hold back at worst, never ends one early. A USB install over an apply: a board in
+DFU after a halted revert, and a USB install during programming, verifying, the trial, a revert, or between halt
+retries, each start the installed image with main never written, and the apply ended; an image that is erased, garbage,
+changed by one byte, with a torn or mismatched trailer, or a length past main's end, inside the descriptor or unaligned
+is not taken for one. A power cut before, during or after every write and erase of the loader's clear, a torn word of
+each kind, two cuts, and a torn erase of the record in each pattern never write main, never leave the board in DFU, and
+end with the record erased (or left holding the floor where a cut tore the floor page). The apply sweeps, run again with
+both images self-described, end as before, a revert part way that already holds the old image whole included.
 **Not yet shown:** a QSPI stage writer, the loader as a program (including what it does on a halt), the relinked layout,
-the running image hashing itself for the hold's tag, and any of it on a board. A torn write of the floor page, a hold
+the release build writing the descriptor and trailer, a serial DFU and a UF2 leaving the record page as the bootloader's
+source says, the running image hashing itself for the hold's tag, and any of it on a board. A torn write of the floor page, a hold
 or release included, leaves the page unreadable with no way back in the firmware: every install is refused from then on,
 as for a torn floor slot today. Whether a torn word or a torn erase reads the same every time is a bench measurement still to
 make: the design assumes that a page which reads erased once stays erased.

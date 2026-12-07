@@ -62,7 +62,19 @@
 // an apply, a mark whose tries are all torn) appends an entry to the halt log and stops; the next reset tries again.
 // After HALT_TRIES entries (or every halt slot torn) the record reads HALTED, which is terminal: the loader copies
 // nothing more and starts main if main is a whole image the record names (untouched, the new image, or the old one as
-// backed up), else it stays in the bootloader's USB DFU. A halt entry the flash refuses ends the retries at once.
+// backed up), else it stays in the bootloader's USB DFU, unless main is a USB install (below). A halt entry the flash
+// refuses ends the retries at once.
+//
+// A USB install over an apply. The bootloader keeps the record page across a serial DFU and a UF2 (it lies in the pages
+// the bootloader reserves for the application's data), so a board halted with a main that is not whole, and recovered
+// over USB, still finds the halted record. Where the loader would halt or stay in DFU, it first asks whether main is a
+// whole self-described image (selfDescribed(): a descriptor at IMG_DESC_OFF names the image's length, and a trailer at
+// that length holds the SHA-256 of the bytes before it) that is neither image the record names. Such a main can only
+// have come by USB: every image the loader writes is the stage or the backup, and a mix of the two does not hash to its
+// own trailer. The loader then ends the apply in the clear's order and starts main. A USB image equal to one the record
+// names takes the halted path as before (it starts, and the running image ends the apply with a hold). The bootloader's
+// settings page was not used: a UF2 install records no CRC or size there, and its CRC-16 is too weak to tell a whole
+// image from a mix.
 //
 // The floor. It rises on this path only after a confirm, never on trial (mayFloorRise()). An apply that ends any other
 // way leaves an image running that was never confirmed here, and the erased record would then read like a USB install;
@@ -102,6 +114,12 @@ const uint32_t MAX_PAGES = 256;   // the largest image, in pages: 1 MB at 4 KB p
 const uint32_t TRIAL_BOOTS = 3;   // unconfirmed boots of a new image before the loader reverts it (the ESP32 rule)
 
 const uint32_t REC_MAGIC = 0x3152444Cu;      // "LDR1"
+// The self-described image (a USB install over an apply): main holds at IMG_DESC_OFF {IMG_MAGIC, length}, and at that
+// length a trailer {sha256 of the length bytes before it (32), IMG_END_MAGIC, length, crc32 of the 40 bytes before}.
+const uint32_t IMG_DESC_OFF = 0x100;         // after the nRF52840's 256-byte vector table
+const uint32_t IMG_MAGIC = 0x474D494Du;      // "MIMG"
+const uint32_t IMG_END_MAGIC = 0x444E454Du;  // "MEND"
+const uint32_t IMG_TRAILER_LEN = 48;
 const uint32_t DIGEST_MAGIC = 0x50554B42u;   // "BKUP"
 const uint32_t ERASED = 0xFFFFFFFFu;
 
@@ -479,6 +497,49 @@ inline bool mainWhole(const Record& r, Region& main, uint8_t* buf) {
          shaEquals(main, r.pages * r.page_size, r.digest, buf, PAGE_MAX);
 }
 
+// The cheap half of a self-described image, read without hashing: the descriptor names a length inside the region, and
+// the trailer at that length checks (magic, the same length, crc32). `t` gets the trailer.
+inline bool describedTrailer(Region& g, uint32_t* len, uint8_t t[IMG_TRAILER_LEN]) {
+  uint32_t d[2];
+  if (!g.read(IMG_DESC_OFF, d, sizeof(d)) || d[0] != IMG_MAGIC) return false;
+  *len = d[1];
+  if (*len < IMG_DESC_OFF + sizeof(d) || (*len & 3) || *len > g.size() || g.size() - *len < IMG_TRAILER_LEN)
+    return false;
+  if (!g.read(*len, t, IMG_TRAILER_LEN)) return false;
+  uint32_t tm, tl, tc;
+  memcpy(&tm, t + 32, 4);
+  memcpy(&tl, t + 36, 4);
+  memcpy(&tc, t + 40, 4);
+  return tm == IMG_END_MAGIC && tl == *len && tc == Dep::markerCrc32(t, 40);
+}
+
+// The region holds a whole self-described image: the trailer checks and the length bytes before it hash to the
+// trailer's SHA-256. Erased, garbage, a length past the region's end, a torn trailer or any byte changed: no.
+inline bool selfDescribed(Region& g, uint8_t* buf) {
+  uint32_t len;
+  uint8_t t[IMG_TRAILER_LEN];
+  return describedTrailer(g, &len, t) && shaEquals(g, len, t, buf, PAGE_MAX);
+}
+
+// A USB install over the apply the record names: main is a whole self-described image and neither image the record
+// names. Before the backup digest is recorded main is untouched, whatever it holds, so never then. `not_from`: a revert
+// part way, whose restored pages may already hold the old image whole: main's image equal to the one at the start of
+// the revert's source is the revert's own work, not a USB install.
+inline bool usbInstalled(const Record& r, Region& main, uint8_t* buf, Region* not_from = nullptr) {
+  uint32_t len;
+  uint8_t t[IMG_TRAILER_LEN];
+  if (!describedTrailer(main, &len, t) || mainWhole(r, main, buf) || !shaEquals(main, len, t, buf, PAGE_MAX))
+    return false;
+  if (not_from) {
+    uint32_t blen;
+    uint8_t u[IMG_TRAILER_LEN];
+    if (describedTrailer(*not_from, &blen, u) && blen == len && memcmp(u, t, IMG_TRAILER_LEN) == 0 &&
+        shaEquals(*not_from, len, t, buf, PAGE_MAX))
+      return false;
+  }
+  return true;
+}
+
 // A step that cannot go on: one entry in the halt log, then stop; the next reset tries again. When the entry cannot be
 // written the retries end now, as HALTED would end them.
 inline Outcome halt(Dep::FlashPage& rec, const Record& r, State s, Region& main, uint8_t* buf) {
@@ -491,17 +552,23 @@ inline Outcome halt(Dep::FlashPage& rec, const Record& r, State s, Region& main,
 // loader copies nothing. Then the stage's and the backup's first pages are erased, so that an earlier step left by a
 // torn erase of the record finds neither source checking. Then the record page is erased. True once it reads erased.
 // Over any record but a confirmed one it holds the floor for this boot (Boot).
+// The clear's three steps over the record as read (r, in state s); the running image's clear() below, and the loader's
+// over a USB install.
+inline bool clearSteps(Dep::FlashPage& p, const Record& r, State s, Region& stage, Region& backup) {
+  const int32_t a = r.next_mark[M_CLEARED];   // -1 when already set, or when the header does not check
+  if (s != CLEARING && a >= 0 && !putWord(p, markOff(M_CLEARED, (uint32_t)a), markWord(M_CLEARED, (uint32_t)a)))
+    return false;
+  if (!stage.erasePage(0) || !backup.erasePage(0)) return false;
+  return p.erase() && recordState(p) == NONE;
+}
+
 inline bool clear(Dep::FlashPage& p, Region& stage, Region& backup, Boot& boot) {
   Record r;
   const State s = recordRead(p, &r);
   if (s == NONE) return true;
   if (s == TRIAL) return false;
   if (s != CONFIRMED) boot.floor_held = true;   // before anything is written: the hold does not depend on the clear
-  const int32_t a = r.next_mark[M_CLEARED];   // -1 when already set, or when the header does not check
-  if (s != CLEARING && a >= 0 && !putWord(p, markOff(M_CLEARED, (uint32_t)a), markWord(M_CLEARED, (uint32_t)a)))
-    return false;
-  if (!stage.erasePage(0) || !backup.erasePage(0)) return false;
-  return p.erase() && recordState(p) == NONE;
+  return clearSteps(p, r, s, stage, backup);
 }
 
 // The clear as the running image makes it, with the floor page. Before the record is written at all: over a confirmed
@@ -554,13 +621,25 @@ inline bool nextPage(const Record& r, uint32_t t, uint32_t* page, uint32_t* off,
   return true;
 }
 
-// Runs at every reset, before main. Returns once main may start (or must not); every step is recorded first, so a power
-// cut anywhere resumes from the record at the next reset.
-inline Outcome boot(Dep::FlashPage& rec, Region& stage, Region& backup, Region& main) {
+// The loader ends an apply over a USB install: the clear's steps, then main starts (it is whole).
+inline Outcome usbEnd(Dep::FlashPage& rec, const Record& r, State s, Region& stage, Region& backup) {
+  clearSteps(rec, r, s, stage, backup);
+  return {BOOT_MAIN, recordState(rec)};
+}
+
+// The loader's RAM page buffer.
+inline uint8_t* pageBuf() {
   static uint8_t buf[PAGE_MAX];
+  return buf;
+}
+
+// The apply's steps from the record (boot(), below, adds the USB install check).
+inline Outcome applySteps(Dep::FlashPage& rec, Region& stage, Region& backup, Region& main) {
+  uint8_t* const buf = pageBuf();
   // Checked once per reset, before the first write this reset makes to main: the source still holds what the record
   // names. A torn erase of the record can leave an earlier step's fields over a stage or backup that has since changed.
   bool stage_checked = false, backup_checked = false, main_checked = false;
+  bool usb_checked = false;   // once per reset, before the first write this reset makes to main: no USB install there
   const uint32_t limit = REC_SIZE / 4 + 8;   // every step writes at least one word of the page: never reached
   for (uint32_t step = 0; step < limit; step++) {
     Record r;
@@ -623,6 +702,10 @@ inline Outcome boot(Dep::FlashPage& rec, Region& stage, Region& backup, Region& 
         continue;
       case PROGRAMMING:
         if (r.done[T_PROGRAM] < r.pages) {
+          if (!usb_checked) {   // a USB install over the apply is never written over
+            usb_checked = true;
+            if (usbInstalled(r, main, buf)) return usbEnd(rec, r, s, stage, backup);
+          }
           if (!stage_checked) {   // the stage must still be the armed image before more of main is written
             stage_checked = true;
             if (!shaEquals(stage, r.length, r.sha, buf, ps)) {
@@ -672,6 +755,10 @@ inline Outcome boot(Dep::FlashPage& rec, Region& stage, Region& backup, Region& 
           // the revert's source must hold the old pages before any page of main is erased
           if (!shaEquals(backup, r.pages * ps, r.digest, buf, ps)) return halt(rec, r, s, main, buf);
         }
+        if (!usb_checked) {   // a USB install over the apply is never written over, nor taken for the revert's own work
+          usb_checked = true;
+          if (usbInstalled(r, main, buf, &backup)) return usbEnd(rec, r, s, stage, backup);
+        }
         if (r.done[T_REVERT] < r.pages) {
           if (!nextPage(r, T_REVERT, &pg, &off, &word)) return halt(rec, r, s, main, buf);
           if (!copyPage(backup, main, pg, ps, ps, buf, rec, off, word, &unreadable)) return halt(rec, r, s, main, buf);
@@ -685,6 +772,22 @@ inline Outcome boot(Dep::FlashPage& rec, Region& stage, Region& backup, Region& 
     }
   }
   return {HALT, CORRUPT};
+}
+
+// Runs at every reset, before main. Returns once main may start (or must not); every step is recorded first, so a power
+// cut anywhere resumes from the record at the next reset. Where the steps end without starting main (a halt, or DFU),
+// and before the steps first write main in a reset (programming, reverting), a USB install over the apply ends it
+// instead: the record is cleared in the clear's order (cleared mark, the stage's and the backup's first pages, the
+// record page) and main starts. A cut in that clear leaves the record as it was (the next reset clears again), being
+// cleared (main starts), or, from a torn erase, any earlier step over spoiled sources; none of them writes main. A clear
+// the flash refuses still starts main, which is whole; the running image then ends the record like any other.
+inline Outcome boot(Dep::FlashPage& rec, Region& stage, Region& backup, Region& main) {
+  const Outcome o = applySteps(rec, stage, backup, main);
+  if (o.action == BOOT_MAIN) return o;
+  Record r;   // nothing armed, corrupt or being cleared: no digest, so never a USB install (and never reached here)
+  const State s = recordRead(rec, &r);
+  if (!usbInstalled(r, main, pageBuf())) return o;
+  return usbEnd(rec, r, s, stage, backup);
 }
 
 }  // namespace Ldr
