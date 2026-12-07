@@ -27,6 +27,8 @@ Status runLine(OpContext& c, NetProfileHost& h, const char* line) {
     // The staged-anchor refusals are named, so a manager can resume (MQTT.md, "A CA in pieces"): no stage for this profile
     // (never begun, ended, timed out, a reboot, or another profile's), an offset that is not the staged length, and an end
     // whose certificate is not the size and SHA-256 that begin gave.
+    // Never zero (MQTT.md): the last anchored discovery profile of a site stays for any caller but the cable.
+    if (strstr(reply, "last anchored discovery profile")) { c.error = "last-anchor"; return ST_REFUSED; }
     if (strstr(reply, "ca begin first")) c.error = "not-staged";
     else if (strstr(reply, "is not the staged length")) c.error = "offset";
     else if (strstr(reply, "not the size and SHA-256")) c.error = "ca-mismatch";
@@ -174,6 +176,12 @@ Status opMqttAnchor(OpContext& c, NetProfileHost& h) {
   JsonWriter& w = *c.out;
   w.key("profile"); w.unum(idx);
   w.key("anchor"); w.str(anchor);
+  // The identity of the anchor now held: a fingerprint, or the SHA-256 of the CA's DER (as `ca_begin` states it).
+  char reply[LINE];
+  reply[0] = 0;
+  snprintf(line, sizeof(line), "get mqtt.profile %u anchor", idx);
+  const char* sp = h.run(h.user, line, reply, sizeof(reply)) && strncmp(reply, "> ", 2) == 0 ? strchr(reply + 2, ' ') : nullptr;
+  if (sp && strlen(sp + 1) == 64) { w.key("sha256"); w.str(sp + 1); }
   return ST_OK;
 }
 
