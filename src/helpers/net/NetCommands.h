@@ -11,9 +11,10 @@
   #include <helpers/mqtt/MqttController.h>
 #endif
 
-// True when the line was one of these; reply is the answer. save stores the role's prefs.
+// True when the line was one of these; reply is the answer. save stores the role's prefs. `cable`: the caller is the
+// cable, the one caller that may leave a site with no anchored discovery profile (docs/MQTT.md, "Never zero").
 template <class Prefs>
-inline bool netCommand(Prefs& prefs, void (*save)(void*), void* user, const char* command, char* reply) {
+inline bool netCommand(Prefs& prefs, void (*save)(void*), void* user, const char* command, char* reply, bool cable) {
   // Wi-Fi profiles: `set|get wifi.profile(s) ...`; the stock wifi.ssid / wifi.pwd / wifi.clear are profile 0.
   // A password is write-only: no reply below ever carries one.
   {
@@ -80,7 +81,7 @@ inline bool netCommand(Prefs& prefs, void (*save)(void*), void* user, const char
   // MQTT broker profiles: `set|get mqtt.profile(s) ...`. Credentials are write-only: no reply carries one.
   {
     MqttProfileChange change;
-    if (mqttProfileCommand(prefs.mqtt_profiles, mqttController().started() ? mqttController().core() : nullptr, prefs.posture, command, reply, 150, change)) {
+    if (mqttProfileCommand(prefs.mqtt_profiles, mqttController().started() ? mqttController().core() : nullptr, prefs.posture, command, reply, 150, change, cable)) {
       if (change.changed) {
         save(user);
         mqttController().profileChanged(change.index, change.credentials);

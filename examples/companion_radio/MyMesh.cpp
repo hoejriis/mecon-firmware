@@ -3073,7 +3073,8 @@ bool MyMesh::handleCommand(const char* command, uint32_t sender_timestamp, char*
   }
 
 #ifdef ENABLE_WIFI_INTERFACE
-  if (netCommand(_prefs, [](void* self) { static_cast<MyMesh*>(self)->savePrefs(); }, this, command, reply)) return true;
+  if (netCommand(_prefs, [](void* self) { static_cast<MyMesh*>(self)->savePrefs(); }, this, command, reply,
+                 Cli::principalOf(_cli_ctx) == Cli::P_CABLE)) return true;
 #endif
 
   if (strcmp(command, "board") == 0) {

@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/hoejriis/mecon-firmware/docs/contract/schema/net.profile.clear.result.json",
   "title": "Result of net.profile.clear",
-  "description": "The Wi-Fi or broker profile that was removed. A caller other than the cable may not clear the profile its own session runs on (refused, in-use).",
+  "description": "The Wi-Fi or broker profile that was removed. A caller other than the cable may not clear the profile its own session runs on (refused, in-use), nor the last anchored discovery profile of a site (refused, last-anchor).",
   "type": "object",
   "additionalProperties": false,
   "required": ["kind", "profile"],

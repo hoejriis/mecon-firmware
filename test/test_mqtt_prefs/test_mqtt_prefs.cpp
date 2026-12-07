@@ -10,6 +10,7 @@
 
 #include "../../src/helpers/CompanionNodePrefs.h"
 #include "helpers/mqtt/MqttCore.h"
+#include <Utils.h>
 
 // CommonRadioPrefs.cpp needs the board layer (target.h); the radio settings are not under test here.
 bool CommonRadioPrefs::setByKey(const char*, const char*) { return false; }
@@ -48,10 +49,11 @@ public:
 };
 
 
-static std::string cmd(MqttProfiles& p, const char* c, uint8_t posture = Posture::NORMAL, const MqttCore* core = nullptr) {
+static std::string cmd(MqttProfiles& p, const char* c, uint8_t posture = Posture::NORMAL, const MqttCore* core = nullptr,
+                       bool cable = true) {
   char reply[160] = {0};
   MqttProfileChange ch;
-  if (!mqttProfileCommand(p, core, posture, c, reply, 150, ch)) return "<unhandled>";
+  if (!mqttProfileCommand(p, core, posture, c, reply, 150, ch, cable)) return "<unhandled>";
   return reply;
 }
 
@@ -320,13 +322,13 @@ TEST(MqttProfileCli, ReportsWhatChanged) {
   MqttProfiles p;
   char reply[160];
   MqttProfileChange ch;
-  ASSERT_TRUE(mqttProfileCommand(p, nullptr, 0, "set mqtt.profile 4 host x", reply, 150, ch));
+  ASSERT_TRUE(mqttProfileCommand(p, nullptr, 0, "set mqtt.profile 4 host x", reply, 150, ch, true));
   EXPECT_TRUE(ch.changed); EXPECT_EQ(4, ch.index); EXPECT_TRUE(ch.credentials);
-  ASSERT_TRUE(mqttProfileCommand(p, nullptr, 0, "set mqtt.profile 4 priority 9", reply, 150, ch));
+  ASSERT_TRUE(mqttProfileCommand(p, nullptr, 0, "set mqtt.profile 4 priority 9", reply, 150, ch, true));
   EXPECT_TRUE(ch.changed); EXPECT_EQ(4, ch.index); EXPECT_FALSE(ch.credentials);
-  ASSERT_TRUE(mqttProfileCommand(p, nullptr, 0, "get mqtt.profiles", reply, 150, ch));
+  ASSERT_TRUE(mqttProfileCommand(p, nullptr, 0, "get mqtt.profiles", reply, 150, ch, true));
   EXPECT_FALSE(ch.changed);
-  ASSERT_TRUE(mqttProfileCommand(p, nullptr, 0, "set mqtt.profile 4 host", reply, 150, ch));
+  ASSERT_TRUE(mqttProfileCommand(p, nullptr, 0, "set mqtt.profile 4 host", reply, 150, ch, true));
   EXPECT_FALSE(ch.changed);
 }
 
@@ -553,7 +555,7 @@ TEST(MqttCa, NothingIsSavedBeforeCaEnd) {
   MqttProfiles p;
   MqttProfileChange ch;
   char reply[160];
-  auto run = [&](const char* c) { mqttProfileCommand(p, nullptr, Posture::NORMAL, c, reply, 150, ch); return ch.changed; };
+  auto run = [&](const char* c) { mqttProfileCommand(p, nullptr, Posture::NORMAL, c, reply, 150, ch, true); return ch.changed; };
   EXPECT_FALSE(run("set mqtt.profile 0 ca begin"));
   EXPECT_FALSE(run("set mqtt.profile 0 ca add AAAA"));
   p.dropStage();
@@ -751,4 +753,107 @@ TEST(MqttCa, CertificateDatesAreComparedToTheSecond) {
   EXPECT_FALSE(mqttCertDatesHold(from, to, {2026, 11, 1, 0, 0, 1})) << "expired";
   EXPECT_FALSE(mqttCertDatesHold(from, to, {2025, 12, 31, 23, 59, 59})) << "an earlier year, though a later month";
   EXPECT_FALSE(mqttCertDatesHold(from, to, {2027, 1, 1, 0, 0, 0})) << "a later year, though an earlier month";
+}
+
+// ---- Never zero: the last anchored discovery profile of a site stays for any caller but the cable
+
+static void anchoredDiscovery(MqttProfiles& p, int idx, const char* site) {
+  char c[96];
+  snprintf(c, sizeof(c), "set mqtt.profile %d type discovery", idx); cmd(p, c);
+  snprintf(c, sizeof(c), "set mqtt.profile %d site %s", idx, site); cmd(p, c);
+  snprintf(c, sizeof(c), "set mqtt.profile %d anchor %s", idx, ANCHOR); cmd(p, c);
+}
+
+static bool refusedAsLast(const std::string& r) { return r.find("last anchored discovery profile of site") != std::string::npos; }
+
+TEST(MqttNeverZero, EveryWayToEmptyASiteIsRefusedForARemoteCaller) {
+  const char* ways[] = {"set mqtt.profile 2 clear", "set mqtt.profile 2 type static", "set mqtt.profile 2 anchor clear",
+                        "set mqtt.profile 2 site other"};
+  for (const char* w : ways) {
+    MqttProfiles p;
+    anchoredDiscovery(p, 2, "home");
+    const std::string r = cmd(p, w, Posture::NORMAL, nullptr, false);
+    EXPECT_TRUE(refusedAsLast(r)) << w << ": " << r;
+    EXPECT_EQ(MqttProfile::Discovery, p.p[2].kind) << w;
+    EXPECT_STREQ("home", p.p[2].site) << w;
+    EXPECT_STREQ(ANCHOR, p.p[2].anchor) << w;
+  }
+  // A CA anchor cleared with `ca clear` leaves none either.
+  MqttProfiles p;
+  cmd(p, "set mqtt.profile 0 type discovery");
+  cmd(p, "set mqtt.profile 0 site home");
+  ASSERT_EQ(0u, sendCa(p, 0, fakeCaB64(300)).find("> profile 0 anchor is a CA"));
+  EXPECT_TRUE(refusedAsLast(cmd(p, "set mqtt.profile 0 ca clear", Posture::NORMAL, nullptr, false)));
+  EXPECT_TRUE(p.p[0].hasCa());
+}
+
+TEST(MqttNeverZero, TheCableMayEmptyASite) {
+  const char* ways[] = {"set mqtt.profile 2 clear", "set mqtt.profile 2 type static", "set mqtt.profile 2 anchor clear",
+                        "set mqtt.profile 2 site other"};
+  for (const char* w : ways) {
+    MqttProfiles p;
+    anchoredDiscovery(p, 2, "home");
+    const std::string r = cmd(p, w, Posture::NORMAL, nullptr, true);
+    EXPECT_EQ(0u, r.find("> profile 2")) << w << ": " << r;
+  }
+}
+
+TEST(MqttNeverZero, ASecondAnchoredProfileOfTheSiteMayGo) {
+  MqttProfiles p;
+  anchoredDiscovery(p, 1, "home");
+  anchoredDiscovery(p, 4, "home");
+  EXPECT_EQ(0u, cmd(p, "set mqtt.profile 1 clear", Posture::NORMAL, nullptr, false).find("> profile 1 cleared"));
+  // Now profile 4 is the last one.
+  EXPECT_TRUE(refusedAsLast(cmd(p, "set mqtt.profile 4 clear", Posture::NORMAL, nullptr, false)));
+}
+
+TEST(MqttNeverZero, OnlyTheSameSiteCounts) {
+  MqttProfiles p;
+  anchoredDiscovery(p, 1, "home");
+  anchoredDiscovery(p, 3, "office");
+  EXPECT_TRUE(refusedAsLast(cmd(p, "set mqtt.profile 1 clear", Posture::NORMAL, nullptr, false)));
+  // An unanchored discovery profile of the site is not an anchored one.
+  cmd(p, "set mqtt.profile 5 type discovery");
+  cmd(p, "set mqtt.profile 5 site home");
+  EXPECT_TRUE(refusedAsLast(cmd(p, "set mqtt.profile 1 anchor clear", Posture::NORMAL, nullptr, false)));
+  // A static profile is not one either.
+  cmd(p, "set mqtt.profile 0 type static");
+  cmd(p, "set mqtt.profile 0 host broker.example");
+  cmd(p, ("set mqtt.profile 0 anchor " + std::string(ANCHOR)).c_str());
+  EXPECT_TRUE(refusedAsLast(cmd(p, "set mqtt.profile 1 type static", Posture::NORMAL, nullptr, false)));
+}
+
+TEST(MqttNeverZero, ChangesThatKeepTheSiteAnchoredAreAllowed) {
+  MqttProfiles p;
+  anchoredDiscovery(p, 2, "home");
+  const std::string fp2 = "ffeeddccbbaa99887766554433221100ffeeddccbbaa99887766554433221100";
+  // Re-anchoring (rotation on one profile), the same site again, a CA in place of the fingerprint, other fields.
+  EXPECT_EQ(0u, cmd(p, ("set mqtt.profile 2 anchor " + fp2).c_str(), Posture::NORMAL, nullptr, false).find("> profile 2 anchor updated"));
+  EXPECT_EQ(0u, cmd(p, "set mqtt.profile 2 site home", Posture::NORMAL, nullptr, false).find("> profile 2 site ID updated"));
+  EXPECT_EQ(0u, cmd(p, "set mqtt.profile 2 type discovery", Posture::NORMAL, nullptr, false).find("> profile 2 is a discovery"));
+  EXPECT_EQ(0u, cmd(p, "set mqtt.profile 2 priority 9", Posture::NORMAL, nullptr, false).find("> profile 2 priority"));
+  // A profile that serves no site yet is free to change.
+  cmd(p, "set mqtt.profile 3 type discovery");
+  EXPECT_EQ(0u, cmd(p, "set mqtt.profile 3 clear", Posture::NORMAL, nullptr, false).find("> profile 3 cleared"));
+}
+
+TEST(MqttAnchorRead, NamesTheKindAndItsSha256) {
+  MqttProfiles p;
+  EXPECT_EQ("> unset", cmd(p, "get mqtt.profile 1 anchor"));
+  cmd(p, "set mqtt.profile 1 type discovery");
+  cmd(p, ("set mqtt.profile 1 anchor " + std::string(ANCHOR)).c_str());
+  EXPECT_EQ("> fingerprint " + std::string(ANCHOR), cmd(p, "get mqtt.profile 1 anchor"));
+  const std::string ca = fakeCaB64(300, 9);
+  ASSERT_EQ(0u, sendCa(p, 1, ca).find("> profile 1 anchor is a CA"));
+  // The SHA-256 of the DER: what `ca begin <size> <sha256>` states. Computed here from the decoded text.
+  uint8_t der[1500];
+  const int n = mqttCaDecode(ca.c_str(), der, sizeof(der));
+  ASSERT_GT(n, 0);
+  uint8_t h[32];
+  mesh::Utils::sha256(h, sizeof(h), der, n);
+  char hex[65];
+  for (int k = 0; k < 32; k++) snprintf(hex + 2 * k, 3, "%02x", h[k]);
+  EXPECT_EQ("> ca " + std::string(hex), cmd(p, "get mqtt.profile 1 anchor"));
+  // Readable by anyone who may read the profile: it is a read, not subject to the never-zero rule.
+  EXPECT_EQ("> ca " + std::string(hex), cmd(p, "get mqtt.profile 1 anchor", Posture::NORMAL, nullptr, false));
 }
