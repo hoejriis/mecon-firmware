@@ -52,7 +52,7 @@ get mqtt.status
 
 **Over WebSocket.** `transport ws`, with `path` if the broker does not use `/mqtt`.
 
-`get mqtt.status` reports `tls=verified` only when the anchor matched. A TLS link without an anchor reads `tls=unverified`, and a broker on it cannot manage the device. Hardened refuses plain profiles, and TLS profiles without an anchor (on main, not yet in a release). When a manager has assigned broker roles, the device tries a local broker first, then the primary, then the secondary, and uses priority within a role ([MQTT](MQTT.md)).
+`get mqtt.status` reports `tls=verified` only when the anchor matched. A TLS link without an anchor reads `tls=unverified`, and a broker on it cannot manage the device. Hardened refuses plain profiles, and TLS profiles without an anchor (since v0.4.0). When a manager has assigned broker roles, the device tries a local broker first, then the primary, then the secondary, and uses priority within a role ([MQTT](MQTT.md)).
 
 ## Next
 

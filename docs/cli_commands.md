@@ -415,7 +415,7 @@ Refer to the node's manual for the correct settings to use.
 **Parameters:**
 - `new_password`: New admin password
 
-**Note:** the reply is `password now set`; it no longer echoes the new password (on main, not yet in a release).
+**Note:** the reply is `password now set`; it no longer echoes the new password (since v0.4.0).
 
 **Set by build flag:** `ADMIN_PASSWORD`
 
@@ -435,7 +435,7 @@ Refer to the node's manual for the correct settings to use.
 **Parameters:**
 - `password`: Guest password
 
-**Note:** `get guest.password` answers only on the local console outside the Hardened posture; a remote admin is refused (on main, not yet in a release).
+**Note:** `get guest.password` answers only on the local console outside the Hardened posture; a remote admin is refused (since v0.4.0).
 
 **Set by build flag:** `ROOM_PASSWORD` (Room Server only)
 

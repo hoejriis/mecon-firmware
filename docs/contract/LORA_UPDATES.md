@@ -1,6 +1,6 @@
 # Signed firmware updates over LoRa
 
-> **Status: version 0 (2026-11-23), in the ESP32 builds since v0.3.21 and in the simulator; not run on real radios, so nothing here is bench-verified.** Built: the bulk frame and answer codec (`LoraBulk`), the target's transfer state (`LoraTransfer`), the target side of the transfer (`update.manifest.part`, an `update.offer` with `source.lora`, the `paused` state and its resume, the writing of the slot with durable `next`, and the verify, activate and confirm a push has), the target's radio side (a point-to-point bulk frame goes to the transfer, a bulk frame on the management channel is dropped and counted, block answers go back to the peer the frames came from through the duty window), and the gateway's `rf.bulk` and `rf.status` with the 80% bulk ceiling, the carrying of `update.manifest`, `update.manifest.part`, `update.offer` and `update.status` over the radio, point to point only, in builds with the path, and the reference manager with its fixtures and simulator tests (section 11); the manager's control requests use the radio (`LoraControl`) by default, with `--target-port` as an option. On `main`, not yet in a release: a deflate transfer (sections 6 and 7), which a manifest names with `image.encoding` and `image.transfer_size`, inflated by the target as it writes, in the firmware, the reference manager, the fixtures and the simulator; the release workflow does not publish deflate manifests or transfers yet (section 12). Not built: the fast preset (an offer naming a preset is `unsupported`), and nRF52. It extends the [signed update](UPDATES.md)
+> **Status: version 0 (2026-11-23), in the ESP32 builds since v0.3.21 and in the simulator; not run on real radios, so nothing here is bench-verified.** Built: the bulk frame and answer codec (`LoraBulk`), the target's transfer state (`LoraTransfer`), the target side of the transfer (`update.manifest.part`, an `update.offer` with `source.lora`, the `paused` state and its resume, the writing of the slot with durable `next`, and the verify, activate and confirm a push has), the target's radio side (a point-to-point bulk frame goes to the transfer, a bulk frame on the management channel is dropped and counted, block answers go back to the peer the frames came from through the duty window), and the gateway's `rf.bulk` and `rf.status` with the 80% bulk ceiling, the carrying of `update.manifest`, `update.manifest.part`, `update.offer` and `update.status` over the radio, point to point only, in builds with the path, and the reference manager with its fixtures and simulator tests (section 11); the manager's control requests use the radio (`LoraControl`) by default, with `--target-port` as an option. Since v0.4.0: a deflate transfer (sections 6 and 7), which a manifest names with `image.encoding` and `image.transfer_size`, inflated by the target as it writes, in the firmware, the reference manager, the fixtures and the simulator; the release workflow publishes a deflate manifest and transfer for each ESP32 variant (section 6, "In a release"). Not built: the fast preset (an offer naming a preset is `unsupported`), and nRF52. It extends the [signed update](UPDATES.md)
 > lifecycle to a LoRa delivery path and [management over LoRa](LORA_MANAGEMENT.md) to carry image bytes. It is written to
 > be agreed between this firmware and a public manager (the reference Backend), before either implements it. Section 12
 > lists what is still open. Over LoRa the target carries `update.manifest`, `update.manifest.part`, `update.offer` and `update.status`, point to point only and in builds that have the path (section 8).
@@ -151,7 +151,7 @@ The image travels as raw bytes, never as base64 or JSON, because on LoRa every b
   of the current block in RAM until the gap is filled (at most `block` × `frame_bytes`). On nRF52 see section 8.
 - **Deflate.** A manifest may name a deflate-compressed transfer (`image.encoding: "deflate"`, with `transfer_size`). The
   target inflates as it writes, and the digest is over the inflated image, which is what runs. Section 12 holds the
-  question of page-level deltas. *(On `main`, not yet in a release.)*
+  question of page-level deltas. *(Since v0.4.0.)*
   - **The manifest.** `image.encoding` is `"raw"` (the default, when it is absent) or `"deflate"`; anything else, in any
     case, is `bad-manifest`. `image.transfer_size` is the bytes that travel, 1 to 16 MB: required with `"deflate"`, and with
     `"raw"` allowed only equal to `size`. A `bootloader-dfu` manifest that names `"deflate"` is `bad-manifest`. The encoding
@@ -175,7 +175,7 @@ The image travels as raw bytes, never as base64 or JSON, because on LoRa every b
     It names no operation, so `hello` lists it on every link, LoRa included (on LoRa the list is paged at about 700 bytes and
     it comes after the operations). A manager offers a manifest that names `"deflate"` only to a target that lists it, and
     the raw manifest to any other: a target that does not list it may refuse the deflate one at staging (`bad-manifest`).
-    A build without the LoRa path (section 8) does not list it. *(On `main`, not yet in a release.)*
+    A build without the LoRa path (section 8) does not list it. *(Since v0.4.0.)*
   - **In a release.** The raw manifest of each variant stays as it is, so every running image can stage it. Each ESP32
     variant (kind `app`) also gets a second signed manifest, `<variant>-<version>.deflate.manifest.json`, which is the raw
     one with `image.encoding` `"deflate"` and `image.transfer_size` added and nothing else changed, and the transfer itself,
@@ -203,7 +203,7 @@ The image travels as raw bytes, never as base64 or JSON, because on LoRa every b
   boot and one after a reboot are the same: the slot is reopened at 65,536 bytes times the piece's number, the offer's answer
   carries that `next`, and the frames of that piece are sent and written again (on NOR flash the same bytes). A pause or a
   reboot therefore costs at most one piece's frames again, about 380 for a 64 KB piece of a release image. The block answers
-  carry the live `next` as for a raw transfer. *(On `main`, not yet in a release.)*
+  carry the live `next` as for a raw transfer. *(Since v0.4.0.)*
 - **Resume.** A new signed `update.offer` naming the same manifest, with a later `window_end`, while the job is paused,
   resumes it: same job, same token, `next` as kept; the answer is the offer's answer, with `next` as it stands. A signed request
   cannot reuse a job number (AUTHORITY section 8), so a resume is matched by the manifest's hash under any newer `job_id`, and
@@ -340,13 +340,13 @@ A Backend implements the manager side of sections 3 to 7 against the same fixtur
 9. ~~The 80% bulk ceiling of the duty window.~~ Built at 80%, in the gateway; whether it is the right figure waits for the bench.
 10. The `fast` preset's parameters: SF7 at 250 kHz or at 125 kHz (section 9), chosen on a bench measurement of
     airtime and loss beside the public preset's traffic.
-11. ~~The deflate transfer's format, how it resumes, and how a release publishes it.~~ Built on `main` (sections 6 and 7):
+11. ~~The deflate transfer's format, how it resumes, and how a release publishes it.~~ Built since v0.4.0 (sections 6 and 7):
     64 KB pieces, each its own raw deflate stream with a 4 KB window, starting on a frame, so a resume starts again at a
     piece. A running image that predates `image.encoding` refuses a manifest that carries it, so a release keeps its raw
     manifest per variant and adds a second signed manifest per ESP32 variant that names the deflate transfer, with the
     transfer as an asset and both in the update set's index (section 6, "In a release"; UPDATES section 3.1). A build that
     takes it lists `update.lora.deflate` in `hello`, and a manager offers the deflate manifest only to a target that lists it.
-    Not yet shown: a release signed this way on the signing runner, and the transfer on real radios.
+    Shown: v0.4.0 was signed this way on the signing runner, with a deflate manifest and transfer for each Heltec variant. Not yet shown: the transfer on real radios.
 
 ### The nRF52 apply loader
 
@@ -479,7 +479,7 @@ one by the backup digest). Otherwise it stays in the bootloader's USB DFU. An en
 retries at once, the same way. So a board never resets in a loop: at most 3 retries, then main or USB recovery. A torn
 halt entry counts no retry.
 
-**A USB install over an apply** *(on `main`, not yet in a release)*. A USB install leaves the record page as it was.
+**A USB install over an apply** *(since v0.4.0)*. A USB install leaves the record page as it was.
 The Adafruit bootloader keeps the pages from 0xEA000 to 0xF4000, the record page among them, across a serial DFU and a
 UF2:
 - a serial DFU package carries only the application, and the bootloader erases only the pages the image covers;
