@@ -71,7 +71,8 @@ def test_gps_on_a_board_without_a_receiver(ether, nodes, kind):
     assert res["advert"] in ("none", "share", "prefs"), "the policy is a setting, receiver or not: %s" % res
     r = d.i.request("gps.sync")
     assert r["status"] == "failed" and r["error"] == "no-gps", r
-    assert d.i.request("gps.set", {"on": True})["status"] == "ok", "the toggle is a setting, receiver or not, as in the CLI"
+    r = d.i.request("gps.set", {"on": True})
+    assert r["status"] == "failed" and r["error"] == "no-gps", r   # from MeshCore 1.19.0 the toggle is the receiver's
     lat = d.cli.command("get lat")
     r = d.i.request("gps.setloc")
     assert r["status"] == "failed" and r["error"] == "no-gps", r   # no receiver, so no position to save (#570)

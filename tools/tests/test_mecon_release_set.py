@@ -64,7 +64,7 @@ def test_a_tag_that_is_not_a_plain_version_is_refused():
     for bad in ("0.2.0", "v0.2", "v0.2.0-rc1", "v0.2.x"):
         with pytest.raises(SystemExit):
             rs.version_of(bad)
-    assert rs.version_of("v0.2.0") == "v1.18.0-mecon.0.2.0"
+    assert rs.version_of("v0.2.0") == "v1.19.0-mecon.0.2.0"
 
 
 @pytest.fixture
@@ -80,7 +80,7 @@ def signed_set(tmp_path, monkeypatch):
     images.mkdir(); signed.mkdir()
     (images / "x.bin").write_bytes(b"image bytes")
     rs.manifests(str(images), "v0.2.0", "c" * 40, kid, 1790000000, str(manifests))
-    name = "x-v1.18.0-mecon.0.2.0"
+    name = "x-v1.19.0-mecon.0.2.0"
     sign_all(seed, manifests, signed)
     rs.index(str(images), "v0.2.0", str(signed))
     keys = tmp_path / "keys.json"
@@ -92,7 +92,7 @@ def test_a_properly_signed_set_passes_and_its_index_is_the_contracts(signed_set)
     signed, name, keys, *_ = signed_set
     rs.verify(str(signed), str(keys))
     idx = json.loads((signed / "update-set.json").read_text())
-    assert idx["set"] == 1 and idx["line"] == "public" and idx["version"] == "v1.18.0-mecon.0.2.0"
+    assert idx["set"] == 1 and idx["line"] == "public" and idx["version"] == "v1.19.0-mecon.0.2.0"
     e = idx["variants"][0]
     assert sorted(e) == sorted(["variant", "hardware", "role", "kind", "manifest", "image", "image_sha256", "image_size", "manifest_sha256",
                                 "deflate_manifest", "deflate_manifest_sha256", "deflate_transfer", "deflate_transfer_sha256",
@@ -191,10 +191,10 @@ def test_a_good_uf2_passes_is_published_and_its_base_recorded(dfu_set):
     rs.verify(str(signed), str(keys))
     idx = {e["variant"]: e for e in json.loads((signed / "update-set.json").read_text())["variants"]}
     n = idx["n"]
-    assert n["recovery_uf2"] == "n-v1.18.0-mecon.0.2.0.uf2" and n["recovery_uf2_base"] == "0x27000"
+    assert n["recovery_uf2"] == "n-v1.19.0-mecon.0.2.0.uf2" and n["recovery_uf2_base"] == "0x27000"
     assert n["recovery_uf2_sha256"] == hashlib.sha256((images / "n.uf2").read_bytes()).hexdigest()
     assert (signed / n["recovery_uf2"]).read_bytes() == (images / "n.uf2").read_bytes()
-    assert not any(k.startswith("recovery") for k in idx["e"]) and not (signed / "e-v1.18.0-mecon.0.2.0.uf2").exists()
+    assert not any(k.startswith("recovery") for k in idx["e"]) and not (signed / "e-v1.19.0-mecon.0.2.0.uf2").exists()
 
 
 def test_the_base_is_read_from_the_uf2_not_assumed(dfu_set):
@@ -245,13 +245,13 @@ def test_the_index_needs_a_uf2_for_every_bootloader_dfu_variant_and_none_for_an_
     (images / "n.uf2").write_bytes(make_uf2(APP))
     (images / "e.uf2").write_bytes(b"not looked at")      # an ESP32 variant neither needs nor takes one
     rs.index(str(images), "v0.2.0", str(signed))
-    assert not (signed / "e-v1.18.0-mecon.0.2.0.uf2").exists()
+    assert not (signed / "e-v1.19.0-mecon.0.2.0.uf2").exists()
 
 
 def test_verify_refuses_a_changed_uf2_a_swapped_uf2_and_an_index_without_one(dfu_set):
     images, signed, keys = dfu_set
     rs.index(str(images), "v0.2.0", str(signed))
-    asset = signed / "n-v1.18.0-mecon.0.2.0.uf2"
+    asset = signed / "n-v1.19.0-mecon.0.2.0.uf2"
     good = asset.read_bytes()
     asset.write_bytes(good[:-600] + bytes([good[-600] ^ 1]) + good[-599:])
     with pytest.raises(SystemExit, match="not the one listed"):
@@ -329,8 +329,8 @@ def manifest_of(signed, asset):
 
 def test_an_esp32_variant_gets_a_second_manifest_naming_its_deflate_transfer_and_the_raw_one_is_unchanged(deflate_set):
     images, man, signed, keys, _ = deflate_set
-    assert sorted(os.listdir(man)) == ["e-v1.18.0-mecon.0.2.0.deflate.manifest.txt", "e-v1.18.0-mecon.0.2.0.manifest.txt",
-                                       "n-v1.18.0-mecon.0.2.0.manifest.txt"], "no deflate manifest for an nRF52 package"
+    assert sorted(os.listdir(man)) == ["e-v1.19.0-mecon.0.2.0.deflate.manifest.txt", "e-v1.19.0-mecon.0.2.0.manifest.txt",
+                                       "n-v1.19.0-mecon.0.2.0.manifest.txt"], "no deflate manifest for an nRF52 package"
     rs.verify(str(signed), str(keys))
     e, n = entries(signed)["e"], entries(signed)["n"]
     raw = manifest_of(signed, e["manifest"])
@@ -340,7 +340,7 @@ def test_an_esp32_variant_gets_a_second_manifest_naming_its_deflate_transfer_and
     assert {**d, "image": raw["image"]} == raw, "nothing else differs"
     assert len(json.dumps(d, separators=(",", ":"))) <= 640
     transfer = (signed / e["deflate_transfer"]).read_bytes()
-    assert e["deflate_transfer"] == "e-v1.18.0-mecon.0.2.0.deflate" and e["deflate_manifest"] == "e-v1.18.0-mecon.0.2.0.deflate.manifest.json"
+    assert e["deflate_transfer"] == "e-v1.19.0-mecon.0.2.0.deflate" and e["deflate_manifest"] == "e-v1.19.0-mecon.0.2.0.deflate.manifest.json"
     assert len(transfer) == e["deflate_transfer_size"] < len(BIG) and e["deflate_transfer_sha256"] == hashlib.sha256(transfer).hexdigest()
     assert e["deflate_manifest_sha256"] == hashlib.sha256(json.loads((signed / e["deflate_manifest"]).read_text())["manifest"].encode()).hexdigest()
     out, starts = bulk.inflate_transfer(len(BIG), transfer)

@@ -1,6 +1,6 @@
 # CLI reference
 
-Every command line this firmware accepts, on every role, with where it works, who may run it and how it differs from stock MeshCore 1.18.0. The privilege engine behind the "who" columns is described in [Command-line engine](CLI.md); the stock commands are described in upstream's [CLI commands](cli_commands.md).
+Every command line this firmware accepts, on every role, with where it works, who may run it and how it differs from stock MeshCore 1.19.0. The privilege engine behind the "who" columns is described in [Command-line engine](CLI.md); the stock commands are described in upstream's [CLI commands](cli_commands.md).
 
 This page is checked against the source: `sim/tests/test_cli_reference_sync.py` fails when a command registered in `src/helpers/cli/CliRegistry.h`, or a `mecon.` command or a MECON Wi-Fi, MQTT, posture, audit, connectivity or contacts command in the source, has no row below, and when a row marked MECON names a command the source no longer has. It checks names, not behaviour: the prose in the Notes column is maintained by hand.
 
@@ -13,7 +13,7 @@ What has been checked on real boards is in [hardware evidence](HARDWARE_VERIFIED
 | USB / UART serial console | Repeater, Room server, Sensor | **cable** | A line typed at the serial port. The Companion's serial port speaks the binary app protocol instead; its text console is the rescue console below. |
 | Companion app frame `CMD_RUN_CLI_COMMAND` (66), reply `RESP_CODE_CLI_REPLY` (29) | Companion | **cable** over USB, **paired phone** over BLE (a PIN other than 0 and 123456), **untrusted** over the Wi-Fi/Ethernet TCP server and over BLE with a default PIN | The frame itself is gated as a `read`; the line inside is then classified. A line may carry a three-character prefix such as `ab\|` that is reflected in the reply. |
 | Rescue console | Companion | **cable** | Entered by a long press of the user button in the first 8 seconds after the UI starts, on boards that have one. The UI starts at the end of setup, when "Loading..." gives way to the logo screen; a press made earlier is not seen. Runs the Companion CLI plus a few file commands, see the last table. |
-| Remote LoRa admin | Repeater, Room server, Sensor | **remote admin** (login with the admin password), **guest** | A client logs in with the admin or guest password and sends CLI text. While the admin password is the stock default no admin login is accepted. `get acl`, `erase`, `stats-*`, `log` and `set freq` are console only at the handler level whatever the caller. The Sensor role still accepts the default admin password, as stock. |
+| Remote LoRa admin | Repeater, Room server, Sensor | **remote admin** (login with the admin password), **guest** | A client logs in with the admin, read-only or guest password and sends CLI text; only an admin login reaches the CLI (the read-only and guest logins reach the role's requests, as stock). While the admin password is the stock default no admin login is accepted, on the Sensor too. `get acl`, `erase`, `stats-*`, `log` and `set freq` are console only at the handler level whatever the caller. |
 | Remote LoRa CLI from a flagged contact | Companion | **flagged contact** | A contact the user flagged for remote CLI sends a CLI text message. Reads and `reboot` in Normal, nothing in Hardened. |
 | MQTT request topic `mecon/<node id>/cli/req` | Companion (Wi-Fi + MQTT builds), Heltec Repeater and Room server | **MQTT, TLS verified** or **plain / unverified** | JSON request, JSON reply on `.../cli/resp`; see [CLI.md](CLI.md#the-command-line-over-mqtt). Runs only on a TLS-verified session. |
 | Ethernet TCP console (RAK4631 `_ethernet` builds) | Repeater, Room server | **untrusted** until `login <admin password>`, then **Ethernet admin** | A plain-text line protocol on the network, so never the cable. Every line is refused and audited until the connection sends `login`; the login needs Normal posture and an admin password that has been set. Logged in, the connection has the remote admin's rights (not the key, `erase`, `poweroff`, posture or audit). Hardened turns it off. See [CLI.md](CLI.md#the-ethernet-console). |
@@ -23,25 +23,25 @@ What has been checked on real boards is in [hardware evidence](HARDWARE_VERIFIED
 
 A compact copy of the table in [Command-line engine](CLI.md#the-table), where the reply texts and the reasons are. Each cell is `Normal / Hardened`; `-` means allowed. The class of each command is the **Class** column of the tables below.
 
-| Caller | read | write | secret | posture | destructive | reboot |
-|---|---|---|---|---|---|---|
-| cable (USB / UART) | - / - | - / - | - / refused | - / - | - / - | - / - |
-| paired phone (BLE, own PIN) | - / - | - / - | - / refused | - / - | - / refused | - / - |
-| untrusted (TCP port, default-PIN BLE, Ethernet console before login, unset context) | refused | refused | refused | refused | refused | refused |
-| remote admin (LoRa, password set) | - / - | - / refused | local only / refused | refused | local only / refused | - / - |
-| remote admin, default password | refused | refused | refused | refused | refused | refused |
-| Ethernet console, logged in | - / off | - / off | local only / off | refused / off | local only / off | - / off |
-| guest (LoRa) | refused | refused | refused | refused | refused | refused |
-| flagged contact (Companion) | - / off | limited / off | limited / off | refused / off | limited / off | - / off |
-| MQTT, TLS verified | - / - | - / flag | refused | refused | refused | - / flag |
-| MQTT, plain or unverified | refused | refused | refused | refused | refused | refused |
-| device button | refused | refused | refused | allowed | refused | refused |
+| Caller | read | write | secret | posture | destructive | reboot | private |
+|---|---|---|---|---|---|---|---|
+| cable (USB / UART) | - / - | - / - | - / refused | - / - | - / - | - / - | - / - |
+| paired phone (BLE, own PIN) | - / - | - / - | - / refused | - / - | - / refused | - / - | - / - |
+| untrusted (TCP port, default-PIN BLE, Ethernet console before login, unset context) | refused | refused | refused | refused | refused | refused | refused |
+| remote admin (LoRa, password set) | - / - | - / refused | local only / refused | refused | local only / refused | - / - | refused |
+| remote admin, default password | refused | refused | refused | refused | refused | refused | refused |
+| Ethernet console, logged in | - / off | - / off | local only / off | refused / off | local only / off | - / off | refused / off |
+| guest (LoRa) | refused | refused | refused | refused | refused | refused | refused |
+| flagged contact (Companion) | - / off | limited / off | limited / off | refused / off | limited / off | - / off | refused / off |
+| MQTT, TLS verified | - / - | - / flag | refused | refused | refused | - / flag | - / - |
+| MQTT, plain or unverified | refused | refused | refused | refused | refused | refused | refused |
+| device button | refused | refused | refused | allowed | refused | refused | refused |
 
 *limited*: a flagged contact reads and reboots only. *off*: Hardened turns the remote CLI off, reads included. *flag*: allowed only when the broker profile is flagged for management (`set mqtt.profile <n> manage on`). *local only*: refused for the remote caller (explicit reply, audited). A command nobody registered is `write`. Lowering the posture (`set posture normal confirm`) and any `set posture` argument other than `hardened` additionally need the **cable**, whatever the cell says.
 
-Classes: `read` changes nothing; `write` changes settings or transmits (also every unregistered command); `secret` is private-key material; `posture` is the posture, the audit log, the connectivity mode and the broker-management flag; `destructive` erases or powers off, and also covers `start ota` and the cable-only `clock back`; `reboot` is exactly `reboot`. A cell reading `read / write` lists a getter and a setter.
+Classes: `read` changes nothing; `write` changes settings or transmits (also every unregistered command); `secret` is private-key material; `posture` is the posture, the audit log, the connectivity mode and the broker-management flag; `destructive` erases or powers off, and also covers `start ota`, the cable-only `clock back` and the cable-only `gps guard accept`; `reboot` is exactly `reboot`; `private` is a position (`gps fix`, `gps ref`), as the device interface's private telemetry. A cell reading `read / write` lists a getter and a setter.
 
-In the tables below *Origin* is **stock** (upstream 1.18.0, unchanged), **stock, behaviour changed** (upstream command, different behaviour here, see [Changed from stock](#changed-from-stock)) or **MECON** (added by this project). *console only* means the command handler itself runs the command only for the local console, over and above the class.
+In the tables below *Origin* is **stock** (upstream 1.19.0, unchanged), **stock, behaviour changed** (upstream command, different behaviour here, see [Changed from stock](#changed-from-stock)) or **MECON** (added by this project). *console only* means the command handler itself runs the command only for the local console, over and above the class.
 
 ## Companion
 
@@ -53,11 +53,19 @@ The commands the Companion CLI accepts, reached by the app frame, the rescue con
 | `reboot` | Restart the device. | stock | reboot | No reply. Exactly `reboot`. |
 | `poweroff` | Power the device off. | stock, behaviour changed | destructive | Cable and (Normal) paired phone only; never a flagged contact or a broker. Matched by prefix. |
 | `shutdown` | Same as `poweroff`. | stock, behaviour changed | destructive | As `poweroff`. |
-| `ver` | Firmware version and build date. | stock, behaviour changed | read | Full MECON identity, `v1.18.0-mecon.<tag>[+<n>.g<hash>][.dirty] (Build: <date>)`; stock printed `v1.18.0`. |
+| `ver` | Firmware version and build date. | stock, behaviour changed | read | Full MECON identity, `v1.19.0-mecon.<tag>[+<n>.g<hash>][.dirty] (Build: <date>)`; stock printed `v1.19.0`. |
 | `board` | Manufacturer / board name. | stock | read |  |
 | `get name` / `set name <name>` | Node name. | stock | read / write | `Error, bad chars` for invalid names. |
 | `set pin <n>` | Set the BLE pairing PIN. | stock | write | The reply shows the new PIN. A PIN of 0 or 123456 is a published default: a BLE session paired with it is treated as untrusted. The app frame `CMD_SET_DEVICE_PIN` is the same class. |
-| `get tz.offset` / `set tz.offset <-12..14>` | Time-zone offset in hours. | stock | read / write | `Error, must be from -12 to +14`. |
+| `get tz.offset` / `set tz.offset <-12..14>` | Time-zone offset in hours; fractions such as `5.5` or `5.75` are kept. | stock | read / write | `Error, must be from -12 to +14`. |
+| `get adc.multiplier` / `set adc.multiplier <0-10>` | Battery-reading fine tuning; 0 = board default. | stock | read / write | `Error: unsupported` on boards without it. |
+| `get ble.name` / `set ble.name [name]` | The name BLE advertises: by default the `MeshCore-` prefix and the node name; a name set here is advertised in full, without the prefix. No name returns to the default. | stock | read / write | Applies at the next BLE start (reboot). Changes the advertised name only: pairing, the PIN rules and the trust of a BLE link are unchanged. |
+| `get buzzer` / `set buzzer on\|off` | The buzzer, on boards with one. | stock | read / write |  |
+| `get ui.show_clock` / `get ui.auto_off_delay` / `get ui.auto_off_blank` / `get ui.auto_off_keep_msgs` / `get ui.backlight_delay` / `get ui.backlight_on_keys` / `get ui.backlight_on_msgs` / `get ui.gps_action` / `get ui.max_partial` / `get ui.nd_name` / `set ui.<setting> <value>` | Screen settings: the clock on the home page, when the screen goes off, the backlight, what the GPS page's button does, e-paper partial refreshes, names on the discovery page. | stock | read / write | Builds with a screen. The privacy rules of the screen apply whatever these say ([UI](UI.md#screen-privacy)). |
+| `gps` / `gps period` / `gps firstfix` / `gps fix_stats` / `gps guard` / `gps fence` | GPS state and diagnostics. | stock | read | Builds with a GPS receiver. |
+| `gps fix` / `gps ref` | The current fix, and the GPS guard's reference point. | stock, behaviour changed | private | A position: the cable, a paired phone, a TLS-verified broker or a signed request; never a flagged contact. |
+| `gps diag` / `gps on` / `gps off` / `gps once [-s]` / `gps period <time>` / `gps firstfix <s>` / `gps sync` / `gps guard on` / `gps guard off` / `gps fence <m>` | The receiver's diagnostics (a write, as before, so that the device interface's `gps.get` leaves it to callers that may write); switch the receiver, take one fix, periodic mode, first-fix limit, time sync, the GPS guard. | stock | write |  |
+| `gps guard accept` | Set the clock to the GPS time the guard flagged. | stock, behaviour changed | destructive | The cable only, as `clock back`: the time can go back. |
 | `get channel.favourites` / `set channel.favourite <slot> on\|off` | Companion (builds with channels): which channel slots notify the screen and buzzer. | MECON | read / write | `> 0,3` (slot numbers) or `> none`. Only a favourite channel's messages notify; direct messages always do ([UI](UI.md#notifications-direct-messages-and-favourite-channels)). The device interface sets the same with `favourite` on `channel.put`. `Error, empty slot` for a slot with no channel; `Error, usage: set channel.favourite <slot> on\|off`. Saved with the channel table. Not on the Wio-E5 mini Companion build. |
 | `get battery.guard` / `set battery.guard <fields>` | Battery guard settings: `enabled=on\|off low=<mV> critical=<mV> margin=<mV> wake=<s>`. Off by default. | MECON | read / write | *(Since v0.3.12.)* On the Heltec V3 and V4 *(on `main`, not yet in a release)* an armed guard puts the device into a timed protective sleep at a confirmed critical level and checks the battery at each wake ([OPERATIONS](contract/OPERATIONS.md)); on the other boards the settings only classify the level and answer the dry run. Nothing changes in the radio or in routing while it is awake. One value of `enabled=on\|off`, `low=<mV>`, `critical=<mV>`, `margin=<mV>` and `wake=<s>`, any of them in a request, each at most once, checked together with the stored ones as one whole: `low` is at least 100 above `critical` (`critical` 2500-4000, `low` 2600-4100), `margin` 50-500, `wake` 300-3600. Defaults: off, 3550, 3400, 100, 900. A refused request changes nothing and answers `Err - <reason>` (`bad-format`, `critical-out-of-range`, `low-out-of-range`, `low-not-above-critical`, `margin-out-of-range`, `wake-out-of-range`, `would-sleep-now`). `enabled=on` is refused `would-sleep-now` while the battery level is `critical`. Saved across reboots. Only on the Heltec V3 and V4, the Wio Tracker L1 and the T1000-E builds of the Companion and the Repeater: other boards and roles do not have the lines. Details in [OPERATIONS](contract/OPERATIONS.md). |
 | `get battery.guard.dry [<fields>]` | Dry run of the battery guard. | MECON | read | *(Since v0.3.12.)* What the guard would do now with the stored settings, or with the fields given, changing nothing: `> accepted=yes level=ok would_sleep=no reason=guard-off`, or `accepted=no refusal=<reason>`. `would_sleep` says what the guard decides from the level; the protective sleep also waits for three critical windows and for nothing to hold it ([OPERATIONS](contract/OPERATIONS.md)). |
@@ -166,7 +174,7 @@ These three roles share one command set (`CommonCLI`, with `MyMesh`/`SensorMesh`
 | `time <epoch-seconds>` | Set the clock; forward only. | stock | write | `(ERR: clock cannot go backwards)` otherwise. |
 | `start ota` | Start the board's over-the-air update mode. | stock | destructive | Off unless the build defines `ENABLE_WIFI_OTA`, and always refused on device-interface and nRF52 builds. An opted-in ESP32 build protects its Wi-Fi access point and every updater page with a credential drawn at each start and shown only in the reply. It stops after 10 minutes with no page request and no upload, and a second `start ota` while it runs reports the same session. |
 | `erase` | Format the file system (factory reset). | stock, behaviour changed | destructive | Console only (the handler requires the local console, a remote caller gets `ERR: not permitted`). Now also returns the posture to Normal and writes a factory-reset audit entry after the format. |
-| `ver` | Firmware version and build date. | stock, behaviour changed | read | Stock printed `v1.18.0 (Build: <date>)`; now the full MECON identity, `v1.18.0-mecon.<tag>[+<n>.g<hash>][.dirty] (Build: <date>)`. |
+| `ver` | Firmware version and build date. | stock, behaviour changed | read | Stock printed `v1.19.0 (Build: <date>)`; now the full MECON identity, `v1.19.0-mecon.<tag>[+<n>.g<hash>][.dirty] (Build: <date>)`. |
 | `board` | Manufacturer / board name. | stock | read | Exactly `board`. |
 | `power` | Battery voltage, USB, solar and charger state. | stock | read | Exactly `power`. |
 | `password <new>` | Change the admin password. | stock | write | The reply echoes the new password in clear (stock). While the admin password is the stock default (`password`, the build's own default, or empty) remote admin is off entirely; setting it here switches remote admin on. |
@@ -193,7 +201,9 @@ These three roles share one command set (`CommonCLI`, with `MyMesh`/`SensorMesh`
 | `get lon` / `set lon <deg>` | Longitude. | stock | read / write |  |
 | `get repeat` / `set repeat on\|off` | Forward other nodes' packets. | stock | read / write | Room server: `set repeat on` answers `ERR - repeat now deprecated`. |
 | `get allow.read.only` / `set allow.read.only on\|off` | Room server: let guests read without posting. | stock | read / write |  |
-| `get guest.password` / `set guest.password <pw>` | Guest password. | stock | read / write | Not write-only: `get guest.password` returns it in clear to any caller allowed to read (stock). |
+| `get guest.password` / `set guest.password <pw>` | Guest password. | stock | read / write | Not write-only: `get guest.password` returns it in clear to any caller allowed to read (stock). Must differ from the admin and read-only passwords. |
+| `get ro.password` / `set ro.password [pw]` | Read-only password: a login with it gets read-only access to the role's requests (status, telemetry), no CLI. No value clears it, which turns read-only logins off. | stock | read / write | Used by the Repeater's and the Sensor's logins; the Room server accepts the setting and does not use it. Not write-only, as `get guest.password`. Must differ from the admin and guest passwords. |
+| `get advert.loc` / `set advert.loc none\|share\|prefs` | Whether the advert carries a position: none, the GPS fix, or the stored `lat`/`lon`. | stock | read / write | The same setting as `gps advert`, in builds without a GPS too. |
 | `get owner.info` / `set owner.info <text>` | Owner text shown to clients; `\|` stands for a line break. | stock | read / write |  |
 | `get advert.interval` / `set advert.interval <minutes>` | Zero-hop advert interval; 0 = off, otherwise 60-240. | stock | read / write |  |
 | `get flood.advert.interval` / `set flood.advert.interval <hours>` | Flood advert interval; 0 = off, otherwise 3-168. | stock | read / write |  |
@@ -212,7 +222,10 @@ These three roles share one command set (`CommonCLI`, with `MyMesh`/`SensorMesh`
 | `get pwrmgt.support` / `get pwrmgt.source` / `get pwrmgt.bootreason` / `get pwrmgt.bootmv` | nRF52 power management: support, source, boot/shutdown reason, boot voltage. | stock | read | `ERROR: Power management not supported` where the build has none, except `bootreason`, which answers everywhere; nRF52 reports the real reset reason with or without power management. |
 | `get bridge.type` / `get bridge.enabled` / `set bridge.enabled on\|off` / `get bridge.delay` / `set bridge.delay <ms>` / `get bridge.source` / `set bridge.source rx\|tx` / `get bridge.baud` / `set bridge.baud <bps>` / `get bridge.channel` / `set bridge.channel <1-14>` / `get bridge.secret` / `set bridge.secret <text>` | Packet bridge to RS-232 or ESP-NOW; present only in builds with a bridge. | stock | read / write | `get bridge.secret` returns the secret in clear (stock). Not available in the MECON default builds. |
 | `powersaving` / `powersaving on\|off` | Show or set power saving. | stock | read / write | Exactly `powersaving` is `read`; `on` and `off` are `write`. nRF52 and ESP32 only. |
-| `gps` / `gps on\|off` / `gps sync` / `gps diag` / `gps setloc` / `gps advert [none\|share\|prefs]` | GPS state, switch, time sync, diagnostics, copy the fix to the node position, advert location policy. | stock | read / write | Only in builds with GPS. Exactly `gps` is `read`; every other `gps ...` line is `write`, so `gps diag` and a bare `gps advert` need write rights. |
+| `gps` / `gps period` / `gps firstfix` / `gps fix_stats` / `gps guard` / `gps fence` | GPS state and diagnostics. | stock | read | Only in builds with GPS. |
+| `gps fix` / `gps ref` | The current fix, and the GPS guard's reference point. | stock, behaviour changed | private | A position: the cable, a paired phone, a TLS-verified broker or a signed request; never a remote admin over LoRa or the Ethernet console. |
+| `gps diag` / `gps on` / `gps off` / `gps once [-s]` / `gps period <time>` / `gps firstfix <s>` / `gps sync` / `gps guard on` / `gps guard off` / `gps fence <m>` / `gps setloc` / `gps advert [none\|share\|prefs]` | The receiver's diagnostics (a write, as before, so that the device interface's `gps.get` leaves it to callers that may write); switch the receiver, take one fix, periodic mode, first-fix limit, time sync, the GPS guard, copy the fix to the node position, advert location policy. | stock | write | A bare `gps advert` reads the policy but is unregistered, so `write`. |
+| `gps guard accept` | Set the clock to the GPS time the guard flagged. | stock, behaviour changed | destructive | The cable only, as `clock back`: the time can go back. |
 | `sensor get <key>` / `sensor set <key> <value>` / `sensor list [start]` | Read, set and list the sensor board's settings. | stock | read / write | `sensor get` and `sensor list` are `read`; `sensor set` is `write`. |
 | `region` / `region get <name>` / `region list allowed\|denied` | List the region tree, show a region, list allowed or denied regions. | stock | read / write | Exactly `region` and `region get <name>` are `read`. `region list ...`, `region home`, `region default` (the queries without an argument too) are `write`, so a Hardened remote admin cannot ask them. |
 | `region load` / `region save` / `region put <name> [parent]` / `region remove <name>` / `region allowf <name>` / `region denyf <name>` / `region home [name]` / `region default [name\|<null>]` | Edit the region tree, flood permissions, home and default scope. | stock | write | `region load` reads the following lines until a blank one. |
@@ -288,7 +301,7 @@ The Heltec V3 and V4 Repeater and Room server builds also take the Companion's W
 
 Every stock command whose behaviour differs. Commands that only exist here are in the tables above, marked MECON.
 
-| Command | Stock 1.18.0 | This firmware |
+| Command | Stock 1.19.0 | This firmware |
 |---|---|---|
 | any command, any role | Each path (serial, app frame, remote text, repeater admin) had its own checks. | One gate, one table ([CLI.md](CLI.md)). A refusal is an explicit reply and an audit entry. An unregistered command is `write`. |
 | admin login (Repeater, Room server) | The default password `password` logged in. | Refused while the admin password is the stock default, the build's default, or empty; every remote admin command is refused too. The attempted password is never logged. |
@@ -302,7 +315,9 @@ Every stock command whose behaviour differs. Commands that only exist here are i
 | `set wifi.ssid`, `set wifi.pwd`, `set wifi.clear`, `get wifi.ssid` (Companion) | One network. | Profile 0 of a list of ten; applies at once, no reboot. |
 | `get wifi.status` (Companion) | `> connected` or `> disconnected`. | Profile, SSID, signal, address and uptime when connected; otherwise the state (`connecting`, `scanning`, `backoff`, `no-profile`, `off`). |
 | `get dutycycle` | `> <percent>%` from the airtime factor. | Regulatory report (band, limit in force, floor, user setting, airtime used); Sensor unchanged. `set dutycycle` and `set af` are as before but the limit that applies is the stricter of the setting and the regulatory floor of the band. |
-| `ver` | `v1.18.0 (Build: <date>)` | `v1.18.0-mecon.<tag>[+<n>.g<hash>][.dirty] (Build: <date>)`. The upstream base stays first. |
+| `ver` | `v1.19.0 (Build: <date>)` | `v1.19.0-mecon.<tag>[+<n>.g<hash>][.dirty] (Build: <date>)`. The upstream base stays first. |
+| `gps fix`, `gps ref` | Any caller the role let run commands. | `private`: a position, refused to a remote admin over LoRa, a flagged contact and the Ethernet console. |
+| `gps guard accept` | Any caller the role let run commands. | The cable only (`destructive`, as `clock back`), since the clock can go back. |
 | `rebuild` (Companion rescue console) | Reformatted the file system and re-saved. | Rebuilds the contacts from the persistent store without formatting; keeps damaged buckets aside. |
 | prefs saving (all settings) | Rewritten in place. | Written to a temporary file, verified and swapped in: a power cut keeps the previous complete prefs. No change to any command's syntax or reply. |
 | `unknown config: ...`, `??: ...` replies | Echoed the whole line into the reply buffer. | Truncated to fit; text unchanged otherwise. |
@@ -399,11 +414,11 @@ The US and Japan rows are engineering readings, not legal advice. Compliance out
 get mecon.mem
 > heap free=142336 largest=110592 min_free=98304 heap_low=0 floor=20480
 get mecon.version
-> v1.18.0-mecon.0.1.2 (describe v0.1.2, upstream v1.18.0)
+> v1.19.0-mecon.0.1.2 (describe v0.1.2, upstream v1.19.0)
 get mecon.boot
 > store_ms=1180 mesh_ms=1420 setup_ms=2650
 ver
-v1.18.0-mecon.0.1.2 (Build: 17 Oct 2026)
+v1.19.0-mecon.0.1.2 (Build: 17 Oct 2026)
 ```
 
 ### Ask what a caller may run

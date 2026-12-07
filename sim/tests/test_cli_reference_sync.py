@@ -19,7 +19,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)
 DOC = os.path.join(ROOT, "docs", "CLI_REFERENCE.md")
 
 ORIGINS = {"stock", "stock, behaviour changed", "MECON"}
-CLASSES = {"read", "write", "secret", "posture", "destructive", "reboot"}
+CLASSES = {"read", "write", "secret", "posture", "destructive", "reboot", "private"}
 
 # role bit in the registry -> the doc tables that describe it
 ROLE_TABLES = {

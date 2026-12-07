@@ -10,17 +10,21 @@
 #include <helpers/sensors/LocationProvider.h>
 #ifdef DISPLAY_CLASS
   #include "NullDisplayDriver.h"
+  #include <UITask.h>
 #endif
 
+class AirohaGpsDriver;
+
 class T1000SensorManager: public SensorManager {
-  bool gps_active = false;
   LocationProvider * _nmea;
+  AirohaGpsDriver* _gps_driver;
 
   void start_gps();
   void sleep_gps();
   void stop_gps();
 public:
-  T1000SensorManager(LocationProvider &nmea): _nmea(&nmea) { }
+  T1000SensorManager(LocationProvider &nmea, AirohaGpsDriver& gps_driver)
+    : _nmea(&nmea), _gps_driver(&gps_driver) { }
   bool begin() override;
   bool querySensors(uint8_t requester_permissions, CayenneLPP& telemetry) override;
   void loop() override;
@@ -29,11 +33,12 @@ public:
   const char* getSettingValue(int i) const override;
   bool setSettingValue(const char* name, const char* value) override;
   LocationProvider* getLocationProvider() { return _nmea; }
-  bool gpsActive() const { return gps_active; }   // the receiver is powered (start_gps / stop_gps)
+  bool gpsActive() const { return _nmea->isActive(); }   // the receiver is powered now (off, or asleep between periodic fixes, is not)
 };
 
 #ifdef DISPLAY_CLASS
   extern NullDisplayDriver display;
+  extern UITask ui_task;
 #endif
 
 extern T1000eBoard board;

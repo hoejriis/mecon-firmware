@@ -29,6 +29,9 @@ using std::isnan;
 // Arduino's min/max accept mixed argument types.
 template <typename A, typename B> inline auto min(A a, B b) -> decltype(a < b ? a : b) { return a < b ? a : b; }
 template <typename A, typename B> inline auto max(A a, B b) -> decltype(a > b ? a : b) { return a > b ? a : b; }
+#ifndef PI
+#define PI 3.1415926535897932384626433832795   // as the Arduino cores define it
+#endif
 template <typename T, typename L, typename H> inline T constrain(T x, L lo, H hi) { return x < lo ? (T)lo : (x > hi ? (T)hi : x); }
 
 // ---- clock (see sim_clock.h) ----

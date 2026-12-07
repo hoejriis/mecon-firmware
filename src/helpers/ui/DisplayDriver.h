@@ -17,6 +17,7 @@ class DisplayDriver {
   uint32_t _frame_ms = 0;
 protected:
   DisplayDriver(int w, int h) { _w = w; _h = h; }
+  void setLogicalSize(int w, int h) { _w = w; _h = h; }
   // For a driver that can be read: a frame begins, and a frame was drawn (now in milliseconds).
   void frameBegun() { _secret_drawn = false; }
   void frameFinished(uint32_t now_ms) { _frame_drawn = true; _frame_ms = now_ms; }
@@ -40,8 +41,11 @@ public:
   virtual bool isOn() = 0;
   virtual bool isEink() { return false; } // default to non-eink, override in eink drivers
   virtual void forceFullRefresh() {} // next refresh will be full for eink
+  virtual void setBusyHook(void (*hook)()) {} // eink: hook is called repeatedly while waiting for panel refresh
   virtual void turnOn() = 0;
+  virtual void turnOn(int max_partial) { turnOn(); }
   virtual void turnOff() = 0;
+  virtual void turnOff(bool blank) { turnOff(); }
   virtual void clear() = 0;
   virtual void startFrame(ColorVal bkg = UIColor::window_bkg) = 0;
   virtual void setTextSize(int sz) = 0;

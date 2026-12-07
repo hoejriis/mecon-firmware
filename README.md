@@ -4,7 +4,7 @@
 
 mecon-firmware keeps ordinary MeshCore radio operation and adds secure configuration, diagnostics and firmware updates. You can manage a nearby device over USB or Bluetooth, a connected device through MQTT, or a remote node over direct or private-channel LoRa. Use it on its own, or connect it to any application that implements the public interface.
 
-It is a fork of [MeshCore](https://github.com/meshcore-dev/MeshCore), built on the upstream **v1.18.0** release (commit `81dbae5`, tagged `companion-v1.18.0` and `repeater-v1.18.0` upstream). Stock apps and stock nodes interoperate with it, within the [restrictions listed below](#stock-meshcore-1180-and-mecon-firmware-compared).
+It is a fork of [MeshCore](https://github.com/meshcore-dev/MeshCore), built on the upstream **v1.19.0** release (commit `a292187`, tagged `companion-v1.19.0`, `repeater-v1.19.0` and `room-server-v1.19.0` upstream). Stock apps and stock nodes interoperate with it, within the [restrictions listed below](#stock-meshcore-1190-and-mecon-firmware-compared).
 
 ## What you can do with it
 
@@ -37,13 +37,13 @@ When a manager sends a message on a user's behalf, it can try the user's Compani
 - **No vendor is required.** The contracts are open, so any conforming manager can use them. No hosted Backend, broker or domain is needed.
 - **Each board does what it can.** Every board and role reports its own capabilities. A board without Wi-Fi or a screen does not pretend to have one.
 
-## Stock MeshCore 1.18.0 and mecon-firmware compared
+## Stock MeshCore 1.19.0 and mecon-firmware compared
 
-The "Stock" column describes upstream MeshCore 1.18.0 as released. The "mecon-firmware" column is the finished product: what this project adds or changes. Not all of it is available yet: see [availability](docs/AVAILABILITY.md). Everything not listed behaves as stock. Each file this project changes upstream is listed in the [upstream delta register](docs/UPSTREAM_DELTA.md).
+The "Stock" column describes upstream MeshCore 1.19.0 as released. The "mecon-firmware" column is the finished product: what this project adds or changes. Not all of it is available yet: see [availability](docs/AVAILABILITY.md). Everything not listed behaves as stock. Each file this project changes upstream is listed in the [upstream delta register](docs/UPSTREAM_DELTA.md).
 
 ### Capabilities
 
-| Area | Stock MeshCore 1.18.0 | mecon-firmware | Benefit / practical limit |
+| Area | Stock MeshCore 1.19.0 | mecon-firmware | Benefit / practical limit |
 |---|---|---|---|
 | Device management | Text CLI on each role. Companion settings through app frames. No structured interface | One versioned device interface over USB, BLE, MQTT and LoRa. It covers capability discovery, typed settings with a schema, jobs with results that survive a disconnect or reboot, and subscriptions. It sits beside the native frames and CLI and adds no second settings store ([device interface](docs/contract/DEVICE_INTERFACE.md), [operations](docs/contract/OPERATIONS.md)) | Any manager can drive any conforming device. Only named operations exist: there is no raw shell |
 | Telemetry | Stats frames and CLI readouts on request | Streams for health, power, radio (counters, noise floor, airtime, duty cycle), runtime and resets, connectivity, observations, inventory, logs, environment sensors, location and screen snapshots, and on a Companion the replies to its LoRa management requests (`rf`). Each stream has a period, a lifetime and bounded queues. Over LoRa, compact low-rate telemetry ([telemetry](docs/contract/TELEMETRY.md)) | Problems show up without someone at the device. A board without a sensor, battery reading or screen omits that stream rather than sending zeros. A slow consumer loses events, never radio time |
@@ -56,11 +56,11 @@ The "Stock" column describes upstream MeshCore 1.18.0 as released. The "mecon-fi
 | Contacts and channels through a manager | Companion frames and app | Operations to list, add, change, protect and remove contacts and channels, on the native tables with no second copy. A Repeater or Room server holds one management slot ([operations](docs/contract/OPERATIONS.md#51-device-interface-operations)) | A manager can prepare a device without the app. A shared secret or channel key is never read back. The device keeps no favourites database of a manager's |
 | Standing instructions | None | A manager can ask for a compact report now or on a schedule, every 15 minutes to 30 days, to a named destination, with at most four schedules at once. Every report goes through the duty window. The device runs it while the manager is away | Monitoring continues without a live connection. No scripts or arbitrary commands, no unlimited catch-up after a reboot, no rule engine |
 | Firmware updates | Board bootloader (USB DFU, ESP32 web or serial flashing), unsigned | Signed release manifests, and an install that a Deployment member, or the cable, has authorised. Delivery over IP, USB and BLE, and on ESP32 dual-slot builds over LoRa, depending on the board. Preflight checks board, layout, role and a security floor. ESP32 boards boot the new image on trial and roll back if it is not confirmed ([updates](docs/contract/UPDATES.md)) | No unsigned image installs through the interface. The board's own bootloader still accepts any image from someone with physical access (see device security below). On nRF52 boards, an update is written by the bootloader over USB. It is checked by its reported version and has no previous image to return to |
-| Version reporting | `v1.18.0` | `v1.18.0-mecon.<tag>`, with the upstream base first ([versioning](docs/VERSIONING_AND_RELEASES.md)) | Apps that read the leading `v1.18.0` still work |
+| Version reporting | `v1.19.0` | `v1.19.0-mecon.<tag>`, with the upstream base first ([versioning](docs/VERSIONING_AND_RELEASES.md)) | Apps that read the leading `v1.18.0` still work |
 
 ### Regulatory airtime
 
-| Area | Stock MeshCore 1.18.0 | mecon-firmware | Benefit / practical limit |
+| Area | Stock MeshCore 1.19.0 | mecon-firmware | Benefit / practical limit |
 |---|---|---|---|
 | Duty-cycle limit | Token bucket set by the airtime factor: 50 % by default, 10 % at the strictest setting. A sliding hour can carry close to twice the limit | Rolling one-hour window, in 30 s bins. The limit is the stricter of the user's setting and a floor for the configured channel | Within the listed bands, the firmware holds the configured channel to its duty-cycle limit, even if the user's own setting is higher |
 | Bands | No band awareness | EU 863–870 MHz sub-bands (0.1 %, 1 % or 10 %) and 433.05–434.79 MHz (10 %). The whole occupied channel (frequency ± half the bandwidth) is judged, and the strictest band touched applies. Other regions' bands get their own airtime rules. | Matches the channel you actually use. `get dutycycle` shows the band, limit, floor and airtime used |
@@ -71,7 +71,7 @@ These are firmware controls, not a certification. They cover airtime only, not t
 
 ### Device security
 
-| Area | Stock MeshCore 1.18.0 | mecon-firmware | Benefit / practical limit |
+| Area | Stock MeshCore 1.19.0 | mecon-firmware | Benefit / practical limit |
 |---|---|---|---|
 | Trusted and untrusted links | The Wi-Fi/Ethernet TCP companion port serves every frame to any client, including the CLI, key export and import, PIN change and factory reset | USB is trusted. BLE is trusted only when paired with a PIN other than 0 or the default 123456. The TCP port and a default-PIN BLE link are untrusted: they get messaging and reads, management frames are refused with error 7 (`ERR_CODE_NOT_PERMITTED`), and reads there carry no PIN or channel secret. Anything that does not declare trust is untrusted ([command-line engine](docs/CLI.md)) | The phone app still messages over Wi-Fi. Management over those links needs USB or a BLE link paired with a real PIN |
 | Command authority | Whoever reaches the CLI may use it | A device can join one Deployment, enrolled over the cable. A Deployment authority key signs the list of managers. Each manager signs its requests (Ed25519), and a strictly increasing per-manager sequence, saved before the request runs, refuses replays. Results and events are signed by the device. A broker login, TLS session, BLE pairing, USB cable, LoRa route or channel key is a transport, never authority ([authority](docs/contract/AUTHORITY.md)) | A relay (a broker or a bridge app) cannot forge or replay a command. Standalone devices with no Deployment keep the posture rules below. Once enrolled, a change needs a signature even on the cable, which keeps reads, reboot and the recovery operations |
@@ -84,7 +84,7 @@ These are firmware controls, not a certification. They cover airtime only, not t
 
 ### Storage and recovery
 
-| Area | Stock MeshCore 1.18.0 | mecon-firmware | Benefit / practical limit |
+| Area | Stock MeshCore 1.19.0 | mecon-firmware | Benefit / practical limit |
 |---|---|---|---|
 | Saves | Settings, identity, channels, contacts and access lists are rewritten in place. After a power cut, the loader accepts a truncated file | Each file is written to a temporary copy, read back and checked (length and CRC), then swapped in. Boot completes or discards an interrupted swap. A damaged identity is set aside, not replaced | A power cut during a save loses that save, not the device's state |
 | Recovery | Factory reset | A factory reset over USB always works and returns the device to Normal. Resets have explicit, named scopes, so clearing one kind of state does not clear the others. A client locked out by a clock that ran ahead recovers with a device restart ([recovery](docs/STANDALONE_POSTURES.md#recovery)) | Keep USB access to a device you depend on: it is the recovery path |

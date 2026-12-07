@@ -20,9 +20,14 @@
   #endif
 #endif
 
-#ifdef DISPLAY_CLASS
-  #include "UITask.h"
-  static UITask ui_task(board, display);
+// The front page: on this firmware's server screen (src/helpers/ui/server), which says so with MECON_UI_FRONT_PAGE. A board
+// with a screen of its own (MeshCore 1.19.0's MeshPocket V2) keeps it as it is.
+#if defined(DISPLAY_CLASS) && defined(MECON_UI_FRONT_PAGE)
+  #define MECON_REPEATER_FRONT_PAGE
+#endif
+
+#ifdef MECON_REPEATER_FRONT_PAGE
+  // ui_task itself is the board's (target.cpp)
   static uint32_t console_ms = 0;   // when the USB console last received a byte
   static bool console_seen = false;
   static void fillFront(FrontPage::State& st, char* broker, size_t cap);
@@ -328,8 +333,10 @@ void setup() {
   mecon::boot::mark(mecon::boot::MESH, millis());
 
 #ifdef DISPLAY_CLASS
-  ui_task.begin(the_mesh.getNodePrefs(), FIRMWARE_BUILD_DATE, FIRMWARE_VERSION);
+  ui_task.begin(the_mesh.getNodePrefs(), FIRMWARE_BUILD_DATE, FIRMWARE_VERSION, "< Repeater >");
+#ifdef MECON_REPEATER_FRONT_PAGE
   ui_task.setFrontFill(fillFront);
+#endif
 #endif
 
 #ifdef ETHERNET_ENABLED
@@ -345,7 +352,7 @@ void setup() {
   mecon::boot::mark(mecon::boot::SETUP, millis());
 }
 
-#ifdef DISPLAY_CLASS
+#ifdef MECON_REPEATER_FRONT_PAGE
 // The front page's state (src/helpers/ui/FrontPage.h): only what this node measured. "Connected via USB" means the console
 // received a byte in the last minute: a Repeater cannot tell an idle host from no host.
 static void fillFront(FrontPage::State& st, char* broker, size_t cap) {
@@ -373,7 +380,7 @@ static void fillFront(FrontPage::State& st, char* broker, size_t cap) {
 void loop() {
   heapFloor().loop(millis(), rtc_clock.getCurrentTime());
   heapWatchTick();   // what the heap was doing at its lowest (helpers/HeapWatch.h)
-#ifdef DISPLAY_CLASS
+#ifdef MECON_REPEATER_FRONT_PAGE
   if (Serial.available()) { console_ms = millis(); console_seen = true; }
 #endif
   // Handle Serial CLI
