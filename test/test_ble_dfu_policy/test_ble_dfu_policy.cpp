@@ -16,6 +16,15 @@ TEST(BleDfuPolicy, OtherBuildsOnlyWithAPinTheUserStored) {
   EXPECT_TRUE(mayRegister(false, 100000, true));
 }
 
+TEST(BleDfuPolicy, OnlyASixDigitPinCounts) {
+  EXPECT_FALSE(mayRegister(false, 1, true));          // a trivial PIN set from the console
+  EXPECT_FALSE(mayRegister(false, 99999, true));      // five digits
+  EXPECT_TRUE(mayRegister(false, 100000, true));
+  EXPECT_TRUE(mayRegister(false, 999999, true));
+  EXPECT_FALSE(mayRegister(false, 1000000, true));    // seven digits
+  EXPECT_FALSE(mayRegister(false, 123456, true));     // the published PIN, still refused
+}
+
 TEST(BleDfuPolicy, StartOtaIsOffUnlessTheBuildOptsIn) {
   EXPECT_FALSE(BleDfuPolicy::otaStartAllowed(false, false, false));   // a stock-like ESP32 build: off by default
   EXPECT_TRUE(BleDfuPolicy::otaStartAllowed(false, false, true));     // positive control: opted in

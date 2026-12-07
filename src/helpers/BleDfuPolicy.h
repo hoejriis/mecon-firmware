@@ -18,7 +18,7 @@
 namespace BleDfuPolicy {
 
 inline bool mayRegister(bool device_interface_build, uint32_t pin, bool pin_chosen_by_user) {
-  return !device_interface_build && pin_chosen_by_user && pin != 0 && pin != 123456;
+  return !device_interface_build && pin_chosen_by_user && pin >= 100000 && pin <= 999999 && pin != 123456;   // six digits only: a short PIN is no protection for an unsigned image
 }
 
 // The Repeater / Room server CLI's `start ota` opens the board's own updater, and no updater checks a signature. It is
