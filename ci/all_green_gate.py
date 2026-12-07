@@ -13,6 +13,7 @@ limit), and then it has no check run at all.
     all_green_gate.py <owner/repo> <head sha> [--grace SECONDS]
 Reads GH_TOKEN. Exits 0 once the check run is written, whatever the verdict (the verdict is the check run, not the exit
 code); a failed API call exits non-zero and leaves the check run unfinished, which blocks the merge."""
+import calendar
 import json
 import os
 import sys
@@ -74,6 +75,19 @@ def verdict(checks, runs):
     return done, red, ["%d checks, %d workflows" % (len(latest), len(wf))]
 
 
+SETTLE_S = 90   # every workflow of a push registers its run within moments; a pass waits until the oldest is this old
+
+
+def settle_wait(runs, now, settle=SETTLE_S):
+    """Seconds to wait before a pass may be written: a fast workflow can finish (and fire the gate) before a slower,
+    path-filtered one of the same push has registered its run, so a pass waits until the oldest run is `settle` old."""
+    times = [r["created_at"] for r in runs if r.get("created_at") and r.get("path", "").split("@")[0] != GATE_WORKFLOW_PATH]
+    if not times:
+        return 0
+    oldest = min(calendar.timegm(time.strptime(t, "%Y-%m-%dT%H:%M:%SZ")) for t in times)
+    return max(0.0, oldest + settle - now)
+
+
 def outcome(done, red, lines):
     """(status, conclusion, title, summary) of the all-green check run for a verdict."""
     if red:
@@ -99,10 +113,10 @@ def write(repo, sha, status, conclusion, title, summary):
     return api("PATCH", "/repos/%s/check-runs/%d" % (repo, cur["id"]), body)
 
 
-def evaluate(repo, sha):
+def read(repo, sha):
     checks = pages("/repos/%s/commits/%s/check-runs" % (repo, sha), "check_runs")
     runs = pages("/repos/%s/actions/runs?head_sha=%s" % (repo, sha), "workflow_runs")
-    return verdict(checks, runs)
+    return checks, runs
 
 
 def main(argv):
@@ -112,7 +126,13 @@ def main(argv):
         # A pull request event: the other workflows register their runs within moments. Hold the merge meanwhile.
         write(repo, sha, "in_progress", None, "Waiting for the other checks", "Starting.")
         time.sleep(grace)
-    done, red, lines = evaluate(repo, sha)
+    checks, runs = read(repo, sha)
+    done, red, lines = verdict(checks, runs)
+    wait = settle_wait(runs, time.time()) if done and not red else 0
+    if wait:   # a pass this early could miss a workflow that has not registered yet: wait once, then read again
+        time.sleep(wait)
+        checks, runs = read(repo, sha)
+        done, red, lines = verdict(checks, runs)
     status, conclusion, title, summary = outcome(done, red, lines)
     write(repo, sha, status, conclusion, title, summary)
     print(time.strftime("%H:%M:%SZ", time.gmtime()), status, conclusion or "", "|", lines[0], "| red:", red or "none")

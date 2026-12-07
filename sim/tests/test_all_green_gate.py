@@ -77,3 +77,14 @@ def test_the_gate_itself_never_counts():
 def test_a_workflow_that_failed_before_any_job_is_red():
     _, red, _ = all_green.verdict([], [run(10, 1, "Target boards", conclusion="startup_failure")])
     assert red == ["workflow Target boards: startup_failure"]
+
+
+def test_a_pass_waits_until_the_oldest_run_has_settled():
+    run = {"created_at": "2026-12-07T21:00:00Z", "path": ".github/workflows/unit.yml"}
+    gate = {"created_at": "2026-12-07T20:00:00Z", "path": ".github/workflows/all-green.yml"}
+    t0 = 1796677200.0   # 2026-12-07T21:00:00Z
+    assert all_green.settle_wait([run], t0 + 30) == 60
+    assert all_green.settle_wait([run, gate], t0 + 30) == 60   # the gate's own older run does not count
+    assert all_green.settle_wait([run], t0 + 90) == 0
+    assert all_green.settle_wait([run], t0 + 500) == 0
+    assert all_green.settle_wait([], t0) == 0
