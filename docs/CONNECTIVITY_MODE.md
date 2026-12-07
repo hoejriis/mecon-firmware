@@ -8,7 +8,7 @@ What has been checked on real boards is in [hardware evidence](HARDWARE_VERIFIED
 
 - `ble` (default) or `wifi`, one byte in the prefs (`conn_mode`, saved atomically with the rest). Any other stored value starts BLE.
 - Applied at boot. A switch saves the new mode, writes the audit entry and restarts about 1.5 s later, so the BLE and Wi-Fi stacks are never both initialised. In BLE mode the Wi-Fi controller and the MQTT controller do not start; in Wi-Fi mode BLE does not start.
-- In Wi-Fi mode the [postures](STANDALONE_POSTURES.md) apply as before (Hardened starts Wi-Fi only for MQTT over TLS, never the TCP port). A switch to Wi-Fi on a device with no profile leaves USB as the only transport; the button switches back.
+- In Wi-Fi mode the [postures](STANDALONE_POSTURES.md) apply as before (Hardened starts Wi-Fi only for MQTT over TLS with an anchor, never the TCP port). A switch to Wi-Fi on a device with no profile leaves USB as the only transport; the button switches back.
 
 | Command | Effect |
 |---|---|

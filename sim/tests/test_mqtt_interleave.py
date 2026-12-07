@@ -167,10 +167,10 @@ def test_a_cancel_between_the_steps_stops_the_job_at_the_next_check(nodes, tmp_p
     b = brokers("b", B_IP, tls)
     t = None
     extra = ()
-    if cause == "posture":   # profile 1: TLS without an anchor, the only one Hardened permits
-        cert, key, _ = make_cert(str(tmp_path), "t", T_IP)
+    if cause == "posture":   # profile 1: TLS pinned by its fingerprint, the only kind of static profile Hardened permits
+        cert, key, fp = make_cert(str(tmp_path), "t", T_IP)
         t = Broker(tmp_path, "t", T_IP, TLS, cert, key).start()
-        extra = static(1, T_IP, TLS, 50, tls=True)
+        extra = static(1, T_IP, TLS, 50, tls=True, anchor=fp)
     try:
         r = Rig(nodes, tmp_path, step, tls, extra_cmds=extra)
         before = r.events()

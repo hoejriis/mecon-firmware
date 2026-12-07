@@ -8,7 +8,7 @@
 #include <cstring>
 #include <string>
 
-#include "../../examples/companion_radio/NodePrefs.h"
+#include "../../src/helpers/CompanionNodePrefs.h"
 #include "helpers/mqtt/MqttCore.h"
 
 // CommonRadioPrefs.cpp needs the board layer (target.h); the radio settings are not under test here.
@@ -266,6 +266,29 @@ TEST(MqttProfileCli, AStoredPlainProfileIsNotPermittedInHardened) {
   cmd(p, "set mqtt.profile 1 site s");
   cmd(p, "set mqtt.profile 1 anchor 00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff");
   EXPECT_TRUE(p.anyPermitted(Posture::HARDENED));
+}
+
+TEST(MqttProfileCli, HardenedPermitsAStaticProfileOnlyWithTlsAndAnAnchor) {
+  MqttProfile q;
+  memset(&q, 0, sizeof(q));
+  q.kind = MqttProfile::Static; q.tls = 1;
+  EXPECT_FALSE(MqttProfiles::permitted(q, Posture::HARDENED));   // TLS, nothing to verify the broker against
+  EXPECT_FALSE(MqttProfiles::permitted(q, 7));                   // a damaged posture byte is Hardened
+  EXPECT_TRUE(MqttProfiles::permitted(q, Posture::NORMAL));
+  char ca[] = "";
+  q.ca = ca;
+  EXPECT_FALSE(MqttProfiles::permitted(q, Posture::HARDENED));   // an empty CA is no anchor
+  char ca2[] = "MIIB";
+  q.ca = ca2;
+  EXPECT_TRUE(MqttProfiles::permitted(q, Posture::HARDENED));    // a CA anchor
+  q.ca = nullptr;
+  strcpy(q.anchor, "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff");
+  EXPECT_TRUE(MqttProfiles::permitted(q, Posture::HARDENED));    // a leaf fingerprint
+  q.tls = 0;
+  EXPECT_FALSE(MqttProfiles::permitted(q, Posture::HARDENED));   // an anchor on a plain profile does not help
+  EXPECT_TRUE(MqttProfiles::permitted(q, Posture::NORMAL));
+  q.kind = MqttProfile::Discovery; q.anchor[0] = 0;
+  EXPECT_TRUE(MqttProfiles::permitted(q, Posture::HARDENED));    // discovery is unchanged
 }
 
 TEST(MqttProfileCli, ReportsWhatChanged) {

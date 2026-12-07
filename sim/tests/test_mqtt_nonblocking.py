@@ -149,11 +149,11 @@ def test_a_profile_edit_during_a_pending_connect_is_applied_and_leaks_nothing(no
 
 def test_raising_the_posture_during_a_pending_connect_cancels_it(nodes, tmp_path, holes):
     holes("127.0.0.7", PLAIN)
-    cert, key, _ = make_cert(str(tmp_path), "tls", "127.0.0.4")
-    tls = Broker(tmp_path, "tls", "127.0.0.4", TLS, cert, key).start()   # profile 1: TLS without an anchor (unverified)
+    cert, key, fp = make_cert(str(tmp_path), "tls", "127.0.0.4")
+    tls = Broker(tmp_path, "tls", "127.0.0.4", TLS, cert, key).start()   # profile 1: TLS pinned by its fingerprint, as Hardened requires
     try:
         n, c = _node(nodes, tmp_path, "post", "127.0.0.7", False, kind="companion_wifi_usb_asan",
-                     extra_cmds=static(1, "127.0.0.4", TLS, 50, tls=True))
+                     extra_cmds=static(1, "127.0.0.4", TLS, 50, tls=True, anchor=fp))
         c = _reboot(n, c)
         wait_until(lambda: _opens(n) >= 1, "the connect attempt", 30)
         assert "hardened" in c.cli("set posture hardened").lower()
@@ -211,12 +211,12 @@ def test_a_connect_that_completes_after_it_was_cancelled_is_closed_cleanly(nodes
 
 def test_a_plain_connect_that_completes_after_the_posture_rose_says_nothing(nodes, tmp_path, slow):
     a = Broker(tmp_path, "a", "127.0.0.2", PLAIN).start()
-    cert, key, _ = make_cert(str(tmp_path), "t", "127.0.0.4")
+    cert, key, fp = make_cert(str(tmp_path), "t", "127.0.0.4")
     t = Broker(tmp_path, "t", "127.0.0.4", TLS, cert, key).start()
     slow("127.0.0.8", PLAIN, "127.0.0.2", PLAIN, 3.0)
     try:
         n, c = _node(nodes, tmp_path, "latepost", "127.0.0.8", False, kind="companion_wifi_usb_asan",
-                     extra_cmds=static(1, "127.0.0.4", TLS, 50, tls=True))
+                     extra_cmds=static(1, "127.0.0.4", TLS, 50, tls=True, anchor=fp))
         c = _reboot(n, c)
         wait_until(lambda: _opens(n) >= 1, "the connect attempt", 30)
         assert "hardened" in c.cli("set posture hardened").lower()

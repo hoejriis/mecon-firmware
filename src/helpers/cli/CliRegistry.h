@@ -72,6 +72,8 @@ inline const Entry* entries(size_t& count) {
 #endif
     {"get prv.key",            M_PREFIX,  ROLE_COMPANION | ROLE_REPEATER, C_SECRET,      0,            Posture::W_KEY_EXPORT, nullptr,                     "ERR: key export is refused in hardened posture",   nullptr},
     {"set prv.key",            M_PREFIX,  ROLE_COMPANION | ROLE_REPEATER, C_SECRET,      F_QUIET,      Posture::W_KEY_IMPORT, nullptr,                     "ERR: key import is refused in hardened posture",   "ERR: prv.key can only be set from the local console"},
+    // the guest password is a login credential: read back in clear only at the local console outside Hardened, like the key it sits beside
+    {"get guest.password",     M_PREFIX,  ROLE_REPEATER,                  C_SECRET,      0,            Posture::W_NONE,      nullptr,                      "ERR: guest.password cannot be read in hardened posture", "ERR: guest.password can only be read from the local console"},
     {"get wifi.pwd",           M_EXACT,   ROLE_COMPANION | ROLE_REPEATER, C_READ,        0,            Posture::W_NONE,      "> wifi.pwd is write-only",   nullptr,                                            nullptr},
     {"erase",                  M_EXACT,   ROLE_REPEATER,                  C_DESTRUCTIVE, 0,            Posture::W_NONE,      nullptr,                      nullptr,                                            nullptr},
     // Issue #143: replaces the firmware (BLE OTA), so destructive, never the unregistered write default
@@ -85,6 +87,39 @@ inline const Entry* entries(size_t& count) {
     {"battery test offset",    M_WORD,    ROLE_COMPANION | ROLE_REPEATER, C_DESTRUCTIVE, F_CABLE_ONLY, Posture::W_NONE,      nullptr,                      nullptr,                                            nullptr},
 #endif
     {"shutdown",               M_PREFIX,  ROLE_COMPANION | ROLE_REPEATER, C_DESTRUCTIVE, 0,            Posture::W_NONE,      nullptr,                      nullptr,                                            nullptr},
+    // MeshCore 1.19.0 commands, classified here so none rides the generic "get " read or the unregistered write by accident.
+    // The read-only login password: a login credential, read back as the guest password is (the local console, outside Hardened)
+    {"get ro.password",        M_EXACT,   ROLE_REPEATER,                  C_SECRET,      0,            Posture::W_NONE,      nullptr,                      "ERR: ro.password cannot be read in hardened posture", "ERR: ro.password can only be read from the local console"},
+    {"set ro.password",        M_WORD,    ROLE_REPEATER,                  C_WRITE,       0,            Posture::W_NONE,      nullptr,                      nullptr,                                            nullptr},
+    // whether the advert carries a position (upstream's counterpart of `gps advert`); the Companion has advert.location
+    {"get advert.loc",         M_EXACT,   ROLE_REPEATER,                  C_READ,        0,            Posture::W_NONE,      nullptr,                      nullptr,                                            nullptr},
+    {"set advert.loc",         M_WORD,    ROLE_REPEATER,                  C_WRITE,       0,            Posture::W_NONE,      nullptr,                      nullptr,                                            nullptr},
+    // the Companion's battery ADC calibration, its custom BLE name (from the next BLE start), its buzzer and its screen
+    {"set adc.multiplier",     M_WORD,    ROLE_COMPANION,                 C_WRITE,       0,            Posture::W_NONE,      nullptr,                      nullptr,                                            nullptr},
+    {"set ble.name",           M_WORD,    ROLE_COMPANION,                 C_WRITE,       0,            Posture::W_NONE,      nullptr,                      nullptr,                                            nullptr},
+    {"set buzzer",             M_WORD,    ROLE_COMPANION,                 C_WRITE,       0,            Posture::W_NONE,      nullptr,                      nullptr,                                            nullptr},
+    {"set ui.",                M_PREFIX,  ROLE_COMPANION,                 C_WRITE,       0,            Posture::W_NONE,      nullptr,                      nullptr,                                            nullptr},
+    // GPS (CommonGpsPrefs, every role with a receiver). The fix and the guard's reference point are a position: private
+    {"gps fix",                M_EXACT,   ROLE_COMPANION | ROLE_REPEATER, C_PRIVATE,     0,            Posture::W_NONE,      nullptr,                      nullptr,                                            nullptr},
+    {"gps ref",                M_EXACT,   ROLE_COMPANION | ROLE_REPEATER, C_PRIVATE,     0,            Posture::W_NONE,      nullptr,                      nullptr,                                            nullptr},
+    // accepting the GPS time can set the clock back, which makes peers ignore the device's adverts: as `clock back`
+    {"gps guard accept",       M_EXACT,   ROLE_COMPANION | ROLE_REPEATER, C_DESTRUCTIVE, F_CABLE_ONLY, Posture::W_CLOCK_BACK, nullptr,                     nullptr,                                            nullptr},
+    {"gps period",             M_EXACT,   ROLE_COMPANION | ROLE_REPEATER, C_READ,        0,            Posture::W_NONE,      nullptr,                      nullptr,                                            nullptr},
+    {"gps firstfix",           M_EXACT,   ROLE_COMPANION | ROLE_REPEATER, C_READ,        0,            Posture::W_NONE,      nullptr,                      nullptr,                                            nullptr},
+    {"gps fix_stats",          M_EXACT,   ROLE_COMPANION | ROLE_REPEATER, C_READ,        0,            Posture::W_NONE,      nullptr,                      nullptr,                                            nullptr},
+    {"gps guard",              M_EXACT,   ROLE_COMPANION | ROLE_REPEATER, C_READ,        0,            Posture::W_NONE,      nullptr,                      nullptr,                                            nullptr},
+    {"gps fence",              M_EXACT,   ROLE_COMPANION | ROLE_REPEATER, C_READ,        0,            Posture::W_NONE,      nullptr,                      nullptr,                                            nullptr},
+    // `gps diag` stays a write, as before 1.19.0: the gps.get contract leaves its field null for a caller limited to reads
+    {"gps diag",               M_EXACT,   ROLE_COMPANION | ROLE_REPEATER, C_WRITE,        0,            Posture::W_NONE,      nullptr,                      nullptr,                                            nullptr},
+    {"gps once",               M_PREFIX,  ROLE_COMPANION | ROLE_REPEATER, C_WRITE,       0,            Posture::W_NONE,      nullptr,                      nullptr,                                            nullptr},
+    {"gps on",                 M_EXACT,   ROLE_COMPANION | ROLE_REPEATER, C_WRITE,       0,            Posture::W_NONE,      nullptr,                      nullptr,                                            nullptr},
+    {"gps off",                M_EXACT,   ROLE_COMPANION | ROLE_REPEATER, C_WRITE,       0,            Posture::W_NONE,      nullptr,                      nullptr,                                            nullptr},
+    {"gps period ",            M_PREFIX,  ROLE_COMPANION | ROLE_REPEATER, C_WRITE,       0,            Posture::W_NONE,      nullptr,                      nullptr,                                            nullptr},
+    {"gps firstfix ",          M_PREFIX,  ROLE_COMPANION | ROLE_REPEATER, C_WRITE,       0,            Posture::W_NONE,      nullptr,                      nullptr,                                            nullptr},
+    {"gps sync",               M_EXACT,   ROLE_COMPANION | ROLE_REPEATER, C_WRITE,       0,            Posture::W_NONE,      nullptr,                      nullptr,                                            nullptr},
+    {"gps guard on",           M_EXACT,   ROLE_COMPANION | ROLE_REPEATER, C_WRITE,       0,            Posture::W_NONE,      nullptr,                      nullptr,                                            nullptr},
+    {"gps guard off",          M_EXACT,   ROLE_COMPANION | ROLE_REPEATER, C_WRITE,       0,            Posture::W_NONE,      nullptr,                      nullptr,                                            nullptr},
+    {"gps fence ",             M_PREFIX,  ROLE_COMPANION | ROLE_REPEATER, C_WRITE,       0,            Posture::W_NONE,      nullptr,                      nullptr,                                            nullptr},
     // reads
     {"get ",                   M_PREFIX,  ROLE_COMPANION | ROLE_REPEATER, C_READ,        0,            Posture::W_NONE,      nullptr,                      nullptr,                                            nullptr},
     {"ver",                    M_EXACT,   ROLE_COMPANION | ROLE_REPEATER, C_READ,        0,            Posture::W_NONE,      nullptr,                      nullptr,                                            nullptr},
@@ -100,7 +135,7 @@ inline const Entry* entries(size_t& count) {
     {"region get ",            M_PREFIX,  ROLE_REPEATER,                  C_READ,        0,            Posture::W_NONE,      nullptr,                      nullptr,                                            nullptr},
     {"sensor get ",            M_PREFIX,  ROLE_REPEATER,                  C_READ,        0,            Posture::W_NONE,      nullptr,                      nullptr,                                            nullptr},
     {"sensor list",            M_PREFIX,  ROLE_REPEATER,                  C_READ,        0,            Posture::W_NONE,      nullptr,                      nullptr,                                            nullptr},
-    {"gps",                    M_EXACT,   ROLE_REPEATER,                  C_READ,        0,            Posture::W_NONE,      nullptr,                      nullptr,                                            nullptr},
+    {"gps",                    M_EXACT,   ROLE_COMPANION | ROLE_REPEATER, C_READ,        0,            Posture::W_NONE,      nullptr,                      nullptr,                                            nullptr},
     {"reboot",                 M_EXACT,   ROLE_COMPANION | ROLE_REPEATER, C_REBOOT,      0,            Posture::W_NONE,      nullptr,                      nullptr,                                            nullptr},
   };
   count = sizeof(E) / sizeof(E[0]);

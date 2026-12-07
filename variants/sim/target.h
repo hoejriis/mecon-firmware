@@ -115,7 +115,7 @@ public:
   void begin() override {}
   void stop() override {}
   void loop() override {}
-  bool isEnabled() override { return true; }
+  bool isActive() override { return true; }
   bool fixAgeMs(uint32_t& out) const override;
 private:
   struct State { bool fix = false; long lat = 0, lon = 0, alt = 0, sats = 0, age = -1; };
@@ -138,8 +138,10 @@ extern SimSensorManager sensors;
 bool radio_init();
 mesh::LocalIdentity radio_new_identity();
 
-// The standalone Companion's user interface is compiled in (the real ui-new screens): a recording display and a
+// The standalone Companion's user interface is compiled in (the real companion-new screens): a recording display and a
 // scriptable button stand in for the OLED and the PRG button.
 #ifdef DISPLAY_CLASS
 #include "sim_display.h"
+#include <UITask.h>
+extern UITask ui_task;   // the role's screen task, the board's as on the hardware variants (sim_display.cpp)
 #endif

@@ -9,7 +9,7 @@ from sim import harness
 from sim.harness import CliClient, CompanionClient
 
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-BASE = "v1.18.0-mecon."
+BASE = "v1.19.0-mecon."
 RTC = 1760000000
 
 
@@ -31,8 +31,8 @@ def test_companion_device_info_frame_carries_the_mecon_version_and_the_unchanged
     assert f[1] == 14, "FIRMWARE_VER_CODE is the protocol level and must not change (got %d)" % f[1]
     ver = bytes(f[60:80]).split(b"\0")[0].decode()
     # The short form: "-mecon.<tag>" when it fits the 19 characters, else "-m.<tag>", so the whole tag still shows.
-    assert ver.startswith("v1.18.0-m"), ver
-    assert len(ver) <= 19 and re.fullmatch(r"v1\.18\.0-m(econ)?\.[0-9A-Za-z.+-]+", ver), ver
+    assert ver.startswith("v1.19.0-m"), ver
+    assert len(ver) <= 19 and re.fullmatch(r"v1\.19\.0-m(econ)?\.[0-9A-Za-z.+-]+", ver), ver
     tag = _described_tag()
     if tag and len(tag) <= 9:
         assert ver.endswith("." + tag) or ver.endswith("-m." + tag), (ver, tag)   # not cut
@@ -46,16 +46,16 @@ def test_companion_ver_and_mecon_version_over_the_cli_frame(nodes):
     c.app_start()
     assert c.cli("ver").startswith(BASE)
     mv = c.cli("get mecon.version")
-    assert re.fullmatch(r"> v1\.18\.0-mecon\.\S+ \(describe \S+, upstream v1\.18\.0\)", mv), mv
+    assert re.fullmatch(r"> v1\.19\.0-mecon\.\S+ \(describe \S+, upstream v1\.19\.0\)", mv), mv
 
 
 def test_repeater_and_room_server_ver_and_mecon_version(nodes):
     for kind in ("repeater", "room_server"):
         node = nodes(kind, kind + "1").start()
         cli = CliClient(node)
-        assert re.match(r"v1\.18\.0-mecon\.\S+ \(Build: .+\)", cli.command("ver")), kind
+        assert re.match(r"v1\.19\.0-mecon\.\S+ \(Build: .+\)", cli.command("ver")), kind
         mv = cli.command("get mecon.version")
-        assert re.fullmatch(r"> v1\.18\.0-mecon\.\S+ \(describe \S+, upstream v1\.18\.0\)", mv), (kind, mv)
+        assert re.fullmatch(r"> v1\.19\.0-mecon\.\S+ \(describe \S+, upstream v1\.19\.0\)", mv), (kind, mv)
         cli.close()
 
 

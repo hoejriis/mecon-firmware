@@ -678,36 +678,45 @@ Status opSensorSet(OpContext& c) {
   return ST_OK;
 }
 #if ENV_INCLUDE_GPS == 1
-// A CLI line that answers "ok" when done; `no-gps` for anything else (the board has no receiver or no GPS toggle).
+// A CLI line that answers OK when done (MeshCore 1.19.0 "OK", 1.18.0 "ok"); `no-gps` for anything else (the board has no
+// receiver or no GPS toggle: the CLI answers "Error, ...").
 Status gpsLine(OpContext& c, const char* line) {
   const ConsoleIface::Host& h = self(c)->host();
   char reply[80] = {0};
   if (!h.run(h.user, line, reply, sizeof(reply))) { c.error = "refused"; return ST_FAILED; }
-  if (strcmp(reply, "ok") != 0) { c.error = "no-gps"; return ST_FAILED; }
+  if (strncmp(reply, "OK", 2) != 0 && strcmp(reply, "ok") != 0) { c.error = "no-gps"; return ST_FAILED; }
   return ST_OK;
 }
-// gps.get: `gps`, `gps advert` and `gps diag` as fields. `receiver` false, and the rest null, on a board with no GPS.
-// The CLI classes `gps advert` and `gps diag` with the writes (neither is registered): each runs as this caller, so its
-// gate refuses them to a caller limited to reads, and the field is null.
+// The board's receiver, or null. The fields of gps.get are read from it rather than from the `gps` line's text, whose
+// wording MeshCore changes between releases; their meaning is the line's as it was when the contract was written:
+// `powered` the receiver is running, `active` the GPS setting asks for it, `fix` a current fix, `sats` the satellites.
+static LocationProvider* gpsReceiver(OpContext& c) {
+  SensorManager* s = self(c)->host().sensors;
+  return s ? s->getLocationProvider() : nullptr;
+}
+// gps.get: the receiver's state, and `gps advert` and `gps diag` as fields. `receiver` false, and the rest null, on a
+// board with no GPS. The CLI classes `gps advert` and `gps diag` with the writes: each runs as this caller, so its gate
+// refuses them to a caller limited to reads, and the field is null.
 Status opGpsGet(OpContext& c) {
   const ConsoleIface::Host& h = self(c)->host();
   char r[160] = {0};
-  if (!h.run(h.user, "gps", r, sizeof(r))) { c.error = "refused"; return ST_FAILED; }
+  if (!h.run(h.user, "gps", r, sizeof(r))) { c.error = "refused"; return ST_FAILED; }   // the gate's verdict on a read
   JsonWriter& w = *c.out;
-  const bool receiver = strcmp(r, "Can't find GPS") != 0;
-  const bool powered = receiver && strncmp(r, "on, ", 4) == 0;
+  LocationProvider* loc = gpsReceiver(c);
+  const bool receiver = loc != nullptr;
+  const bool powered = receiver && loc->isActive();
   w.key("receiver"); w.boolean(receiver);
   w.key("powered"); if (receiver) w.boolean(powered); else w.null();
-  w.key("active"); if (powered) w.boolean(strstr(r, ", active,") != nullptr); else w.null();
-  w.key("fix"); if (powered) w.boolean(strstr(r, ", fix,") != nullptr); else w.null();
-  const char* sats = powered ? strrchr(r, ',') : nullptr;
-  w.key("sats"); if (sats) w.unum(strtoul(sats + 1, nullptr, 10)); else w.null();
+  w.key("active"); if (powered) w.boolean(loc->isGpsOn()); else w.null();   // the GPS setting (`gps on`)
+  w.key("fix"); if (powered) w.boolean(loc->isValid()); else w.null();
+  w.key("sats"); if (powered) w.unum((uint32_t)loc->satellitesCount()); else w.null();
   r[0] = 0;
   const bool policy = h.run(h.user, "gps advert", r, sizeof(r)) && strncmp(r, "> ", 2) == 0;
   w.key("advert"); if (policy) w.str(r + 2); else w.null();
   r[0] = 0;
-  const bool diag = receiver && h.run(h.user, "gps diag", r, sizeof(r)) && strncmp(r, "req:", 4) == 0;
-  w.key("diag"); if (diag) w.str(r); else w.null();
+  const bool diag = receiver && h.run(h.user, "gps diag", r, sizeof(r));
+  const char* d = strncmp(r, "> ", 2) == 0 ? r + 2 : r;   // 1.19.0 puts "> " before it
+  w.key("diag"); if (diag && strncmp(d, "req:", 4) == 0) w.str(d); else w.null();
   return ST_OK;
 }
 // gps.set {"on"}: `gps on|off`, saved, as the CLI saves it.
@@ -719,15 +728,19 @@ Status opGpsSet(OpContext& c) {
   return st;
 }
 // gps.sync: `gps sync`, the clock set from the receiver's next fix.
-Status opGpsSync(OpContext& c) { return gpsLine(c, "gps sync"); }
+Status opGpsSync(OpContext& c) {
+  if (gpsReceiver(c) == nullptr) { c.error = "no-gps"; return ST_FAILED; }
+  return gpsLine(c, "gps sync");
+}
 // gps.setloc: `gps setloc`, the receiver's position into the saved lat and lon; the answer is what was saved. Only a fix is
 // a position: without one the sensor manager holds 0,0 or an old value, which the CLI line would save all the same (#570).
 Status opGpsSetloc(OpContext& c) {
   const ConsoleIface::Host& h = self(c)->host();
   char g[160] = {0};
-  if (!h.run(h.user, "gps", g, sizeof(g))) { c.error = "refused"; return ST_FAILED; }
-  if (strcmp(g, "Can't find GPS") == 0) { c.error = "no-gps"; return ST_FAILED; }
-  if (strncmp(g, "on, ", 4) != 0 || !strstr(g, ", fix,")) { c.error = "no-fix"; return ST_FAILED; }
+  if (!h.run(h.user, "gps", g, sizeof(g))) { c.error = "refused"; return ST_FAILED; }   // the gate's verdict
+  LocationProvider* loc = gpsReceiver(c);
+  if (loc == nullptr) { c.error = "no-gps"; return ST_FAILED; }
+  if (!loc->isActive() || !loc->isValid()) { c.error = "no-fix"; return ST_FAILED; }
   const Status st = gpsLine(c, "gps setloc");
   if (st != ST_OK) return st;
   char r[40];

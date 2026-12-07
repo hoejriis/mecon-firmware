@@ -46,8 +46,9 @@ mutate mqtt_posture_change_keeps_plain_session $MQ_CORE "    if (!usable(_cur)) 
 mutate mqtt_posture_change_keeps_plain_session_sim $MQ_CORE "    if (!usable(_cur)) {" "    if (false) {" $MQ_SIM::test_raising_the_posture_ends_a_plain_session
 mutate mqtt_posture_not_passed_to_the_core $MQ_CTRL "  _core.setPosture(*_posture);
   _core.setLink(now, _net->linkUp());" "  _core.setLink(now, _net->linkUp());" $MQ_SIM::test_raising_the_posture_ends_a_plain_session
-mutate mqtt_hardened_allows_plain $MQ_PROF_H "return q.kind != MqttProfile::Static || q.tls != 0 || !Posture::isHardened(posture);" "return true;" unit:test_mqtt_core
-mutate mqtt_hardened_allows_plain_sim $MQ_PROF_H "return q.kind != MqttProfile::Static || q.tls != 0 || !Posture::isHardened(posture);" "return true;" $MQ_SIM::test_hardened_never_connects_a_stored_plain_profile
+mutate mqtt_hardened_allows_plain $MQ_PROF_H "return q.kind != MqttProfile::Static || !Posture::isHardened(posture) || (q.tls != 0 && q.hasAnchor());" "return true;" unit:test_mqtt_core
+mutate mqtt_hardened_allows_plain_sim $MQ_PROF_H "return q.kind != MqttProfile::Static || !Posture::isHardened(posture) || (q.tls != 0 && q.hasAnchor());" "return true;" $MQ_SIM::test_hardened_never_connects_a_stored_plain_profile
+mutate mqtt_hardened_allows_tls_without_anchor $MQ_PROF_H "(q.tls != 0 && q.hasAnchor())" "(q.tls != 0)" unit:test_mqtt_core
 mutate mqtt_hardened_set_allows_plain $MQ_PROF_C "if (Posture::isHardened(posture))
           snprintf" "if (false)
           snprintf" unit:test_mqtt_prefs

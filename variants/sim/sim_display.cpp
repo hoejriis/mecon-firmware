@@ -10,6 +10,10 @@ ColorVal UIColor::window_bkg = 0, UIColor::title_bkg = 0, UIColor::title_txt = 1
 
 SimDisplay display;
 SimButton user_btn;
+#ifdef DISPLAY_CLASS
+#include "target.h"
+UITask ui_task(&board, &display);
+#endif
 
 static FILE* frames_file() {
   static FILE* f = nullptr;

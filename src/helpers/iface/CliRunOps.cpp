@@ -78,7 +78,7 @@ bool startsWords(const char* line, const char* words) {
 // Companion the exact `reboot`.
 bool reboots(const char* line) { return memcmp(line, "reboot", 6) == 0 || memcmp(line, "clkreboot", 9) == 0; }
 
-// Every occurrence of the secret in the reply becomes "***" (CommonCLI's `password` echoes the new password).
+// Every occurrence of the secret in the reply becomes "***" (a belt and braces: CommonCLI's `password` no longer echoes the new password).
 void scrub(char* reply, size_t cap, const char* secret, size_t n) {
   if (!n) return;
   for (char* hit = strstr(reply, secret); hit; hit = strstr(hit + 3, secret)) {

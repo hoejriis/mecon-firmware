@@ -62,10 +62,13 @@ const char* SimSensorManager::getSettingName(int i) const {
 }
 const char* SimSensorManager::getSettingValue(int i) const {
   settingsInit();
+  // "gps" is the receiver's own switch, as EnvironmentSensorManager has it since MeshCore 1.19.0
+  if (i < SIM_GPS_SETTINGS) return sim_gps.isGpsOn() ? "1" : "0";
   return i >= 0 && i < getNumSettings() ? g_setting_value[i] : nullptr;
 }
 bool SimSensorManager::setSettingValue(const char* name, const char* value) {
   settingsInit();
+  if (SIM_GPS_SETTINGS && strcmp(name, "gps") == 0) { sim_gps.setGpsOn(strcmp(value, "0") != 0); return true; }
   for (int i = 0; i < getNumSettings(); i++) {
     if (strcmp(getSettingName(i), name) != 0) continue;
     if (strlen(value) >= sizeof(g_setting_value[i])) return false;

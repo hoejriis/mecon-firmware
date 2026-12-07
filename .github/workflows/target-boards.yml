@@ -60,7 +60,8 @@ jobs:
           - WioTrackerL1_repeater
           - WioTrackerL1_room_server
           - LilyGo_TLora_V2_1_1_6_companion_radio_ble          # NimBLE, this board's default stack
-          - wio-e5-mini_companion_radio_usb                    # STM32WLE5, 224 KB for the app: the tightest target
+          # wio-e5-mini_companion_radio_usb is parked: with MeshCore 1.19.0 its image is larger than the STM32WLE5's 224 KB app
+          # area, and it has no release build until the builds each board gets are decided (ci/known-upstream-failures.txt).
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v6
