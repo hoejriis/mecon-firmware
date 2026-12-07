@@ -627,9 +627,9 @@ inline Outcome usbEnd(Dep::FlashPage& rec, const Record& r, State s, Region& sta
   return {BOOT_MAIN, recordState(rec)};
 }
 
-// The loader's RAM page buffer.
+// The loader's RAM page buffer, word-aligned for the QSPI peripheral's EasyDMA (src/loader/nrf52/loader.cpp).
 inline uint8_t* pageBuf() {
-  static uint8_t buf[PAGE_MAX];
+  alignas(4) static uint8_t buf[PAGE_MAX];
   return buf;
 }
 
