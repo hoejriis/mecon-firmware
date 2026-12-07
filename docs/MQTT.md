@@ -110,8 +110,8 @@ Timings are `MqttTiming` defaults in `MqttCore.h`.
 ## Credentials and postures
 
 - **Passwords are write-only** on every transport: no reply, status, log line or topic carries one, and the user name is shown only as `set` / `unset`. The only stored copy is the prefs file. The simulated-board suite scans every file of the node directory and its log for the password and the user name it set.
-- **Normal** allows plain MQTT on a static profile (shown as `tls=plain`). **Hardened** refuses it twice: `set mqtt.profile <n> tls off` is refused, and a stored plain profile (set while Normal) is never used; if the posture rises while a plain session is up, the session is closed. Discovery profiles are unchanged in Hardened (TLS-pinned already).
-- In Hardened the Wi-Fi link is kept only when MQTT has a profile Hardened permits (TLS static or discovery); the TCP companion server stays off either way ([Standalone security postures](STANDALONE_POSTURES.md)). Without such a profile Hardened starts no Wi-Fi, as before.
+- **Normal** allows plain MQTT on a static profile (shown as `tls=plain`). **Hardened** refuses it twice: `set mqtt.profile <n> tls off` is refused, and a stored plain profile (set while Normal) is never used; if the posture rises while a plain session is up, the session is closed. **Hardened** also uses a static TLS profile only when it has an anchor (a fingerprint or a CA certificate): TLS without an anchor connects unverified, encrypted but not authenticated, so it is never used (on main, not yet in a release). Discovery profiles are unchanged in Hardened (TLS-pinned already).
+- In Hardened the Wi-Fi link is kept only when MQTT has a profile Hardened permits (TLS static with an anchor, or discovery); the TCP companion server stays off either way ([Standalone security postures](STANDALONE_POSTURES.md)). Without such a profile Hardened starts no Wi-Fi, as before.
 
 ## Commands
 
@@ -122,7 +122,7 @@ All of them run on a trusted local transport; the TCP companion port refuses the
 | `set mqtt.profile <n> type static\|discovery` | `n` is 0 to 5 |
 | `set mqtt.profile <n> host <name-or-ipv4>` | static only; 1 to 63 characters: letters, digits, `.` `-` `_` |
 | `set mqtt.profile <n> port <0-65535>` | 0 means the default for the TLS setting |
-| `set mqtt.profile <n> tls on\|off` | static only; `off` is refused in Hardened |
+| `set mqtt.profile <n> tls on\|off` | static only; `off` is refused in Hardened, and a TLS profile with no anchor is not used in Hardened |
 | `set mqtt.profile <n> transport tcp\|ws` | static only: MQTT over the connection, or over WebSocket ([above](#websocket)) |
 | `set mqtt.profile <n> path <path>` | the WebSocket path, `/mqtt` by default; kept when the transport is `tcp`, used only with `ws` |
 | `set mqtt.profile <n> anchor <64 hex>\|clear` | the SHA-256 fingerprint of the broker certificate; replaces a CA anchor; `clear` removes either kind |
