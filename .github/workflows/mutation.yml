@@ -3,8 +3,8 @@ name: Mutation check
 # Each job breaks one piece of code (sim/mutate.sh) and requires the tests that
 # guard it to go red. A mutant that survives means a test that cannot fail.
 #
-# Owner's rule, 2026-11-01: the full set runs once a day, as a nightly on main; every other run is a spot check.
-# - full: the nightly, a run by hand, and a pull request that is ready and labelled full-ci (an opt-in for a risky change).
+# Maintainer's rule, 2026-12-07 (before it, a nightly): the full set runs once a week on main; every other run is a spot check.
+# - full: the weekly run, a run by hand, and a pull request that is ready and labelled full-ci (an opt-in for a risky change).
 # - spot: every other pull request and every merge to main. Only the mutants that the change touches run
 #   (sim/mutate_select.py: the file they mutate, their topic file or a test they name), plus a smoke set of one mutant
 #   per topic when the mutation machinery itself changed. A change that touches no mutant runs none.
@@ -18,12 +18,12 @@ on:
     branches: [main]
     paths: ['src/**', 'examples/**', 'variants/sim/**', 'sim/**', 'test/**', 'platformio.ini', '.github/workflows/mutation.yml']
   schedule:
-    # GitHub starts scheduled runs hours late (#267), so these two are set for the evening to be done by morning.
-    - cron: '47 20 * * *'   # after the All boards nightly (19:17), so the two do not share the runners
+    # GitHub starts scheduled runs hours late, so this is set for a Sunday evening, to be done by Monday morning.
+    - cron: '47 20 * * 0'   # weekly, after that evening's All boards nightly (19:17), so the two do not share the runners
   workflow_dispatch:
 
 # On a pull request a newer push makes this run obsolete: cancel it rather than queue behind it. On main every run
-# finishes, so each merge and each nightly gets a verdict (#146): a newer one waits, and GitHub keeps only the newest
+# finishes, so each merge and each weekly run gets a verdict (#146): a newer one waits, and GitHub keeps only the newest
 # pending run in the group.
 # The group is the run's mode, full or spot, so a spot run (a PR opened with full-ci fires `opened` and `labeled`) never
 # cancels a full one, and a run that only skips (another label added) has a group of its own and cancels nothing: a
@@ -47,8 +47,8 @@ jobs:
         with:
           fetch-depth: 0   # the spot set diffs the change against its base
       - name: Every mutant's target and test still exist
-        # A spot run sees only the mutants a change selects, so a change that moved another's target stayed silent until the nightly.
-        # pytest collects the test ids the mutants name, so a renamed test or parameter id fails here, not in the nightly.
+        # A spot run sees only the mutants a change selects, so a change that moved another's target stayed silent until the full run.
+        # pytest collects the test ids the mutants name, so a renamed test or parameter id fails here, not in the weekly run.
         run: |
           pip install -q pytest
           sh sim/mutate.sh --dry
@@ -154,8 +154,8 @@ jobs:
         run: for m in ${{ matrix.mutant.m }}; do echo "== $m"; tail -15 ".sim-logs/mut_$m.log" 2>/dev/null; done
 
   alarm:
-    # The nightly is the only place the whole set runs, and a merge's spot run is main's verdict on that merge: a failed
-    # or cancelled run of either is as silent as a red nightly, so it opens or comments on one tracking Issue.
+    # The weekly run is the only place the whole set runs, and a merge's spot run is main's verdict on that merge: a failed
+    # or cancelled run of either is as silent as a red weekly run, so it opens or comments on one tracking Issue.
     needs: [list, mutant]
     if: >-
       always() && (github.event_name == 'push' || github.event_name == 'schedule') && github.ref == 'refs/heads/main' &&

@@ -1,28 +1,30 @@
 #!/usr/bin/env python3
-"""Pick the mutants the mutation workflow runs (owner's rule, 2026-11-01: the full set nightly, a spot check otherwise).
+"""Pick the mutants the mutation workflow runs (maintainer's rule, 2026-12-07: the full set weekly, a spot check otherwise).
 
     sim/mutate_select.py full
     sim/mutate_select.py spot <file listing the changed paths, one per line> [<diff of sim/mutants>]
 
-Prints mutant names, one per line. `full` is every mutant. `spot` is every mutant that a changed path touches:
-- the file it mutates changed;
-- its topic file (sim/mutants/NNN_topic.sh) changed;
-- a test it names changed (sim/tests/test_x.py, or test/test_x/ for unit:test_x).
+Prints mutant names, one per line. `full` is every mutant. `spot` is the mutants in the changed code:
+- a mutant whose mutated file changed;
+- a mutant this change adds or edits (the optional third argument is the diff of sim/mutants). Without that diff, every
+  mutant of a changed topic file counts as edited.
+A changed test alone selects nothing: the weekly full run and the `full-ci` label cover a weakened test.
 
-A change to a large shared file or a topic file touches many mutants, and every open PR then queues for the same 20 hosted jobs.
-So a mutant added or changed by this change always runs (the optional third argument is the diff of sim/mutants), and the rest of
-the spot set is thinned to SPOT_MAX in all, an even spread. The nightly still runs every one.
+A change to a large shared file touches many mutants, and every open PR then queues for the same hosted runners. So the
+mutants the change adds or edits always run, and the rest of the spot set is thinned to SPOT_MAX in all, an even spread.
+The weekly full run still runs every one.
 
 When the mutation machinery itself changed (the paths in SMOKE_TRIGGERS), the spot set also takes a smoke set: the first
-mutant of every topic file, so a broken driver or harness shows on the PR rather than in the nightly."""
+mutant of every topic file, so a broken driver or harness shows on the PR rather than in the weekly run."""
 import re
 import subprocess
 import sys
 
 SPOT_MAX = 40
 
-SMOKE_TRIGGERS = ("sim/mutate.sh", "sim/mutate_select.py", "sim/build.sh", "sim/run.sh", "sim/harness",
-                  "sim/tests/conftest.py", "variants/sim/", "platformio.ini", ".github/workflows/mutation.yml")
+# Only the mutation machinery itself: a change to the simulator build or harness (platformio.ini, variants/sim/, the
+# harness) is run by the Simulated boards workflow on the same pull request, and the weekly full run covers the rest.
+SMOKE_TRIGGERS = ("sim/mutate.sh", "sim/mutate_select.py", ".github/workflows/mutation.yml")
 
 
 def mutants():
@@ -32,14 +34,6 @@ def mutants():
     if bad:   # anything else on stdout would silently drop or invent mutants
         sys.exit("mutate.sh --files printed a line that is not a mutant: %r" % ("\t".join(bad[0]),))
     return [(name, topic, path, targets.split()) for name, topic, path, targets in rows]
-
-
-def tests_of(targets):
-    for t in targets:
-        if t.startswith("unit:"):
-            yield "test/" + t[len("unit:"):] + "/"
-        else:
-            yield t.split("::")[0]
 
 
 def touched(changed, path):
@@ -63,7 +57,7 @@ def main():
             seen_topics.add(topic)
             if (new is not None and name in new) or (smoke and first_of_topic) or (new is None and touched(changed, topic)):
                 always.append(name)
-            elif touched(changed, path) or touched(changed, topic) or any(touched(changed, t) for t in tests_of(targets)):
+            elif touched(changed, path):
                 by_source.append(name)
         room = max(0, SPOT_MAX - len(always))
         step = len(by_source) / room if room and len(by_source) > room else 1
