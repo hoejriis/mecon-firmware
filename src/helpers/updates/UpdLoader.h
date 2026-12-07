@@ -116,7 +116,7 @@ const uint32_t TRIAL_BOOTS = 3;   // unconfirmed boots of a new image before the
 const uint32_t REC_MAGIC = 0x3152444Cu;      // "LDR1"
 // The self-described image (a USB install over an apply): main holds at IMG_DESC_OFF {IMG_MAGIC, length}, and at that
 // length a trailer {sha256 of the length bytes before it (32), IMG_END_MAGIC, length, crc32 of the 40 bytes before}.
-const uint32_t IMG_DESC_OFF = 0x100;         // after the nRF52840's 256-byte vector table
+const uint32_t IMG_DESC_OFF = 0x200;         // after the framework's 512-byte vector table: 16 core vectors, 48 IRQs, 64 reserved
 const uint32_t IMG_MAGIC = 0x474D494Du;      // "MIMG"
 const uint32_t IMG_END_MAGIC = 0x444E454Du;  // "MEND"
 const uint32_t IMG_TRAILER_LEN = 48;

@@ -485,10 +485,16 @@ UF2:
 - a serial DFU package carries only the application, and the bootloader erases only the pages the image covers;
 - the bootloader writes a UF2's application blocks only below those pages and ignores a block addressed to them.
 
-So the loader tells a USB install by main itself. A release image for the loader layout describes itself (the release
-build does not write this yet):
-- at offset 0x100 of main, after the vector table, a descriptor {magic, length};
-- at that length, a 48-byte trailer {SHA-256 of the bytes before it, magic, the same length, CRC-32}.
+So the loader tells a USB install by main itself. A release image for the nRF52 loader layout describes itself *(on `main`,
+not yet in a release)*:
+- at offset 0x200 of main, after the framework's 512-byte vector table (16 core vectors, 48 interrupts, 64 reserved), a
+  descriptor {magic, length}. The link places it there and fails if it lands anywhere else;
+- at that length (the image padded to 4 bytes with 0xFF), a 48-byte trailer {SHA-256 of the bytes before it, magic, the
+  same length, CRC-32 of those 40 bytes, 4 bytes of 0xFF}.
+
+The build writes the length and the trailer into the `.hex` once it is built, before the DFU package and the UF2 are made
+from it, so the `.hex`, the package's `firmware.bin` and the UF2 all carry the trailed image. It fails if the image and its
+trailer would pass the end of the env's flash region.
 
 Main is a USB install over an apply when it is a whole self-described image (the trailer checks and the hash matches)
 and neither image the record names (the staged image by its SHA-256, the old one by the backup digest). The loader asks
@@ -542,7 +548,7 @@ each kind, two cuts, and a torn erase of the record in each pattern never write 
 end with the record erased (or left holding the floor where a cut tore the floor page). The apply sweeps, run again with
 both images self-described, end as before, a revert part way that already holds the old image whole included.
 **Not yet shown:** a QSPI stage writer, the loader as a program (including what it does on a halt), the relinked layout,
-the release build writing the descriptor and trailer, a serial DFU and a UF2 leaving the record page as the bootloader's
+a release build carrying the descriptor and trailer, the loader's own reading of them on a board, a serial DFU and a UF2 leaving the record page as the bootloader's
 source says, the running image hashing itself for the hold's tag, and any of it on a board. A torn write of the floor page, a hold
 or release included, leaves the page unreadable with no way back in the firmware: every install is refused from then on,
 as for a torn floor slot today. Whether a torn word or a torn erase reads the same every time is a bench measurement still to

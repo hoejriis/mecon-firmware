@@ -49,4 +49,18 @@ SECTIONS
   } > RAM
 } INSERT AFTER .bss;
 
+/* The self-described image (docs/contract/LORA_UPDATES.md): the vector table, then the 8-byte descriptor from
+   src/helpers/MeconImageDesc.cpp, first in flash. The descriptor must sit at image start + 0x200 (the loader reads it
+   there), so a vector table of any other size fails the link. bin/mecon_image.py writes its length after the link. */
+SECTIONS
+{
+  .mecon_head :
+  {
+    KEEP(*(.isr_vector))
+    KEEP(*(.mecon_img_desc))
+  } > FLASH
+} INSERT BEFORE .text;
+
+ASSERT(mecon_img_desc == ORIGIN(FLASH) + 0x200, "the image descriptor is not at image start + 0x200: the vector table is not 512 bytes")
+
 INCLUDE "nrf52_common.ld"

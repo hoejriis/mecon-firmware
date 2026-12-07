@@ -2832,6 +2832,63 @@ TEST(LoaderSweep, WithSelfDescribedImagesEveryCutStillEndsConfirmedOrRestored) {
          n, t.scenarios, e.scenarios, g_mid_revert_old_whole);
 }
 
+// --- The image bin/mecon_image.py writes ---
+// The build's post-build step (bin/mecon_image.py) makes an nRF52 release image describe itself. test/fixtures/
+// self_described_image_v1.json holds a small image it made; the same file is checked against the script in
+// tools/tests/test_mecon_image.py, so the script and this loader agree on the bytes.
+
+static std::string describedFixture(const char* key) {
+  FILE* f = fopen("test/fixtures/self_described_image_v1.json", "rb");
+  if (!f) return "";
+  std::string j;
+  char buf[4096];
+  size_t n;
+  while ((n = fread(buf, 1, sizeof(buf), f)) > 0) j.append(buf, n);
+  fclose(f);
+  const std::string k = std::string("\"") + key + "\": \"";
+  size_t a = j.find(k);
+  if (a == std::string::npos) return "";
+  a += k.size();
+  return j.substr(a, j.find('"', a) - a);
+}
+
+static std::vector<uint8_t> describedFixtureBytes() {
+  const std::string h = describedFixture("image_hex");
+  auto nib = [](char c) { return c <= '9' ? c - '0' : (c | 0x20) - 'a' + 10; };
+  std::vector<uint8_t> out;
+  for (size_t i = 0; i + 1 < h.size(); i += 2) out.push_back((uint8_t)(nib(h[i]) << 4 | nib(h[i + 1])));
+  return out;
+}
+
+TEST(LoaderScriptImage, TheImageTheBuildScriptWritesIsSelfDescribedAndAnyByteChangedIsNot) {
+  const std::vector<uint8_t> img = describedFixtureBytes();
+  ASSERT_GT(img.size(), IMG_DESC_OFF + 8 + IMG_TRAILER_LEN) << "test/fixtures/self_described_image_v1.json";
+  uint32_t len;
+  memcpy(&len, img.data() + IMG_DESC_OFF + 4, 4);
+  ASSERT_EQ(img.size(), len + IMG_TRAILER_LEN) << "the image is its length and the trailer";
+  static uint8_t tb[PAGE_MAX];
+  const size_t region = 4096;   // 16 pages of 256 bytes, the rest erased
+  ASSERT_LE(img.size(), region);
+  {
+    Power pw;
+    FakeRegion g(region / 256, 256, &pw);
+    memcpy(g.b.data(), img.data(), img.size());
+    EXPECT_TRUE(selfDescribed(g, tb));
+  }
+  // Every byte of the image, one at a time (the padding after the trailer's crc is not read: it is no part of the check).
+  for (size_t i = 0; i < img.size(); i++) {
+    if (i >= len + 44) continue;
+    Power pw;
+    FakeRegion g(region / 256, 256, &pw);
+    memcpy(g.b.data(), img.data(), img.size());
+    g.b[i] ^= 0x01;
+    EXPECT_FALSE(selfDescribed(g, tb)) << "byte " << i << " changed";
+  }
+  Power pw;
+  FakeRegion erased(region / 256, 256, &pw);
+  EXPECT_FALSE(selfDescribed(erased, tb));
+}
+
 int main(int argc, char** argv) {
   ::testing::InitGoogleTest(&argc, argv);
   return RUN_ALL_TESTS();
