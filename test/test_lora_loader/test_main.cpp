@@ -3,6 +3,7 @@
 // record included), and what HALT does.
 #include <gtest/gtest.h>
 #include <string.h>
+#include <memory>
 #include <vector>
 #include "helpers/updates/UpdLoader.h"
 
@@ -289,6 +290,28 @@ static std::vector<uint8_t> bytes(size_t n, uint32_t seed) {
 
 static void sha(const std::vector<uint8_t>& v, uint8_t out[32]) { Dep::sha256(v.data(), v.size(), out); }
 
+// A self-described image of about `total` bytes (UpdLoader.h): the descriptor at IMG_DESC_OFF names its length `len`,
+// and the trailer at `len` holds the SHA-256 of the bytes before it.
+static std::vector<uint8_t> describedImage(size_t total, uint32_t seed) {
+  const uint32_t len = (uint32_t)((total - IMG_TRAILER_LEN) & ~(size_t)3);
+  std::vector<uint8_t> v = bytes(len, seed);
+  const uint32_t d[2] = {IMG_MAGIC, len};
+  memcpy(v.data() + IMG_DESC_OFF, d, sizeof(d));
+  uint8_t t[IMG_TRAILER_LEN];
+  Dep::sha256(v.data(), len, t);
+  const uint32_t tm = IMG_END_MAGIC;
+  memcpy(t + 32, &tm, 4);
+  memcpy(t + 36, &len, 4);
+  const uint32_t tc = Dep::markerCrc32(t, 40);
+  memcpy(t + 40, &tc, 4);
+  v.insert(v.end(), t, t + IMG_TRAILER_LEN);
+  return v;
+}
+
+// When set, every World's old and new images are self-described, the old one this many bytes long (the sweeps run
+// again so, to show the USB install check never fires during an apply).
+static size_t g_described_old = 0;
+
 // --- A board: the three regions, the record, the old image in main and a new one staged ---
 
 // The running image naming itself: the first 8 bytes of the SHA-256 of main as it lies in flash, whatever main holds.
@@ -331,6 +354,21 @@ struct World {
     sha(image, image_sha);
     new_main = old_main;
     const size_t end = (image_len + page_size - 1) / page_size * page_size;
+    std::fill(new_main.begin(), new_main.begin() + end, 0xFF);
+    memcpy(new_main.data(), image.data(), image.size());
+    stage0 = stage.b;
+    if (g_described_old) describe(g_described_old);
+  }
+  // Both images self-described: the old one `old_len` bytes at the start of main, the new one about as long as before.
+  void describe(size_t old_len) {
+    const std::vector<uint8_t> a = describedImage(old_len, 31);
+    memcpy(old_main.data(), a.data(), a.size());
+    main.b = old_main;
+    image = describedImage(image.size(), 32);
+    memcpy(stage.b.data(), image.data(), image.size());
+    sha(image, image_sha);
+    new_main = old_main;
+    const size_t end = (image.size() + ps - 1) / ps * ps;
     std::fill(new_main.begin(), new_main.begin() + end, 0xFF);
     memcpy(new_main.data(), image.data(), image.size());
     stage0 = stage.b;
@@ -398,6 +436,10 @@ static void runMain(World& w, Policy pol, ApplyRun& out) {
   }
 }
 
+// Resets, in the sweeps with self-described images, at which a revert part way already held the old image whole in
+// main: the USB install check must take that for the revert's own work.
+static int g_mid_revert_old_whole = 0;
+
 // Arms with the old image running, then resets until the board is steady. `gaps`: further cuts, each that many
 // operations after the power came back from the one before.
 static ApplyRun sweepOne(World& w, Policy pol, long cut_at, CutMode mode, const std::vector<long>& gaps = {}) {
@@ -413,6 +455,11 @@ static ApplyRun sweepOne(World& w, Policy pol, long cut_at, CutMode mode, const 
         w.pw.cut_at = w.pw.ops + gaps[more++];
         w.pw.mode = mode;
       }
+    }
+    if (g_described_old) {
+      static uint8_t tb[PAGE_MAX];
+      Record r;
+      if (recordRead(w.rec, &r) == REVERTING && !w.mainIsOld() && selfDescribed(w.main, tb)) g_mid_revert_old_whole++;
     }
     const Outcome o = w.boot();
     if (w.pw.dead) continue;
@@ -1862,7 +1909,7 @@ const uint32_t V_OLD = 1000, V_NEW = 1001, V_USB = 1002;   // each image's compi
 
 static const std::vector<uint8_t>& usbImage(const World& w) {
   static std::vector<uint8_t> v;
-  if (v.size() != w.main.b.size()) v = bytes(w.main.b.size(), 4242);
+  if (v.size() != w.main.b.size()) v = describedImage(w.main.b.size(), 4242);
   return v;
 }
 
@@ -1892,12 +1939,9 @@ static void prefillFloor(World& w, size_t slots) {
   ASSERT_EQ(slots * Upd::FLOOR_SLOT, Upd::floorPageScan(w.floor).next);
 }
 
-// The USB recovery package: the image written into main, the record page erased, the floor page kept.
-static void usbInstall(World& w) {
-  w.main.b = usbImage(w);
-  std::fill(w.rec.b.begin(), w.rec.b.end(), 0xFF);
-  w.rec.history.clear();
-}
+// The USB recovery package: the image written into main; the record page and the floor page kept (the bootloader keeps
+// the pages reserved for the application's data across a serial DFU and a UF2).
+static void usbInstall(World& w) { w.main.b = usbImage(w); }
 
 // How the board stands when the sweep begins.
 enum HoldStart {
@@ -2296,6 +2340,496 @@ TEST(FloorHold, TheOldImageRunningAgainIsHeldTooAndAConfirmedApplyEndsIt) {
   EXPECT_EQ(V_NEW, f);
   w.reset();
   EXPECT_TRUE(mayRise(w));
+}
+
+// --- A USB install over an apply ---
+// The bootloader keeps the record page across a serial DFU and a UF2, so a USB install leaves the record as it was. The
+// loader recognises a whole self-described image in main that is neither image the record names, ends the apply and
+// starts it: where it would halt or stay in DFU, and before it writes main.
+
+// A serial DFU of `img`: the pages it covers erased and written, every other page of main, the record and the floor
+// page left as they were. Returns main as installed.
+static std::vector<uint8_t> installUsb(World& w, const std::vector<uint8_t>& img) {
+  const size_t end = (img.size() + w.ps - 1) / w.ps * w.ps;
+  std::fill(w.main.b.begin(), w.main.b.begin() + end, 0xFF);
+  memcpy(w.main.b.data(), img.data(), img.size());
+  return w.main.b;
+}
+
+// The revert's source reads whole for its check, then fails at page 4 of the copy and at every read after.
+struct FailingBackup : FakeRegion {
+  using FakeRegion::FakeRegion;
+  int reads = 0;
+  bool read(uint32_t off, void* buf, size_t n) override {
+    if (++reads > 8 && off >= 4 * ps) return false;
+    return FakeRegion::read(off, buf, n);
+  }
+};
+
+// Self-described old and new images (2000 bytes each, 256-byte pages), the new one on trial past its deadline, and the
+// revert halted at page 4: pages 0-3 old, 4-7 new. After `halts` resets with the failing source; HALT_TRIES of them
+// bring HALTED, where main is neither image: DFU.
+static void halfRestored(World& w, FailingBackup& failing, uint32_t halts) {
+  runTo(w, TRIAL);
+  ASSERT_TRUE(signalDeadline(w.rec));
+  failing.b = w.backup.b;
+  for (uint32_t i = 0; i < halts; i++)
+    ASSERT_EQ(HALT, Ldr::boot(w.rec, w.stage, failing, w.main).action) << i;
+  ASSERT_FALSE(w.mainIsNew() || w.mainIsOld());
+  if (halts >= HALT_TRIES) {
+    const Outcome o = w.boot();
+    ASSERT_EQ(DFU, o.action);
+    ASSERT_EQ(HALTED, o.state);
+  }
+}
+
+static World* describedWorld(size_t old_len = 2000) {
+  World* w = new World();
+  w->describe(old_len);
+  return w;
+}
+
+static const std::vector<uint8_t>& usbC() {
+  static const std::vector<uint8_t> c = describedImage(1500, 77);
+  return c;
+}
+
+static bool pageErased(const FakeRegion& g, uint32_t page) {
+  for (size_t i = page * g.ps; i < (page + 1) * g.ps; i++)
+    if (g.b[i] != 0xFF) return false;
+  return true;
+}
+
+TEST(Usb, ABoardInDfuStartsAUsbInstallAndTheApplyEnds) {
+  std::unique_ptr<World> w(describedWorld());
+  FailingBackup failing(16, 256, &w->pw);
+  halfRestored(*w, failing, HALT_TRIES);
+  ASSERT_FALSE(testing::Test::HasFatalFailure());
+  const std::vector<uint8_t> installed = installUsb(*w, usbC());
+  ASSERT_EQ(HALTED, recordState(w->rec)) << "the install leaves the record";
+  const int ops = w->mainOps();
+  const Outcome o = w->boot();
+  EXPECT_EQ(BOOT_MAIN, o.action);
+  EXPECT_EQ(NONE, o.state);
+  EXPECT_EQ(NONE, recordState(w->rec)) << "the apply ended";
+  EXPECT_EQ(installed, w->main.b);
+  EXPECT_EQ(ops, w->mainOps()) << "main is never written";
+  EXPECT_TRUE(pageErased(w->stage, 0)) << "cleared in the clear's order: the stage spoiled";
+  EXPECT_TRUE(pageErased(w->backup, 0)) << "and the backup";
+  EXPECT_TRUE(stageFree(w->rec));
+  w->reset();
+  EXPECT_TRUE(mayFloorRise(w->rec, w->run, w->floor, w->self)) << "a USB install: its floor may rise";
+  const Outcome again = w->boot();
+  EXPECT_EQ(BOOT_MAIN, again.action);
+  EXPECT_EQ(NONE, again.state);
+}
+
+TEST(Usb, AnImageThatDoesNotDescribeItselfStaysInDfu) {
+  std::unique_ptr<World> w(describedWorld());
+  FailingBackup failing(16, 256, &w->pw);
+  halfRestored(*w, failing, HALT_TRIES);
+  ASSERT_FALSE(testing::Test::HasFatalFailure());
+  installUsb(*w, bytes(1500, 78));
+  const std::vector<uint8_t> rec = w->rec.b;
+  for (int i = 0; i < 3; i++) {
+    const Outcome o = w->boot();
+    EXPECT_EQ(DFU, o.action);
+    EXPECT_EQ(HALTED, o.state);
+  }
+  EXPECT_EQ(rec, w->rec.b) << "nothing written";
+}
+
+// The self-description, field by field: only a whole one is a USB install.
+TEST(Usb, OnlyAWholeSelfDescriptionIsAUsbInstall) {
+  const std::vector<uint8_t> c = usbC();
+  const uint32_t len = (uint32_t)(c.size() - IMG_TRAILER_LEN);
+  auto setWord = [](std::vector<uint8_t>& v, size_t off, uint32_t x) { memcpy(v.data() + off, &x, 4); };
+  // A trailer that checks for `n` bytes of v, written at n (v grown as needed).
+  auto retrail = [](std::vector<uint8_t>& v, uint32_t n) {
+    if (v.size() < n + IMG_TRAILER_LEN) v.resize(n + IMG_TRAILER_LEN, 0xFF);
+    uint8_t t[IMG_TRAILER_LEN];
+    Dep::sha256(v.data(), n, t);
+    const uint32_t tm = IMG_END_MAGIC;
+    memcpy(t + 32, &tm, 4);
+    memcpy(t + 36, &n, 4);
+    const uint32_t tc = Dep::markerCrc32(t, 40);
+    memcpy(t + 40, &tc, 4);
+    memcpy(v.data() + n, t, IMG_TRAILER_LEN);
+  };
+  struct Case { const char* what; std::vector<uint8_t> img; bool whole; };
+  std::vector<Case> cases;
+  cases.push_back({"whole", c, true});
+  cases.push_back({"erased", std::vector<uint8_t>(16 * 256, 0xFF), false});
+  cases.push_back({"garbage", bytes(1500, 79), false});
+  {
+    std::vector<uint8_t> v = c;
+    v[700] ^= 0x01;
+    cases.push_back({"a byte of the image changed", v, false});
+  }
+  {
+    std::vector<uint8_t> v = c;
+    v[len + 5] ^= 0x01;
+    cases.push_back({"the trailer's hash changed", v, false});
+  }
+  {
+    std::vector<uint8_t> v = c;
+    setWord(v, len + 32, 0x12345678u);
+    cases.push_back({"the trailer's magic torn", v, false});
+  }
+  {
+    std::vector<uint8_t> v = c;
+    setWord(v, len + 40, 0);
+    cases.push_back({"the trailer's crc torn", v, false});
+  }
+  {
+    std::vector<uint8_t> v = c;   // the trailer names another length, its crc made to check
+    setWord(v, len + 36, len - 4);
+    setWord(v, len + 40, Dep::markerCrc32(v.data() + len, 40));
+    cases.push_back({"the trailer names another length", v, false});
+  }
+  {
+    std::vector<uint8_t> v = c;
+    setWord(v, IMG_DESC_OFF, IMG_MAGIC ^ 1);
+    retrail(v, len);
+    cases.push_back({"the descriptor's magic", v, false});
+  }
+  {
+    std::vector<uint8_t> v(16 * 256);   // a length past main's end
+    v = bytes(16 * 256, 80);
+    setWord(v, IMG_DESC_OFF, IMG_MAGIC);
+    setWord(v, IMG_DESC_OFF + 4, 16 * 256 + 64);
+    cases.push_back({"a length past main's end", v, false});
+  }
+  {
+    std::vector<uint8_t> v = bytes(16 * 256, 81);   // the trailer would run past main's end
+    setWord(v, IMG_DESC_OFF, IMG_MAGIC);
+    setWord(v, IMG_DESC_OFF + 4, 16 * 256 - 44);
+    cases.push_back({"a trailer past main's end", v, false});
+  }
+  {
+    std::vector<uint8_t> v = bytes(16 * 256 - IMG_TRAILER_LEN, 82);   // the largest: the trailer ends at main's end
+    setWord(v, IMG_DESC_OFF, IMG_MAGIC);
+    setWord(v, IMG_DESC_OFF + 4, 16 * 256 - IMG_TRAILER_LEN);
+    retrail(v, 16 * 256 - IMG_TRAILER_LEN);
+    cases.push_back({"the largest, whole", v, true});
+  }
+  {
+    std::vector<uint8_t> v = bytes(1501, 83);   // an unaligned length, its trailer checking
+    setWord(v, IMG_DESC_OFF, IMG_MAGIC);
+    setWord(v, IMG_DESC_OFF + 4, 1501);
+    retrail(v, 1501);
+    cases.push_back({"an unaligned length", v, false});
+  }
+  {
+    std::vector<uint8_t> v = bytes(1500, 84);   // a length shorter than the descriptor: a trailer of nothing at 0
+    setWord(v, IMG_DESC_OFF, IMG_MAGIC);
+    setWord(v, IMG_DESC_OFF + 4, 0);
+    retrail(v, 0);
+    cases.push_back({"a length inside the descriptor", v, false});
+  }
+  for (const Case& k : cases) {
+    SCOPED_TRACE(k.what);
+    std::unique_ptr<World> w(describedWorld());
+    FailingBackup failing(16, 256, &w->pw);
+    halfRestored(*w, failing, HALT_TRIES);
+    ASSERT_FALSE(testing::Test::HasFatalFailure());
+    const std::vector<uint8_t> installed = installUsb(*w, k.img);
+    const std::vector<uint8_t> rec = w->rec.b;
+    static uint8_t tb[PAGE_MAX];
+    EXPECT_EQ(k.whole, selfDescribed(w->main, tb));
+    const Outcome o = w->boot();
+    EXPECT_EQ(installed, w->main.b);
+    if (k.whole) {
+      EXPECT_EQ(BOOT_MAIN, o.action);
+      EXPECT_EQ(NONE, recordState(w->rec));
+    } else {
+      EXPECT_EQ(DFU, o.action);
+      EXPECT_EQ(rec, w->rec.b) << "nothing written";
+    }
+  }
+}
+
+TEST(Usb, AUsbImageEqualToAnImageTheRecordNamesTakesTheHaltedPath) {
+  {   // the new image: it starts, the record stays halted, and the running image ends it with a hold in its own name
+    std::unique_ptr<World> w(describedWorld());
+    FailingBackup failing(16, 256, &w->pw);
+    halfRestored(*w, failing, HALT_TRIES);
+    ASSERT_FALSE(testing::Test::HasFatalFailure());
+    installUsb(*w, w->image);
+    ASSERT_TRUE(w->mainIsNew());
+    const int writes = w->rec.writes;
+    const Outcome o = w->boot();
+    EXPECT_EQ(BOOT_MAIN, o.action);
+    EXPECT_EQ(HALTED, o.state);
+    EXPECT_EQ(writes, w->rec.writes) << "the loader does not end it";
+    w->reset();
+    EXPECT_FALSE(mayFloorRise(w->rec, w->run, w->floor, w->self));
+    ASSERT_TRUE(w->clearHold());
+    w->reset();
+    EXPECT_FALSE(mayFloorRise(w->rec, w->run, w->floor, w->self)) << "still never confirmed: held";
+  }
+  {   // the old pages exactly as backed up: the old image, whole by the record
+    std::unique_ptr<World> w(describedWorld());
+    FailingBackup failing(16, 256, &w->pw);
+    halfRestored(*w, failing, HALT_TRIES);
+    ASSERT_FALSE(testing::Test::HasFatalFailure());
+    w->main.b = w->old_main;
+    const int writes = w->rec.writes;
+    const Outcome o = w->boot();
+    EXPECT_EQ(BOOT_MAIN, o.action);
+    EXPECT_EQ(HALTED, o.state);
+    EXPECT_EQ(writes, w->rec.writes);
+  }
+  {   // the old image installed by USB, its last page's tail erased: not the pages backed up, so a USB install
+    std::unique_ptr<World> w(describedWorld(1900));
+    FailingBackup failing(16, 256, &w->pw);
+    halfRestored(*w, failing, HALT_TRIES);
+    ASSERT_FALSE(testing::Test::HasFatalFailure());
+    const std::vector<uint8_t> installed = installUsb(*w, describedImage(1900, 31));
+    ASSERT_NE(0, memcmp(installed.data(), w->old_main.data(), 8 * 256));
+    const Outcome o = w->boot();
+    EXPECT_EQ(BOOT_MAIN, o.action);
+    EXPECT_EQ(NONE, recordState(w->rec));
+    EXPECT_EQ(installed, w->main.b);
+  }
+}
+
+TEST(Usb, AUsbInstallBetweenHaltRetriesIsNeverWrittenOver) {
+  std::unique_ptr<World> w(describedWorld());
+  FailingBackup failing(16, 256, &w->pw);
+  halfRestored(*w, failing, 1);
+  ASSERT_FALSE(testing::Test::HasFatalFailure());
+  Record r;
+  ASSERT_EQ(REVERTING, recordRead(w->rec, &r));
+  ASSERT_EQ(1u, r.halts);
+  const std::vector<uint8_t> installed = installUsb(*w, usbC());
+  const int ops = w->mainOps();
+  const Outcome o = w->boot();   // the revert's source reads again: the revert would go on over the install
+  EXPECT_EQ(BOOT_MAIN, o.action);
+  EXPECT_EQ(NONE, recordState(w->rec));
+  EXPECT_EQ(installed, w->main.b);
+  EXPECT_EQ(ops, w->mainOps());
+}
+
+TEST(Usb, AUsbInstallDuringAnApplyIsNeverWrittenOver) {
+  // a shorter image, and one as long as the old image (the revert's source) but not it
+  const std::vector<uint8_t> same_len = describedImage(2000, 99);
+  for (const std::vector<uint8_t>* img : {&usbC(), &same_len})
+  for (State st : {PROGRAMMING, VERIFYING, TRIAL, REVERTING}) {
+    SCOPED_TRACE(testing::Message() << st << " " << img->size());
+    std::unique_ptr<World> w(describedWorld());
+    if (st == REVERTING) {
+      runTo(*w, TRIAL);
+      ASSERT_TRUE(signalDeadline(w->rec));
+    }
+    runTo(*w, st);
+    if (st == PROGRAMMING || st == REVERTING) {   // three pages copied
+      for (int i = 0; i < 3; i++) {
+        w->rec.stop = true;
+        w->rec.stop_state = st;
+        w->boot();
+        w->pw.restore();
+      }
+      w->rec.stop = false;
+      ASSERT_EQ(st, recordState(w->rec));
+    }
+    const std::vector<uint8_t> installed = installUsb(*w, *img);
+    const int ops = w->mainOps();
+    const Outcome o = w->boot();
+    EXPECT_EQ(BOOT_MAIN, o.action);
+    EXPECT_EQ(NONE, recordState(w->rec));
+    EXPECT_EQ(installed, w->main.b);
+    EXPECT_EQ(ops, w->mainOps()) << "main is never written";
+  }
+}
+
+TEST(Usb, ARevertPartWayIsNotTakenForAUsbInstall) {
+  // the old image fits in pages 0-2: once three pages are restored, main holds it whole, the new image's pages after it
+  std::unique_ptr<World> w(describedWorld(600));
+  runTo(*w, TRIAL);
+  ASSERT_TRUE(signalDeadline(w->rec));
+  runTo(*w, REVERTING);
+  for (int i = 0; i < 4; i++) {
+    w->rec.stop = true;
+    w->rec.stop_state = REVERTING;
+    w->boot();
+    w->pw.restore();
+  }
+  w->rec.stop = false;
+  Record r;
+  ASSERT_EQ(REVERTING, recordRead(w->rec, &r));
+  ASSERT_EQ(4u, r.done[T_REVERT]);
+  static uint8_t tb[PAGE_MAX];
+  ASSERT_TRUE(selfDescribed(w->main, tb)) << "the old image, whole, in the restored pages";
+  ASSERT_FALSE(w->mainIsOld());
+  const int stage_erases = w->stage.erases;
+  const Outcome o = w->boot();
+  EXPECT_EQ(REVERTED, o.state) << "the revert goes on";
+  EXPECT_TRUE(w->mainIsOld()) << "byte-identical, the pages after the old image included";
+  EXPECT_EQ(stage_erases, w->stage.erases) << "the loader cleared nothing";
+
+  // the same revert halted there (its source unreadable): main holds the old image whole, so it starts, not DFU
+  std::unique_ptr<World> v(describedWorld(600));
+  runTo(*v, TRIAL);
+  ASSERT_TRUE(signalDeadline(v->rec));
+  runTo(*v, REVERTING);
+  for (int i = 0; i < 4; i++) {
+    v->rec.stop = true;
+    v->rec.stop_state = REVERTING;
+    v->boot();
+    v->pw.restore();
+  }
+  v->rec.stop = false;
+  v->backup.fail_all_reads = true;
+  const std::vector<uint8_t> main0 = v->main.b;
+  const Outcome h = v->boot();
+  EXPECT_EQ(BOOT_MAIN, h.action);
+  EXPECT_EQ(NONE, recordState(v->rec));
+  EXPECT_EQ(main0, v->main.b);
+  EXPECT_EQ(0, memcmp(v->main.b.data(), v->old_main.data(), 600)) << "the old image runs";
+}
+
+// A power cut at every operation of the loader's clear after a USB install (cut before, torn, after, or tearing a word
+// with each kind of value), a torn erase of the record in each pattern, and two cuts. The running image ends whatever
+// record it finds, with the floor page. Never may main be written, nor DFU or a halt follow the install, and the record
+// ends erased. The USB image's floor rises, or stays held in its name where a cut left the record being cleared (the
+// running image cannot tell who began that clear, so it holds): never a floor risen while the page holds it.
+struct UsbCounts {
+  int scenarios = 0, torn_words = 0, torn_erases = 0, two_cuts = 0, held = 0, risen = 0, unreadable = 0;
+};
+
+static void usbOne(long n, CutMode mode, int tv, uint32_t tw, ErasePattern ep, bool tear, uint32_t seed, long gap,
+                   UsbCounts* c) {
+  if (testing::Test::HasFailure()) return;
+  std::unique_ptr<World> w(describedWorld());
+  FailingBackup failing(16, 256, &w->pw);
+  halfRestored(*w, failing, HALT_TRIES);
+  if (testing::Test::HasFatalFailure()) return;
+  for (uint32_t v = 1; v < 3; v++) ASSERT_TRUE(Upd::floorPageRaise(w->floor, v));
+  const std::vector<uint8_t> installed = installUsb(*w, usbC());
+  const int ops = w->mainOps();
+  w->pw.cut_at = n ? w->pw.ops + n : 0;
+  w->pw.mode = mode;
+  w->pw.tv = (TornValue)tv;
+  w->pw.tear_word = tw;
+  w->pw.rng = 0x9E3779B9u * (uint32_t)(n * 7 + seed) + tw;
+  w->rec.tear_erase = tear;
+  w->rec.pattern = ep;
+  w->rec.erng = seed * 2654435761u | 1u;
+  bool second = gap == 0;
+  int dfu = 0, halts = 0, other = 0;
+  for (int b = 0; b < 16; b++) {
+    if (w->pw.dead) {
+      w->pw.restore();
+      if (!second) { second = true; w->pw.cut_at = w->pw.ops + gap; w->pw.mode = mode; }
+    }
+    const Outcome o = w->boot();
+    if (w->pw.dead) continue;
+    if (o.action == DFU) { dfu++; continue; }
+    if (o.action == HALT) { halts++; continue; }
+    if (w->main.b != installed) { other++; continue; }
+    w->reset();   // the USB image runs: it raises its floor when it may, and ends any record it finds
+    const State s = recordState(w->rec);
+    if (w->pw.dead) continue;
+    if (s != NONE && s != TRIAL) w->clearHold();
+    if (w->pw.dead) continue;
+    raiseFloor(w->rec, w->run, w->floor, w->self, V_USB);
+  }
+  if (w->pw.dead) w->pw.restore();
+  SCOPED_TRACE(testing::Message() << "cut at op " << n << " " << (mode == CUT_WORD ? "torn word " : modeName(mode))
+                                  << (mode == CUT_WORD ? tvName(tv) : "") << " word " << tw
+                                  << (tear ? " torn erase " : "") << (tear ? epName(ep) : "") << " gap " << gap);
+  c->scenarios++;
+  EXPECT_EQ(installed, w->main.b) << "main is never written";
+  EXPECT_EQ(ops, w->mainOps());
+  EXPECT_EQ(0, dfu);
+  EXPECT_EQ(0, other);
+  EXPECT_LE(halts, (int)HALT_TRIES);
+  uint32_t f = 0;
+  if (!Upd::floorPageRead(w->floor, &f)) {
+    // a cut tore the running image's own floor-page write: held, as for any torn floor slot, and with no hold the
+    // running image can write, the record it found (being cleared, or corrupt from a torn erase) is left, holding the
+    // floor too; main still starts, untouched
+    c->unreadable++;
+    EXPECT_TRUE(w->floor.cut_hit);
+    EXPECT_TRUE(heldForMain(*w));
+    EXPECT_EQ(BOOT_MAIN, w->boot().action) << recordState(w->rec);
+    EXPECT_EQ(installed, w->main.b);
+    return;
+  }
+  EXPECT_EQ(NONE, recordState(w->rec)) << "the apply ends";
+  if (heldForMain(*w)) {
+    c->held++;
+    EXPECT_LT(f, V_USB) << "held: the USB image's floor did not rise";
+  } else {
+    c->risen++;
+    EXPECT_EQ(V_USB, f) << "not held: the USB image raised its floor";
+  }
+}
+
+TEST(LoaderSweep, APowerCutWhileTheLoaderEndsAnApplyOverAUsbInstallNeverWritesMain) {
+  UsbCounts c;
+  long total = 0;
+  {
+    std::unique_ptr<World> w(describedWorld());
+    FailingBackup failing(16, 256, &w->pw);
+    halfRestored(*w, failing, HALT_TRIES);
+    ASSERT_FALSE(testing::Test::HasFatalFailure());
+    installUsb(*w, usbC());
+    const long base = w->pw.ops;
+    for (int b = 0; b < 4; b++) {
+      w->boot();
+      w->reset();
+      raiseFloor(w->rec, w->run, w->floor, w->self, V_USB);
+    }
+    total = w->pw.ops - base;
+  }
+  ASSERT_GE(total, 4) << "the cleared mark, the stage's and the backup's first pages, the record";
+  for (long n = 1; n <= total; n++) {
+    for (CutMode m : {CUT_BEFORE, CUT_TORN, CUT_AFTER}) usbOne(n, m, TV_RANDOM, 0, EP_HALF, false, 1, 0, &c);
+    for (int tv = 0; tv < TV_COUNT; tv++) {
+      usbOne(n, CUT_WORD, tv, 0, EP_HALF, false, 1, 0, &c);
+      c.torn_words++;
+    }
+    for (long gap : {1L, 2L, 3L, 5L}) {
+      for (CutMode m : {CUT_BEFORE, CUT_TORN, CUT_AFTER}) usbOne(n, m, TV_RANDOM, 0, EP_HALF, false, 1, gap, &c);
+      c.two_cuts += 3;
+    }
+  }
+  for (int ep = 0; ep < EP_COUNT; ep++) {
+    for (uint32_t seed = 1; seed <= 10; seed++) {
+      usbOne(0, CUT_BEFORE, TV_RANDOM, 0, (ErasePattern)ep, true, seed, 0, &c);
+      c.torn_erases++;
+    }
+  }
+  EXPECT_GT(c.risen, 0);
+  EXPECT_GT(c.held, 0);
+  printf("[ sweep ] USB install over an apply: %d scenarios (%d torn words, %d torn erases, %d two-cut); the USB "
+         "image's floor rose in %d, held in %d, its floor page torn by the running image in %d\n",
+         c.scenarios, c.torn_words, c.torn_erases, c.two_cuts, c.risen, c.held, c.unreadable);
+}
+
+// The apply sweeps again with both images self-described: the USB install check never fires during an apply, and a
+// revert part way that already holds the old image whole goes on to restore it byte-identical.
+TEST(LoaderSweep, WithSelfDescribedImagesEveryCutStillEndsConfirmedOrRestored) {
+  int n = 0;
+  g_mid_revert_old_whole = 0;
+  for (size_t old_len : {(size_t)600, (size_t)3000}) {
+    g_described_old = old_len;
+    sweep(CONFIRMS, 256, 16, 2000, &n);
+    sweep(NEVER_CONFIRMS, 256, 16, 2000, &n);
+    sweep(NEVER_CONFIRMS, 4096, 4, 3 * 4096, &n);
+  }
+  TornCounts t;
+  g_described_old = 600;
+  tornSweep(NEVER_CONFIRMS, 256, 16, 2000, &t);
+  EraseCounts e;
+  tornEraseSweep(256, 16, 2000, &e);
+  g_described_old = 0;
+  EXPECT_GT(g_mid_revert_old_whole, 0) << "a reset part way through a revert found the old image whole";
+  printf("[ sweep ] self-described images: %d single cuts, %d torn words, %d torn erases; %d resets mid-revert with "
+         "the old image already whole\n",
+         n, t.scenarios, e.scenarios, g_mid_revert_old_whole);
 }
 
 int main(int argc, char** argv) {
