@@ -33,6 +33,7 @@ struct Rig {
     MqttProfile& q = prof.p[i];
     q.kind = MqttProfile::Static; strcpy(q.host, host); q.prio = prio; q.tls = tls ? 1 : 0;
   }
+  void anchor(uint8_t i) { memset(prof.p[i].anchor, 'a', 64); prof.p[i].anchor[64] = 0; }   // a pinned fingerprint
   void disc(uint8_t i, const char* site, uint8_t prio) {
     MqttProfile& q = prof.p[i];
     q.kind = MqttProfile::Discovery; strcpy(q.site, site); q.prio = prio;
@@ -609,7 +610,19 @@ TEST(MqttCore, ACandidateIsForgottenWhenItsProfileIsEdited) {
 
 TEST(MqttCore, HardenedNeverUsesAPlainStaticProfile) {
   Rig r;
-  r.stat(0, "plain", 90, false); r.stat(1, "tls", 50, true);
+  r.stat(0, "plain", 90, false); r.stat(1, "tls", 50, true); r.anchor(1);
+  r.core.setPosture(Posture::HARDENED);
+  r.start();
+  r.core.setPosture(Posture::HARDENED);
+  r.runUntilConnected();
+  EXPECT_EQ(1, r.cur());
+  EXPECT_EQ((std::vector<uint8_t>{1}), r.connects);
+  EXPECT_EQ(MqttFail::Posture, r.core.lastFail(0));
+}
+
+TEST(MqttCore, HardenedNeverUsesATlsStaticProfileWithoutAnAnchor) {
+  Rig r;
+  r.stat(0, "tls-unpinned", 90, true); r.stat(1, "tls-pinned", 50, true); r.anchor(1);
   r.core.setPosture(Posture::HARDENED);
   r.start();
   r.core.setPosture(Posture::HARDENED);
@@ -629,7 +642,7 @@ TEST(MqttCore, NormalUsesAPlainStaticProfile) {
 
 TEST(MqttCore, RaisingThePostureDropsAPlainSession) {
   Rig r;
-  r.stat(0, "plain", 90, false); r.stat(1, "tls", 50, true);
+  r.stat(0, "plain", 90, false); r.stat(1, "tls", 50, true); r.anchor(1);
   r.start();
   r.runUntilConnected();
   ASSERT_EQ(0, r.cur());

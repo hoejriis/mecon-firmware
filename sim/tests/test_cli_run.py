@@ -192,8 +192,8 @@ def test_the_record_masks_every_secret_and_the_reply_does_not_echo_it(nodes):
     s = server(nodes, "repeater", "srm", 81)
     assert s.provision()["status"] == "ok"
     secret = "Hunter2Secret"
-    res = ran(s, "password " + secret, 1)   # the stock console echoes the new admin password
-    assert secret not in res["reply"] and "***" in res["reply"], res
+    res = ran(s, "password " + secret, 1)   # stock echoed the new admin password; this firmware confirms without it
+    assert secret not in res["reply"] and res["reply"].startswith("password now set"), res
     ran(s, "set guest.password  " + secret + "g", 2)   # two spaces still mask
     run(s, "get prv.key", 3)                            # refused lines are recorded too
     got = lines(s)

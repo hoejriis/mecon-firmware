@@ -3041,9 +3041,10 @@ bool MyMesh::handleCommand(const char* command, uint32_t sender_timestamp, char*
 #endif
 
   if (memcmp(command, "set pin ", 8) == 0) {
-    _prefs.ble_pin = atoi(&command[8]);
-    savePrefs();
-    sprintf(reply, "> pin is now %06d", _prefs.ble_pin);
+    // as CMD_SET_DEVICE_PIN: 0 or six digits (a short PIN would let the unsigned BLE DFU service register behind it)
+    long pin = atol(&command[8]);
+    if (pin < 0 || pin > 999999 || !setStoredBlePin((uint32_t)pin)) strcpy(reply, "Error: PIN must be 0 or six digits");
+    else sprintf(reply, "> pin is now %06d", _prefs.ble_pin);
     return true;
   }
   if (strcmp(command, "set ble.name") == 0) {

@@ -124,9 +124,10 @@ struct MqttProfiles {
     for (uint8_t i = 0; i < COUNT; i++) n += configured(i) ? 1 : 0;
     return n;
   }
-  // The Hardened rule: a static profile without TLS is not used. A discovery profile is TLS-pinned already.
+  // The Hardened rule: a static profile is used only with TLS and a pinned anchor (a fingerprint or a CA); TLS with no anchor
+  // connects unverified, so it is encrypted but unauthenticated. A discovery profile is TLS-pinned already.
   static bool permitted(const MqttProfile& q, uint8_t posture) {
-    return q.kind != MqttProfile::Static || q.tls != 0 || !Posture::isHardened(posture);
+    return q.kind != MqttProfile::Static || !Posture::isHardened(posture) || (q.tls != 0 && q.hasAnchor());
   }
   bool anyPermitted(uint8_t posture) const {
     for (uint8_t i = 0; i < COUNT; i++) if (configured(i) && permitted(p[i], posture)) return true;

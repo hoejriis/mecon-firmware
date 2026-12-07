@@ -284,6 +284,8 @@ TEST(Registry, RepeaterClassification) {
     {"powersaving", C_READ}, {"region", C_READ}, {"region get x", C_READ}, {"sensor get k", C_READ}, {"sensor list", C_READ},
     {"gps", C_READ}, {"get posture", C_READ}, {"reboot", C_REBOOT},
     {"get prv.key", C_SECRET}, {"set prv.key 00", C_SECRET}, {"get prv.key.x", C_SECRET},
+    {"get guest.password", C_SECRET},   // read back in clear, so the local console outside Hardened only, like the key
+    {"set guest.password x", C_WRITE},
     {"erase", C_DESTRUCTIVE},
     {"get audit", C_POSTURE}, {"set posture normal confirm", C_POSTURE},
     {"set name x", C_WRITE}, {"password x", C_WRITE}, {"setperm aa 1", C_WRITE}, {"advert", C_WRITE}, {"advert.zerohop", C_WRITE},
@@ -303,7 +305,7 @@ TEST(Registry, RepeaterClassification) {
 // unregistered write (docs/CLI_REFERENCE.md).
 TEST(Registry, Upstream119CommandsAreClassified) {
   struct { const char* line; uint8_t role; uint8_t cls; } cases[] = {
-    {"get ro.password", ROLE_REPEATER, C_READ}, {"set ro.password abc", ROLE_REPEATER, C_WRITE},
+    {"get ro.password", ROLE_REPEATER, C_SECRET}, {"set ro.password abc", ROLE_REPEATER, C_WRITE},
     {"set ro.password", ROLE_REPEATER, C_WRITE},   // no value clears it: still a write
     {"get advert.loc", ROLE_REPEATER, C_READ}, {"set advert.loc share", ROLE_REPEATER, C_WRITE},
     {"get adc.multiplier", ROLE_COMPANION, C_READ}, {"set adc.multiplier 1.5", ROLE_COMPANION, C_WRITE},
@@ -340,8 +342,11 @@ TEST(Registry, Upstream119CommandsAreClassified) {
   EXPECT_TRUE(decide(Context(T_USB, A_CABLE, 0), acc.cls, acc.flags).allow);
   EXPECT_FALSE(decide(Context(T_BLE, A_PAIRED_PIN, 0), acc.cls, acc.flags).allow);
   EXPECT_FALSE(decide(Context(T_MQTT, A_TLS_VERIFIED, 0), acc.cls, acc.flags).allow);
-  // a Hardened remote admin reads the read-only password and may not change it
-  EXPECT_TRUE(decide(Context(T_LORA, A_ADMIN, 1), classify("get ro.password", ROLE_REPEATER)).allow);
+  // the read-only password is read back only at the local console outside Hardened, as the guest password; a remote admin may not change it in Hardened
+  EXPECT_FALSE(decide(Context(T_LORA, A_ADMIN, 0), classify("get ro.password", ROLE_REPEATER)).allow);
+  EXPECT_FALSE(decide(Context(T_LORA, A_ADMIN, 1), classify("get ro.password", ROLE_REPEATER)).allow);
+  EXPECT_FALSE(decide(Context(T_USB, A_CABLE, 1), classify("get ro.password", ROLE_REPEATER)).allow);
+  EXPECT_TRUE(decide(Context(T_USB, A_CABLE, 0), classify("get ro.password", ROLE_REPEATER)).allow);
   EXPECT_FALSE(decide(Context(T_LORA, A_ADMIN, 1), classify("set ro.password x", ROLE_REPEATER)).allow);
 }
 
