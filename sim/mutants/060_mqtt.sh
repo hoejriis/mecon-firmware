@@ -172,3 +172,7 @@ mutate mqtt_dates_never_judged $MQ_CTRL "  j.dates_unknown = _clock_known && !_c
 mutate mqtt_clock_check_not_wired examples/companion_radio/main.cpp "      mqttController().setClockKnown([]() -> bool { return rtc_clock.isSet(); });" "" $MQ_DATES
 mutate mqtt_cert_expiry_not_compared src/helpers/mqtt/MqttProfiles.cpp "return certStamp(now) >= certStamp(from) && certStamp(now) <= certStamp(to);" "return certStamp(now) >= certStamp(from);" unit:test_mqtt_prefs
 mutate mqtt_cert_not_before_not_compared src/helpers/mqtt/MqttProfiles.cpp "return certStamp(now) >= certStamp(from) && certStamp(now) <= certStamp(to);" "return certStamp(now) <= certStamp(to);" unit:test_mqtt_prefs
+# Issue #684: a discovery profile's provisioned broker name is sent, checked, kept, and is a host name only.
+mutate mqtt_discovery_name_not_sent src/helpers/mqtt/MqttController.cpp "    strlcpy_(j.name, q.name, sizeof(j.name));" "" $MQ_SIM::test_a_discovery_broker_name_refuses_the_wrong_certificate_as_pin
+mutate mqtt_broker_name_takes_an_address src/helpers/mqtt/MqttProfiles.cpp "  return letter && s[0] != '.' && s[0] != '-';" "  return s[0] != '.' && s[0] != '-';" unit:test_mqtt_prefs
+mutate mqtt_broker_name_not_kept src/helpers/net/NetPrefs.h "      key[0] = 'n'; def(key, q.name, sizeof(q.name));" "" unit:test_mqtt_prefs

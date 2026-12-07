@@ -19,6 +19,17 @@ static int hexval(char c) {
   return -1;
 }
 
+// A broker name for a discovery profile: a host name, never an address literal (a certificate names a host).
+static bool brokerNameOk(const char* s) {
+  if (!*s || strlen(s) >= MqttProfile::HOST_BUF) return false;
+  bool letter = false;
+  for (const char* c = s; *c; c++) {
+    if (!((*c >= '0' && *c <= '9') || (*c >= 'a' && *c <= 'z') || (*c >= 'A' && *c <= 'Z') || *c == '.' || *c == '-')) return false;
+    if (*c != '.' && (*c < '0' || *c > '9')) letter = true;
+  }
+  return letter && s[0] != '.' && s[0] != '-';
+}
+
 static bool nameChars(const char* s) {
   for (; *s; s++) {
     char c = *s;
@@ -366,6 +377,12 @@ bool mqttProfileCommand(MqttProfiles& pr, const MqttCore* core, uint8_t posture,
       const char* v = p + 5;
       if (!*v || !nameChars(v) || strlen(v) >= MqttProfile::SITE_BUF) snprintf(reply, cap, "ERR: site ID is 1-23 characters: letters, digits, . - _");
       else { setText(q.site, sizeof(q.site), v); done(true, "site ID updated"); }
+    } else if (strcmp(p, "name") == 0 || memcmp(p, "name ", 5) == 0) {
+      const char* v = p[4] ? p + 5 : "";
+      if (q.kind != MqttProfile::Discovery) snprintf(reply, cap, "ERR: name is for a discovery profile; a static profile's host is its name");
+      else if (!*v || strcmp(v, "clear") == 0) { q.name[0] = 0; done(true, "broker name cleared"); }
+      else if (!brokerNameOk(v)) snprintf(reply, cap, "ERR: name is a host name, 1-63 characters: letters, digits, . -");
+      else { setText(q.name, sizeof(q.name), v); done(true, "broker name updated"); }
     } else if (strcmp(p, "user") == 0 || memcmp(p, "user ", 5) == 0) {
       const char* v = p[4] ? p + 5 : "";
       if (strlen(v) >= MqttProfile::USER_BUF) snprintf(reply, cap, "ERR: user name is at most 31 characters");
@@ -393,7 +410,7 @@ bool mqttProfileCommand(MqttProfiles& pr, const MqttCore* core, uint8_t posture,
         snprintf(reply, cap, "> profile %u priority is now %u", (unsigned)idx, n);
       }
     } else {
-      snprintf(reply, cap, "ERR: set mqtt.profile <n> type|host|port|tls|transport|path|anchor|ca|site|user|pwd|priority|manage <value> | clear");
+      snprintf(reply, cap, "ERR: set mqtt.profile <n> type|host|port|tls|transport|path|anchor|ca|site|name|user|pwd|priority|manage <value> | clear");
     }
     return true;
   }
@@ -406,6 +423,7 @@ bool mqttProfileCommand(MqttProfiles& pr, const MqttCore* core, uint8_t posture,
       return true;
     }
     if (strcmp(p, " path") == 0) { snprintf(reply, cap, "> %s", pr.p[idx].wsPath()); return true; }
+    if (strcmp(p, " name") == 0) { snprintf(reply, cap, "> %s", pr.p[idx].name); return true; }   // not in the line: see formatProfile
     if (pr.p[idx].kind == MqttProfile::Unset) { snprintf(reply, cap, "> %u: (not set)", (unsigned)idx); return true; }
     int n = snprintf(reply, cap, "> ");
     formatProfile(pr, core, idx, reply + n, cap - n);
