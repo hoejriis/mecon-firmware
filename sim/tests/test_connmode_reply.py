@@ -86,7 +86,9 @@ def test_a_discovery_broker_name_is_set_and_read_over_the_device_interface(nodes
     g = i.request("config.get", {"keys": ["mqtt.profile.1.name", "mqtt.profile.1.site"]}, rid="bn-2")
     assert g["result"]["values"] == {"mqtt.profile.1.name": "broker.lan", "mqtt.profile.1.site": "alpha"}, g
     bad = i.request("config.apply", {"set": {"mqtt.profile.1.name": "192.168.1.10"}}, rid="bn-3", timeout=10)
-    assert bad["status"] != "ok", "an address is not a broker name: %s" % bad
+    # A config.apply answers per key: the request is ok, the refused key is "failed" and the apply is not complete.
+    assert bad["result"]["applied"] == {"mqtt.profile.1.name": "failed"} and bad["result"]["complete"] is False, \
+        "an address is not a broker name: %s" % bad
     assert i.request("config.get", {"keys": ["mqtt.profile.1.name"]}, rid="bn-4")["result"]["values"] == {"mqtt.profile.1.name": "broker.lan"}
     r = i.request("config.apply", {"set": {"mqtt.profile.1.name": ""}}, rid="bn-5", timeout=10)
     assert r["status"] == "ok", r

@@ -674,10 +674,10 @@ def test_a_discovery_profile_without_a_name_still_takes_any_certificate_of_its_c
 
 
 def test_a_discovery_broker_name_is_sent_as_the_server_name(nodes, tmp_path):
-    probe = SniProbe(tmp_path, "127.0.0.6", TLS).start()
+    probe = SniProbe(tmp_path, "127.0.0.10", TLS).start()   # its own address: the next test's probe binds 127.0.0.6
     try:
         menv = MqttEnv(str(tmp_path / "dsn.mqtt"))
-        menv.advertise("alpha", "127.0.0.6", TLS)
+        menv.advertise("alpha", "127.0.0.10", TLS)
         cmds = discovery(0, "alpha", probe.fingerprint, 90) + ["set mqtt.profile 0 name broker.lan"]
         n, c, _ = boot(nodes, tmp_path, "dsn", cmds, menv=menv)
         wait_until(lambda: "broker.lan" in probe.names, "a ClientHello with the provisioned name")
