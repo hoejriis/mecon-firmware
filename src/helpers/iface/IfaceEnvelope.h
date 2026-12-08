@@ -8,6 +8,15 @@ const int INTERFACE_MAJOR = 1;
 const size_t ID_MAX = 32;
 const size_t OP_MAX = 32;
 
+// The room an event takes around its data, at its longest (writeEvent, then Provenance::sign with no extra members):
+// the envelope with every number at its widest, the stream's name apart; and what the signature adds, the closing NUL
+// included. A buffer for a signed event of data_len bytes of data and a name of name_len needs
+// EVENT_ENVELOPE_FIXED + name_len + data_len + EVENT_SIGN_ROOM bytes.
+const size_t EVENT_ENVELOPE_FIXED =
+    sizeof("{\"v\":99,\"ev\":\"\",\"seq\":4294967295,\"epoch\":4294967295,\"ts\":-9223372036854775808,\"data\":}") - 1;
+const size_t SIG_MEMBER = 9 + 88 + 2;   // ,"usig":"  + 88 base64 characters + "}
+const size_t EVENT_SIGN_ROOM = sizeof(",\"usig_boot\":4294967295,\"usig_seq\":4294967295") - 1 + SIG_MEMBER + 1;
+
 enum Status {
   ST_OK = 0,
   ST_REFUSED,              // not authorized; nothing ran

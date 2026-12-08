@@ -279,6 +279,7 @@ bool jsonIsNull(const JsonDoc& d, int t) {
 // ---- writer
 
 void JsonWriter::put(char c) {
+  _want++;
   if (_fail) return;
   if (_n + 1 >= _cap) { _fail = true; return; }   // keep room for the terminator
   _b[_n++] = c;
