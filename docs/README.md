@@ -5,7 +5,7 @@ mecon-firmware is MeshCore 1.19.0 with secure management, diagnostics and signed
 ## Using it, task by task
 
 1. [Choose hardware and a role](SUPPORTED_HARDWARE.md): what each board and role can do, and its limits.
-2. [Install and set up a device](GETTING_STARTED.md): keep what is on the device, install, check it, and get one useful result.
+2. [Install and set up a device](GETTING_STARTED.md): keep what is on the device, install from a signed release or build from source, check it, and get one useful result.
 3. [Connect to Wi-Fi and MQTT](CONNECTING.md): Wi-Fi profiles, broker profiles and TLS, and BLE or Wi-Fi mode.
 4. [Manage a device](MANAGING.md): over USB, BLE, MQTT and LoRa, with a private management channel, and sending and collecting messages through a manager.
 5. [Monitor a device](MONITORING.md): telemetry streams, logs and screen snapshots.
@@ -40,6 +40,10 @@ mecon-firmware is MeshCore 1.19.0 with secure management, diagnostics and signed
 - [Upstream delta register](UPSTREAM_DELTA.md) and [upstream and porting](UPSTREAM_AND_PORTING.md)
 - [Versioning and releases](VERSIONING_AND_RELEASES.md)
 
+## Historical notes
+
+The migration notes for a Backend moving from an older, private protocol ([backend migration](migration/BACKEND_MIGRATION.md), [contract adjustments](migration/CONTRACT_MIGRATION_NOTES.md), [legacy contract audit](migration/LEGACY_CONTRACT_AUDIT.md)) were written in October 2026 against MeshCore 1.18.0. They are kept as dated history, not as current instructions. [Design notes](design/oled-ascii.md) describe a design that is not the shipped behaviour.
+
 ## Upstream MeshCore documents
 
-MeshCore's own documents in this folder ([companion protocol](companion_protocol.md), [CLI commands](cli_commands.md), [packet format](packet_format.md), [FAQ](faq.md) and the others) are kept as upstream wrote them. Where mecon-firmware changes behaviour, the pages above say so.
+MeshCore's own documents in this folder ([companion protocol](companion_protocol.md), [CLI commands](cli_commands.md), [packet format](packet_format.md), [FAQ](faq.md), [payloads](payloads.md), [KISS modem protocol](kiss_modem_protocol.md), [stats frames](stats_binary_frames.md), [QR codes](qr_codes.md), [radio presets](radio_presets.md), [number allocations](number_allocations.md), [Companion CLI](companion_cli.md), [terminal chat CLI](terminal_chat_cli.md) and [nRF52 power management](nrf52_power_management.md)) are kept as upstream wrote them, with the few additions listed in the [upstream delta register](UPSTREAM_DELTA.md) and the `since v0.4.0` notes in the CLI page. They describe stock MeshCore, and some of their version notes refer to older upstream releases. Where mecon-firmware changes behaviour, the pages above say so.

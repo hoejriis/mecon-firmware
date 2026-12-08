@@ -1,6 +1,6 @@
 # Current-to-target contract adjustments
 
-This file is **non-normative engineering history**. It explains lessons from the private MVP and why MECON target differs. It is not the backend implementation checklist: all actionable changes required in MeshContinuum because of these differences belong in [`BACKEND_MIGRATION.md`](BACKEND_MIGRATION.md).
+This file is **non-normative engineering history**, written against MeshCore 1.18.0; the firmware has since moved to MeshCore 1.19.0 (first release on it: v0.4.0), and the 1.18 references below record the plan as it stood in October 2026. It explains lessons from the private MVP and why MECON target differs. It is not the backend implementation checklist: all actionable changes required in MeshContinuum because of these differences belong in [`BACKEND_MIGRATION.md`](BACKEND_MIGRATION.md).
 
 The public line is rebuilt from **MeshCore 1.18.0**, released on upstream `main` on 2026-10-15; its releases start at 0.1.0 (a standalone enhanced MeshCore). Release timing for anything beyond that is a separate decision. The private implementation (the 0.9x reference firmware, described [below](#reference-firmware-today-09x-line)) is inspiration/evidence and a behavioural test oracle, not a code migration baseline.
 

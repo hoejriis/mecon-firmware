@@ -2,13 +2,13 @@
 
 The other pages describe the finished product. This page says what you can get today and how far each capability has been checked. [Hardware evidence](HARDWARE_VERIFIED.md) says what has run on which board, and the [conformance matrix](CONFORMANCE_MATRIX.md) lays it out per board and role.
 
-**As of 7 December 2026.** The latest release is [v0.4.0](https://github.com/hoejriis/mecon-firmware/releases/tag/v0.4.0). The [releases page](https://github.com/hoejriis/mecon-firmware/releases) is the current source: if it shows a newer tag, the table below has not been reviewed against it. Each release's notes say what it contains and what was and was not run.
+**As of 8 December 2026.** The latest release is [v0.4.0](https://github.com/hoejriis/mecon-firmware/releases/tag/v0.4.0). The [releases page](https://github.com/hoejriis/mecon-firmware/releases) is the current source: if it shows a newer tag, the table below has not been reviewed against it. Each release's notes say what it contains and what was and was not run.
 
 ## What you can get
 
 - **Source, under MIT.** You can build it yourself ([install and set up a device](GETTING_STARTED.md)).
 - **Signed pre-releases.** Every release from v0.2.0 to v0.4.0 is a pre-release. No supported release exists, and no date is announced for one. Source-only pre-releases (v0.1.0 to v0.1.3) came before them.
-- **Images for 14 board variants** in each release since v0.3.0: every build of the Heltec V3, Heltec V4, Wio Tracker L1 and SenseCAP T1000-E that carries the managed-device interface. A device on v0.3.0 or later takes the next release by a signed update ([updating](UPDATING_AND_RECOVERY.md)). A device on an earlier build is flashed once over a cable. Since v0.3.22, each of the 8 nRF52 variants also has a `.uf2` recovery file beside its signed package (37 files in all), for a board stuck in its bootloader after an interrupted update ([recovery](VERSIONING_AND_RELEASES.md#recovering-an-nrf52-board-from-the-bootloaders-uf2-drive)). It is not a signed update.
+- **Images for 14 board variants** in each release since v0.3.0: every build of the Heltec V3, Heltec V4, Wio Tracker L1 and SenseCAP T1000-E that carries the managed-device interface. A device on v0.3.0 or later takes the next release by a signed update ([updating](UPDATING_AND_RECOVERY.md)). A device on an earlier build is flashed once over a cable. Since v0.3.22, each of the 8 nRF52 variants also has a `.uf2` recovery file beside its signed package (v0.4.0 has 49 files in all: each variant's image or package and manifest, a deflate transfer and manifest for each Heltec variant, the `.uf2` files and the index `update-set.json`), for a board stuck in its bootloader after an interrupted update ([recovery](VERSIONING_AND_RELEASES.md#recovering-an-nrf52-board-from-the-bootloaders-uf2-drive)). It is not a signed update.
 - **Heltec V3 and V4 `_usb`, `_ble` and `_wifi` Companions** were signed only in v0.2.0 and v0.2.1. They are upstream builds without the managed-device interface and cannot take a signed update. Use the standalone build.
 
 ## Where each capability stands
@@ -30,9 +30,14 @@ The other pages describe the finished product. This page says what you can get t
 | nRF52 hardware watchdog (120 s) | From v0.3.20 | SenseCAP T1000-E Repeater | A Wio Tracker L1 or a RAK4631 |
 | Recovery of an nRF52 board from its bootloader's UF2 drive | `.uf2` per variant from v0.3.22 | A Wio Tracker L1 USB Companion, four times, with a UF2 made by hand from the v0.3.20 and v0.3.21 packages. A release `.uf2` itself has not been copied to a board | Why a serial DFU after a cut past the erase activates nothing is not explained |
 | Sleep (battery guard) | Setting, CLI and dry run from v0.3.16. Opt-in and off by default. From v0.4.0 an armed guard on the Heltec V3 and V4 sleeps at a confirmed critical level and wakes on a timer; on the nRF52 boards it reports only and never sleeps | Heltec V3 and V4: display and LED dark in sleep, a wake by the PRG button, a timer wake below the recovery voltage | Current, wake time and rail state in sleep are not measured. The busy gate has run in the simulator only. Sleep on the nRF52 boards is not built |
+| One signed console line (`cli.run`) | From v0.4.0, in every build with the device interface, not over LoRa | Heltec V3 over USB: 30 of 30 checks | Any other board, and Bluetooth, a broker and the Repeater and Room server consoles, on a board |
+| nRF52 recovery from a damaged file system (boot guard, `fs_recovery`) | From v0.4.0, nRF52 Companion, Repeater, Room server and Sensor | Wio Tracker L1: the second file system formatted after 3 boots and InternalFS after 5, by driving the assert path | A file system damaged by a real cut write. The T1000-E |
+| Signed update to v0.4.0 from an earlier release | v0.4.0 is signed for the path from v0.3.0 to v0.3.27 | None: the four test boards were flashed over the cable | A signed update onto v0.4.0 on any board |
 | Cross-device sends | `packet.transmit` on the Repeater from v0.3.6. `message.send` on the Companion | `packet.transmit` on a Heltec V4 Repeater, and on Wio Tracker L1 and SenseCAP T1000-E Repeaters, received on a Companion. `message.send` over USB on a Heltec V3 | A manager's coordinated send across several gateways. That is the manager's feature, not the firmware's, and no end-to-end run is recorded |
 
 Other limits:
+
+- `main` is ahead of v0.4.0 by changes that are in no release yet. The pages mark them "on `main`, not yet in a release".
 
 - Since v0.4.0: the Wio-E5 mini (STM32WLE5) Companion has no release build for now. Built on MeshCore 1.19.0 its image is larger than the board's 224 KB app area, and which builds each board gets is still to be decided. No command was removed to make it fit.
 - Since v0.4.0: the firmware is built on upstream MeshCore 1.19.0 (before, 1.18.0), with upstream's fixes and its new commands ([CLI reference](CLI_REFERENCE.md)). A Heltec V3 Companion, a Heltec V4 Repeater, a Wio Tracker L1 USB Companion and a T1000-E BLE Companion boot the release and answer `hello`; the first three kept their node keys.

@@ -1,5 +1,7 @@
 # MeshContinuum backend migration to the public firmware
 
+> **Dated guidance.** Written in October 2026 for a Backend moving from an older, private protocol. Where it names MeshCore 1.18 it is historical: the firmware has been on MeshCore 1.19.0 since v0.4.0. The [contract pages](../contract/README.md) are normative; this guide is not.
+
 ## Integration boundary — agreed 24 October 2026, updated 25 October 2026
 
 The firmware provides generic managed-device capabilities: identity and authority, full telemetry, managed operations, signed updates, private management channels, authorized LoRa operations, compact LoRa telemetry and conformance on four boards. A Backend adds what is specific to it: mapping devices to its Deployment, messaging, backfill, outage and sync behaviour, RF health policy and LoRa image delivery. A Backend built for an older, private protocol adapts at its own boundary, as this guide describes; the firmware does not adapt to it.
@@ -100,7 +102,7 @@ Companion, Repeater and MQTT configuration paths have historically used differen
 
 ### MECON target
 
-One logical settings contract is carried over MQTT, USB and BLE. MECON extends native MeshCore 1.18 configuration where possible. Three ordered Wi-Fi profiles, cloud MQTT configuration, local discovery policy, outage/private-channel settings and applicable native radio/channel settings are represented through the common schema.
+One logical settings contract is carried over MQTT, USB and BLE. MECON extends native MeshCore configuration where possible. Three ordered Wi-Fi profiles, cloud MQTT configuration, local discovery policy, outage/private-channel settings and applicable native radio/channel settings are represented through the common schema.
 
 ### Backend change
 
@@ -118,7 +120,7 @@ The legacy firmware implements its own multi-profile Wi-Fi machinery.
 
 ### MECON target
 
-Three ordered profiles remain a product requirement, but the implementation extends MeshCore 1.18's Wi-Fi/runtime configuration.
+Three ordered profiles remain a product requirement (the firmware builds up to ten, see [Wi-Fi](../WIFI.md)), but the implementation extends MeshCore's own Wi-Fi/runtime configuration.
 
 ### Backend change
 
@@ -180,7 +182,7 @@ Shipped inputs the current Backend must keep handling until the legacy fleet is 
 
 ## Messaging, inventories and provisioning
 
-MECON target reuses native MeshCore 1.18 operations where they already solve Companion messaging/contact/channel behaviour and uses MECON typed operations only for additional semantics.
+MECON target reuses native MeshCore operations where they already solve Companion messaging/contact/channel behaviour and uses MECON typed operations only for additional semantics.
 
 Backend/Reader code must capability-negotiate whether an operation is native or MECON rather than keying off old product labels. Existing message/contact/channel history should remain one domain model regardless of transport.
 
@@ -216,11 +218,11 @@ Backend changes:
 - retain legacy OTA handling only for legacy devices during migration;
 - sign `ota/ack` for devices that advertise `ota_ack_signed`.
 
-## MeshCore 1.18 capability changes
+## Native MeshCore capability changes
 
-MECON target is built on released MeshCore 1.18. Backend/Reader code must not recreate functionality that v1 firmware exposes through native 1.18 operations. During implementation, audit each private backend firmware command against 1.18 and classify it as:
+The firmware is built on released MeshCore 1.19.0 (first release on it: v0.4.0); the original mapping was made against 1.18.0. Backend/Reader code must not recreate functionality that v1 firmware exposes through native MeshCore operations. During implementation, audit each private backend firmware command against the native operations of its base and classify it as:
 
-1. native 1.18 operation — use native operation;
+1. native MeshCore operation — use native operation;
 2. MECON v1 extension — use public MECON contract;
 3. backend-only workflow — remove from firmware contract.
 

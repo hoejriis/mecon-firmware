@@ -42,6 +42,8 @@ The device then sends a snapshot every `period_s` until `lifetime_s` runs out, s
 | `screen` | a snapshot of the device screen | 60 s / 5 s |
 | `rf` | Companion only: the replies the managed devices send to this Companion's `rf.request`, and their compact reports | an event per reply |
 
+`observations` and the Companion's native message queue are different records: the stream reports each received frame as heard, the queue holds what the Companion accepted for itself, and coverage is something a consumer computes, not a stream ([received messages, packet observations and coverage](INTEGRATION.md#received-messages-packet-observations-and-coverage)).
+
 A board without a sensor, GNSS receiver, battery reading or screen does not offer that stream, and `hello` lists only the streams it can produce. Private streams (`location`, inventory entries, `screen`) and `logs` need more than a read permission: `logs`, for example, goes to the cable, to a BLE link paired with your own PIN, or over MQTT to a subscriber whose request a Deployment manager signed. A broker login by itself never gets it. The [telemetry catalogue](contract/TELEMETRY.md) gives every field and the access rule for each stream.
 
 A screen snapshot is a diagnostic copy of what the device shows, sent to the manager. Nothing is ever drawn on the device's screen by a manager.

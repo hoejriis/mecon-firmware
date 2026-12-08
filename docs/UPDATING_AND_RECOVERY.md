@@ -29,6 +29,10 @@ From [v0.2.0](https://github.com/hoejriis/mecon-firmware/releases/tag/v0.2.0), a
 
 Stock MeshCore's unsigned Wi-Fi updater (`start ota`) is refused in these builds.
 
+**Battery guard and updates.** On a Heltec V3 or V4 Companion or Repeater with the opt-in battery guard on, an offer is refused `battery-low` while the battery level is not `ok` (since v0.4.0), because a sleep would cut the transfer or the new image's trial. On the nRF52 boards the guard only reports the level: it never sleeps and never refuses an offer ([signed updates](contract/UPDATES.md)).
+
+**Installing for the first time.** A device that has never run this firmware, or does not run v0.3.0 or later, is flashed over a cable once: [install from a signed release](GETTING_STARTED.md#3-install-from-a-signed-release). No board has yet taken v0.4.0 by a signed update.
+
 ### What signatures do not protect
 
 No board's bootloader checks signatures, and no secure boot or flash encryption is configured. Anyone with the device and a cable can enter the bootloader and install any image, which then inherits the device's keys and records. Signed updates protect the remote and bridged paths. They do not protect a device in someone else's hands.
