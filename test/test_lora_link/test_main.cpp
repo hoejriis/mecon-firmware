@@ -216,11 +216,25 @@ TEST(LoraLink, ARepeatedReplyDiffersInEveryFrameAndReadsTheSame) {
   EXPECT_EQ(msg, received(first));
   EXPECT_EQ(msg, received(second)) << "the receiver reads the same message";
   EXPECT_EQ(msg, received(third));
-  // Another answer, or the same answer under another xid, is a first send again.
+  // The same answer under another xid is a first send again.
   auto other = sendAll(l, KEY_A, 6, msg, &now);
   EXPECT_EQ(LORA_REPLY_HDR + LORA_REPLY_PAYLOAD, other[0].size());
-  auto changed = sendAll(l, KEY_A, 6, msg + "s", &now);
-  EXPECT_EQ(LORA_REPLY_HDR + 41, changed[1].size());
+}
+
+TEST(LoraLink, AnotherAnswerUnderTheSameXidIsARepeatToo) {
+  // Seen in the simulator: a stored answer sent again differed from the first only in its tail, so its first frame was the
+  // same packet as before and was dropped, and the message never completed. The xid, not the bytes, makes it a repeat.
+  LoraLink l;
+  uint32_t now = 1000;
+  const std::string head(LORA_REPLY_PAYLOAD, 'h');
+  auto first = sendAll(l, KEY_A, 7, head + "tail-1", &now);
+  auto again = sendAll(l, KEY_A, 7, head + "tail-2", &now);
+  ASSERT_EQ(2u, again.size());
+  EXPECT_NE(first[0], again[0]) << "the full first frame is another packet";
+  EXPECT_EQ(LORA_REPLY_HDR + LORA_REPLY_PAYLOAD + 1, again[0].size());
+  EXPECT_EQ(head + "tail-2", received(again));
+  auto next = sendAll(l, KEY_A, 8, head + "tail-2", &now);
+  EXPECT_EQ(LORA_REPLY_HDR + LORA_REPLY_PAYLOAD, next[0].size()) << "another xid: a first send";
 }
 
 TEST(LoraLink, AFullLastFrameOfARepeatStillReads) {

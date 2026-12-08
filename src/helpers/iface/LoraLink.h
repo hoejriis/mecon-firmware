@@ -45,7 +45,7 @@ const uint32_t LORA_FRAME_GAP_MS = 800;
 // reply starts this long after the request completed. A point-to-point reply goes at once.
 const uint32_t LORA_CH_SETTLE_MS = 4000;
 const uint32_t LORA_UNVERIFIED_PER_MIN = 4;
-// A point-to-point reply the same peer has had before under the same xid, byte for byte, would be the same packet: a
+// A point-to-point reply the same peer has had before under the same xid can repeat a frame byte for byte, the same packet: a
 // repeater that carried it, and the manager's own radio, drop it as already seen, so the retry it answers never gets back.
 // Such a repeat carries a trailer outside the message: a repeat count (never zero) after each full frame, which a receiver
 // ignores up to one cipher block past the frame, and a NUL then the count after the last frame's text, where the message
@@ -77,8 +77,8 @@ public:
     bool tx_flood_ok;
     uint32_t tx_deadline;
     uint8_t tx_rep;       // this reply's repeat count, 0 for a first send (LORA_REPEAT_TRAILER)
-    // the last reply queued for this peer, to know a repeat of it
-    uint32_t last_hash;
+    // the xid of the last reply queued for this peer, to know a repeat of it
+    uint8_t last_xid;
     uint8_t last_rep;
     bool last_valid;
   };
@@ -195,12 +195,12 @@ public:
     p.tx_count = (uint8_t)((len + pay - 1) / pay);
     p.tx_flood_ok = verified;
     p.tx_deadline = now + LORA_REPLY_MS;
-    // The same answer under the same xid as the last one queued for this peer is a repeat. Only the point-to-point path
-    // needs the count; a reboot starts it again.
-    const uint32_t h = replyHash(p.xid, msg, len);
-    if (!p.channel && p.last_valid && p.last_hash == h) p.last_rep = p.last_rep == 255 ? 1 : (uint8_t)(p.last_rep + 1);
+    // Any answer under the same xid as the last one queued for this peer is a repeat, whatever it says: a stored answer
+    // need not match the first byte for byte (its tail can differ), and a first frame that does is dropped all the same.
+    // Only the point-to-point path needs the count; a reboot starts it again.
+    if (!p.channel && p.last_valid && p.last_xid == p.xid) p.last_rep = p.last_rep == 255 ? 1 : (uint8_t)(p.last_rep + 1);
     else p.last_rep = 0;
-    p.last_hash = h;
+    p.last_xid = p.xid;
     p.last_valid = true;
     p.tx_rep = p.last_rep;
     _next_send = p.channel ? now + LORA_CH_SETTLE_MS : now;
@@ -275,13 +275,6 @@ private:
   LastIncomplete _last_inc = { 0, 0, 0, false };
   uint32_t _next_send = 0, _tok = 0, _tok_ms = 0;
   bool _tok_init = false;
-
-  static uint32_t replyHash(uint8_t xid, const char* msg, size_t len) {   // FNV-1a over the xid and the bytes
-    uint32_t h = 2166136261u;
-    h = (h ^ xid) * 16777619u;
-    for (size_t i = 0; i < len; i++) h = (h ^ (uint8_t)msg[i]) * 16777619u;
-    return h;
-  }
 
   static uint8_t fullMask(uint8_t cnt) { return cnt >= 8 ? 0xFF : (uint8_t)((1u << cnt) - 1); }
 
