@@ -268,13 +268,15 @@ public:
       _lease = note == V_BUTTON;
     }
     _s = &s;
-    sync(s, bl.settings(), adc_x1000);
+    BatteryGuard::Cfg c = bl.settings();
+    if (_bench_arm) c.enabled = 1;   // a bench build's `battery test arm 1`: on in RAM, the stored setting untouched
+    sync(s, c, adc_x1000);
     if (bl.windows() != _seen) {
       _seen = bl.windows();
       _crit = bl.level() == BatteryLevel::CRITICAL ? (uint8_t)(_crit < 255 ? _crit + 1 : 255) : 0;
     }
     _why = nullptr;
-    const bool go = decide(now, s, bl, external, busy, user);
+    const bool go = decide(now, s, c, bl, external, busy, user);
     if (!go) { _settle_at = 0; return 0; }
     // Every condition holds: once more after SETTLE_MS, so the answers and events already queued (the reply to the
     // job.confirm that ended the last open job, say) go out first.
@@ -315,13 +317,17 @@ public:
   // The block the last pass saw, while the guard is on and it is valid; null otherwise.
   const State* state() const { return _s && valid(*_s) && _s->enabled ? _s : nullptr; }
   uint8_t criticalWindows() const { return _crit; }
+  // A bench build's `battery test arm` (BatterySleepRun.h): the guard acts as if enabled, whatever the stored setting
+  // says, and nothing is written. Never set outside a bench build.
+  void benchArm(bool on) { _bench_arm = on; }
+  bool benchArmed() const { return _bench_arm; }
 
 private:
   enum Eff : uint8_t { OFF = 0, ARMED, CONFIRMING, PROBATION, BLOCKED };
 
   // Whether every condition for a sleep holds now; sets what effective() reports otherwise.
-  bool decide(uint32_t now, State& s, const BatteryLevel& bl, bool external, BusyFn busy, void* user) {
-    const BatteryGuard::Cfg& c = bl.settings();
+  bool decide(uint32_t now, State& s, const BatteryGuard::Cfg& c, const BatteryLevel& bl, bool external, BusyFn busy,
+              void* user) {
     if (!c.enabled) { _eff = OFF; _crit = 0; return false; }
     if (s.phase == PH_PROBATION && now - _begin >= PROBATION_MS) {   // a whole probation without a relapse
       s.phase = PH_NONE;
@@ -377,7 +383,7 @@ private:
   uint8_t _crit = 0;
   uint32_t _settle_at = 0;
   uint8_t _eff = OFF;
-  bool _begun = false, _lease = false, _timer_failed = false, _emergency = false;
+  bool _begun = false, _lease = false, _timer_failed = false, _emergency = false, _bench_arm = false;
 };
 
 // Whether the device runs from external power, from what the board can sense: USB power where it senses that (the Wio
@@ -387,12 +393,6 @@ private:
 inline bool externalPower(bool senses_usb, bool usb, bool senses_pin, bool pin) {
   return (senses_usb && usb) || (senses_pin && pin);
 }
-
-// The platform's report of its wake (BatterySleepEsp32.cpp, BatterySleepNrf52.cpp, the simulated board), for the health
-// stream: what wakes the sleep on this board (timer, lpcomp or vbus), and the battery voltage the last armed comparator
-// threshold stood for (0: none).
-const char* wakeMethod();
-uint16_t wakeThresholdMv();
 
 // The one controller of this firmware.
 inline Controller& controller() {

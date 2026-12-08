@@ -32,6 +32,12 @@ void early();                       // first thing in setup(): let go of the pad
 #ifdef MECON_BATTERY_TEST_OFFSET
 int16_t& testOffset();
 void testOffsetCommit();
+// `battery test arm 0|1`: the guard acts as armed whatever the stored setting says. In RAM only, never saved: kept beside
+// the offset (RTC memory, retained RAM, the simulated board's file), so it survives a protective sleep and a reboot, not a
+// power-on, and the stored `battery.guard` is never touched. For a bench run on an enrolled board, whose stored setting
+// only a signed request may change.
+bool testArm();
+void testArmSet(bool on);
 #ifdef NRF52_PLATFORM
 // Whether a protective sleep really enters SYSTEMOFF (`battery test systemoff 1`). Off by default: a bench build logs
 // the threshold it would arm and stays up (`blocked:bench-dry`), because a board in SYSTEMOFF has left the USB bus and
@@ -108,6 +114,9 @@ inline void loopTick(uint32_t now, const BatteryLevel& bl, mesh::MainBoard* b, C
                      void (*before)(void*), uint32_t ts = 0) {
   static const char* audited = nullptr;   // one audit entry per run of the same refusal, not one per window
   if (bl.level() != BatteryLevel::CRITICAL) audited = nullptr;   // the episode is over
+#ifdef MECON_BATTERY_TEST_OFFSET
+  controller().benchArm(testArm());
+#endif
   State& s = rtc();
   const State was = s;
   const bool external = externalSensed(b);
@@ -134,6 +143,20 @@ inline void loopTick(uint32_t now, const BatteryLevel& bl, mesh::MainBoard* b, C
 // "battery test offset" (reads it) and "battery test offset <0-2000>" (sets it). The role calls this for its USB
 // cable's lines only. False when the line is not this one.
 inline bool testLine(const char* cmd, char* reply, size_t cap) {
+  static const char A[] = "battery test arm";
+  const size_t a = sizeof(A) - 1;
+  if (memcmp(cmd, A, a) == 0 && (cmd[a] == 0 || cmd[a] == ' ')) {
+    if (!cmd[a]) {
+      snprintf(reply, cap, "> %d", testArm() ? 1 : 0);
+    } else if ((cmd[a + 1] == '0' || cmd[a + 1] == '1') && !cmd[a + 2]) {
+      testArmSet(cmd[a + 1] == '1');
+      snprintf(reply, cap, cmd[a + 1] == '1' ? "OK - armed in RAM, not saved (bench build)"
+                                             : "OK - disarmed in RAM; the stored setting decides (bench build)");
+    } else {
+      snprintf(reply, cap, "Err - battery test arm 0 or 1");
+    }
+    return true;
+  }
 #ifdef NRF52_PLATFORM
   static const char Q[] = "battery test systemoff";
   const size_t q = sizeof(Q) - 1;
