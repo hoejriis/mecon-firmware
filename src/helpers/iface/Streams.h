@@ -39,11 +39,11 @@ int streamIndex(const char* name, size_t len);   // -1 when there is no such str
 
 // A periodic stream's data is built whole, then put in its envelope and signed (streamTick in both roles' interfaces).
 // STREAM_DATA_BYTES holds the longest health snapshot with every member at its widest: 597 bytes on an nRF52 bench
-// build with the guard's block filled in, 590 on an ESP32 (test_health_size, which fails before a new member outgrows
-// it). The event buffer is sized from it, so the two cannot drift apart. STREAM_NAME_MAX covers every name in STREAMS
+// build with the guard's block filled in, 590 on an ESP32, leaving room for a member or a longer reason to come
+// (test_health_size fails before one outgrows it). The event buffer is sized from it, so the two cannot drift apart. STREAM_NAME_MAX covers every name in STREAMS
 // (sim/tests/test_stream_sizes.py).
 const size_t STREAM_NAME_MAX = 16;
-const size_t STREAM_DATA_BYTES = 600;
+const size_t STREAM_DATA_BYTES = 640;
 const size_t STREAM_EVENT_BYTES = EVENT_ENVELOPE_FIXED + STREAM_NAME_MAX + (STREAM_DATA_BYTES - 1) + EVENT_SIGN_ROOM;
 
 inline uint32_t streamBit(StreamId s) { return 1u << s; }
