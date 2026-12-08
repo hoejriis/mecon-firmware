@@ -88,3 +88,16 @@ def test_a_pass_waits_until_the_oldest_run_has_settled():
     assert all_green.settle_wait([run], t0 + 90) == 0
     assert all_green.settle_wait([run], t0 + 500) == 0
     assert all_green.settle_wait([], t0) == 0
+
+
+def test_every_verdict_is_a_new_check_run_never_an_edit(monkeypatch):
+    calls = []
+    monkeypatch.setattr(all_green, "api", lambda method, path, body=None: calls.append((method, path, body)) or {})
+    monkeypatch.setattr(all_green, "pages", lambda *a: [{"id": 5, "name": "all-green", "status": "in_progress",
+                                                         "app": {"id": all_green.ACTIONS_APP_ID}}])
+    all_green.write("o/r", "abc", "in_progress", None, "Waiting", "s")
+    all_green.write("o/r", "abc", "completed", "success", "All checks passed", "s")
+    assert [(m, p) for m, p, _ in calls] == [("POST", "/repos/o/r/check-runs")] * 2
+    assert calls[0][2] == {"name": "all-green", "head_sha": "abc", "status": "in_progress",
+                           "output": {"title": "Waiting", "summary": "s"}}
+    assert calls[1][2]["conclusion"] == "success" and calls[1][2]["status"] == "completed"

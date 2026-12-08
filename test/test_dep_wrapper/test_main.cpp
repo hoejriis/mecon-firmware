@@ -166,6 +166,13 @@ TEST_F(Fx, JobId) {
   EXPECT_EQ(WR_OK, check(wrap(bodyText(2, PUB_DEVICE_NODE, ",\"job_id\":4294967294"), SEED_INSTANCE_B, INSTANCE_IDS_B)));
 }
 
+// A malformed signed body (ids 0 and 4294967295 included) is answered with the contract's spelling, AUTHORITY.md
+// section 8: `unauthenticated`, not a code of its own (Issue #672).
+TEST(WrapErrCode, MalformedIsAnsweredUnauthenticated) {
+  EXPECT_STREQ("unauthenticated", wrapErrCode(WR_MALFORMED));
+  EXPECT_STREQ("unauthenticated", wrapErrCode(WR_NOT_WRAPPED));
+}
+
 TEST_F(Fx, TheBodyNamesTheSignedIssuer) {
   std::string b = bodyText();
   std::string named = std::string("{\"issuer\":\"") + INSTANCE_IDS_A + "\"," + b.substr(1);

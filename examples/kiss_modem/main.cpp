@@ -163,6 +163,7 @@ void loop() {
   }
 
   board.loop();
+  sensors.loop();   // settles the boot's GPS detection, which no longer waits in sensors.begin()
 
   if ((uint32_t)(millis() - next_noise_floor_calib_ms) >= NOISE_FLOOR_CALIB_INTERVAL_MS) {
     radio_driver.triggerNoiseFloorCalibrate(0);

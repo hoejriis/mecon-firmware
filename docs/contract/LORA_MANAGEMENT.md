@@ -129,6 +129,16 @@ encrypted on both paths. A node is addressed by its node public key, as native M
   (section 7). On the channel nothing is answered: only the manager can know that its message is incomplete. It
   re-sends the whole message under the same `xid`, and the frames the device already holds count.
 - **A repeated frame is ignored**, so a frame heard twice (a flood, a retry) costs nothing.
+- **A repeated reply is another packet** *(on main, not yet in a release)*. Encryption is deterministic, so a second
+  answer under the same `xid` to the same peer can repeat a frame byte for byte (a stored answer may differ only in its
+  tail), and every radio that carried the first copy, the manager's own included, would drop that frame as already
+  seen. So every answer under the `xid` of the last one sent to that peer counts as a repeat, whatever it says, and
+  on the point-to-point path it carries
+  a trailer outside the message: a repeat count (1 to 255, never 0) after each full frame, and a NUL then the count
+  after the last frame's text. A receiver ignores bytes past a full frame up to one cipher block, and ends a last frame
+  at its first NUL (the message holds none). The count starts again after a reboot. A receiver older than this ends a
+  last frame at its trailing zeros instead, so it drops a repeat whose last frame is full. The channel needs no
+  trailer: each of its frames carries a byte that changes on every send.
 - **A frame addressed to this node stops here.** It is not repeated further, so the target's radio stays listening for the rest of the message.
 
 ## 5. Results and correlation

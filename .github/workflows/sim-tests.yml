@@ -38,14 +38,15 @@ permissions:
 jobs:
   sim:
     runs-on: ubuntu-latest
-    # The suite takes about an hour in one job, so it runs in four: sim/shard.py keeps the split even, and a test in
-    # sim/tests/test_shard.py fails if a file is dropped. Lock-step nodes wait on a broker barrier, so a deadlock would
-    # otherwise hold the runner for GitHub's 6 h default before anyone saw a result.
-    timeout-minutes: 75   # the slowest shard ran 53 min of tests at three shards (2026-11-11)
+    # The suite takes about 2.5 hours of tests in one job, so it runs in six shards split by test on measured times
+    # (sim/shard.py, sim/shard_times.json): about 25 minutes of tests each. sim/tests/test_shard.py fails if a test could
+    # be dropped. Lock-step nodes wait on a broker barrier, so a deadlock would otherwise hold the runner for GitHub's 6 h
+    # default before anyone saw a result.
+    timeout-minutes: 75   # a shard runs about 25 min of tests (2026-12-08); the limit leaves room for the build and drift
     strategy:
       fail-fast: false   # a failure in one shard says nothing about the others
       matrix:
-        shard: [0, 1, 2, 3]
+        shard: [0, 1, 2, 3, 4, 5]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v6
@@ -91,5 +92,5 @@ jobs:
           if [ -n "$PYTEST_ARGS" ]; then
             if [ "${{ matrix.shard }}" = 0 ]; then python3 -m pytest $PYTEST_ARGS -v; fi
           else
-            python3 -m pytest $(python3 sim/shard.py ${{ matrix.shard }} 4) -v
+            python3 -m pytest sim/tests --shard ${{ matrix.shard }}/6 -v
           fi

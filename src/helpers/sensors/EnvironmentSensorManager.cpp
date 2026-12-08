@@ -1,6 +1,7 @@
 #include "EnvironmentSensorManager.h"
 
 #include <Wire.h>
+#include <helpers/CommonGpsPrefs.h>
 
 #if ENV_PIN_SDA && ENV_PIN_SCL
 #define TELEM_WIRE &Wire1  // Use Wire1 as the I2C bus for Environment Sensors
@@ -706,8 +707,37 @@ void EnvironmentSensorManager::initBasicGPS() {
     MESH_DEBUG_PRINTLN("No GPS wake/reset pin found for this board. Continuing on...");
   #endif
 
+  #ifndef ENV_SKIP_GPS_DETECT
+  if (_location->detectWaits()) {
+    // A serial receiver: power it and let loop() listen for it, rather than wait here (GpsDetectWindow.h).
+    _location->setGpsOn(true);
+    _gps_window.start(millis());
+    return;
+  }
+  #endif
   gps_detected = _location->autoDetect();
   MESH_DEBUG_PRINTLN("%s", gps_detected ? "GPS detected" : "No GPS detected");
+}
+
+bool EnvironmentSensorManager::deferGpsPrefs(const CommonGpsPrefs* prefs) {
+  if (!_gps_window.pending()) return false;
+  _deferred_gps_prefs = prefs;
+  return true;
+}
+
+// One look at the boot's detection. Settled: the GPS is left on or off as autoDetect() would have left it, and the
+// GPS preferences applied meanwhile are applied now.
+void EnvironmentSensorManager::pollGpsDetection() {
+  const GpsDetectWindow::State st = _gps_window.poll(millis(), _location->detect(0));   // no wait: data already there
+  if (st == GpsDetectWindow::PENDING) return;
+  // Found: the receiver's own detection once more, which returns at once with data waiting and settles its baud rate.
+  gps_detected = _location->finishDetect(st == GpsDetectWindow::FOUND && _location->detect(1));
+  MESH_DEBUG_PRINTLN("%s", gps_detected ? "GPS detected" : "No GPS detected");
+  if (_deferred_gps_prefs != nullptr) {
+    const CommonGpsPrefs* prefs = _deferred_gps_prefs;
+    _deferred_gps_prefs = nullptr;
+    prefs->apply(*this);
+  }
 }
 
 void EnvironmentSensorManager::start_gps() {
@@ -732,8 +762,10 @@ void EnvironmentSensorManager::loop() {
 
   #if ENV_INCLUDE_GPS
   static unsigned long next_gps_update = 0;
-  _location->loop();
-  if ((long)(millis() - next_gps_update) > 0) {
+  if (_gps_window.pending()) pollGpsDetection();
+  // While it runs, the provider's own loop stays off: it would read away the data the detection listens for.
+  if (!_gps_window.pending()) _location->loop();
+  if (!_gps_window.pending() && (long)(millis() - next_gps_update) > 0) {
 
     if (_location->isGpsOn() && _location->hasValidFix()) {
       node_lat = ((double)_location->getLatitude())/1000000.;

@@ -165,6 +165,91 @@ TEST(LoraLink, AReplyIsCutIntoFramesOnePerGap) {
   EXPECT_TRUE(s.flood[1]);
 }
 
+// Issue #689: the same answer under the same xid to the same peer would be the same packet, dropped as already seen by every
+// radio that carried the first. A repeat carries a trailer that changes every frame; the first send is unchanged.
+static std::vector<std::vector<uint8_t>> sendAll(LoraLink& l, const uint8_t* key, uint8_t xid, const std::string& msg, uint32_t* now) {
+  feed(l, key, frame(xid, 0, 1, 10), *now, 0);
+  LoraLink::Peer* p = l.nextComplete();
+  EXPECT_NE(nullptr, p);
+  if (!p) return {};
+  EXPECT_TRUE(l.queueReply(*p, msg.data(), msg.size(), true, *now));
+  l.release(*p);
+  Sent s;
+  for (int i = 0; i < 16; i++) { l.tick(*now, sendTo, &s); *now += LORA_FRAME_GAP_MS; }
+  return s.frames;
+}
+
+static std::string received(const std::vector<std::vector<uint8_t>>& frames) {
+  LoraLink r;
+  LoraLink::Feed last = LoraLink::F_IGNORED;
+  for (const auto& f : frames) {
+    std::vector<uint8_t> g(f.begin() + 3, f.end());   // as the Companion does: the three bytes before the xid become the marker
+    g[0] = LORA_MARKER;
+    g.insert(g.end(), (16 - g.size() % 16) % 16, 0);   // the datagram's block padding
+    last = r.feed(KEY_B, SECRET, NO_PATH, 0, g.data(), g.size(), LORA_REPLY_PAYLOAD, 1000);
+  }
+  if (last != LoraLink::F_COMPLETE) return "<incomplete>";
+  LoraLink::Peer* p = r.nextComplete();
+  return std::string(LoraLink::message(*p), LoraLink::messageLen(*p));
+}
+
+TEST(LoraLink, ARepeatedReplyDiffersInEveryFrameAndReadsTheSame) {
+  LoraLink l;
+  uint32_t now = 1000;
+  const std::string msg(LORA_REPLY_PAYLOAD + 40, 'r');
+  auto first = sendAll(l, KEY_A, 5, msg, &now);
+  ASSERT_EQ(2u, first.size());
+  EXPECT_EQ(LORA_REPLY_HDR + LORA_REPLY_PAYLOAD, first[0].size()) << "a first send has no trailer";
+  EXPECT_EQ(LORA_REPLY_HDR + 40, first[1].size());
+  auto second = sendAll(l, KEY_A, 5, msg, &now);
+  auto third = sendAll(l, KEY_A, 5, msg, &now);
+  ASSERT_EQ(2u, second.size());
+  ASSERT_EQ(2u, third.size());
+  for (size_t i = 0; i < 2; i++) {
+    EXPECT_NE(first[i], second[i]) << "frame " << i << " of a repeat is another packet";
+    EXPECT_NE(second[i], third[i]) << "and so is the next repeat's";
+  }
+  EXPECT_EQ(LORA_REPLY_HDR + LORA_REPLY_PAYLOAD + 1, second[0].size());
+  EXPECT_EQ(1, second[0].back());
+  EXPECT_EQ(0, second[1][LORA_REPLY_HDR + 40]);
+  EXPECT_EQ(2, third[1].back());
+  EXPECT_EQ(msg, received(first));
+  EXPECT_EQ(msg, received(second)) << "the receiver reads the same message";
+  EXPECT_EQ(msg, received(third));
+  // The same answer under another xid is a first send again.
+  auto other = sendAll(l, KEY_A, 6, msg, &now);
+  EXPECT_EQ(LORA_REPLY_HDR + LORA_REPLY_PAYLOAD, other[0].size());
+}
+
+TEST(LoraLink, AnotherAnswerUnderTheSameXidIsARepeatToo) {
+  // Seen in the simulator: a stored answer sent again differed from the first only in its tail, so its first frame was the
+  // same packet as before and was dropped, and the message never completed. The xid, not the bytes, makes it a repeat.
+  LoraLink l;
+  uint32_t now = 1000;
+  const std::string head(LORA_REPLY_PAYLOAD, 'h');
+  auto first = sendAll(l, KEY_A, 7, head + "tail-1", &now);
+  auto again = sendAll(l, KEY_A, 7, head + "tail-2", &now);
+  ASSERT_EQ(2u, again.size());
+  EXPECT_NE(first[0], again[0]) << "the full first frame is another packet";
+  EXPECT_EQ(LORA_REPLY_HDR + LORA_REPLY_PAYLOAD + 1, again[0].size());
+  EXPECT_EQ(head + "tail-2", received(again));
+  auto next = sendAll(l, KEY_A, 8, head + "tail-2", &now);
+  EXPECT_EQ(LORA_REPLY_HDR + LORA_REPLY_PAYLOAD, next[0].size()) << "another xid: a first send";
+}
+
+TEST(LoraLink, AFullLastFrameOfARepeatStillReads) {
+  LoraLink l;
+  uint32_t now = 1000;
+  const std::string msg(LORA_REPLY_PAYLOAD, 'f');
+  auto first = sendAll(l, KEY_A, 9, msg, &now);
+  auto again = sendAll(l, KEY_A, 9, msg, &now);
+  ASSERT_EQ(1u, again.size());
+  EXPECT_EQ(LORA_REPLY_HDR + LORA_REPLY_PAYLOAD + LORA_REPEAT_TRAILER, again[0].size());
+  EXPECT_LE(again[0].size() + 2 + 15, 184u) << "within one datagram";
+  EXPECT_NE(first[0], again[0]);
+  EXPECT_EQ(msg, received(again));
+}
+
 TEST(LoraLink, UnverifiedAnswersNeedAKnownPathAndShareABudget) {
   LoraLink l;
   feed(l, KEY_A, frame(1, 0, 1, 5), 1000, LoraLink::PATH_UNKNOWN);

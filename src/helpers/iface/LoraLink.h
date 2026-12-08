@@ -45,6 +45,12 @@ const uint32_t LORA_FRAME_GAP_MS = 800;
 // reply starts this long after the request completed. A point-to-point reply goes at once.
 const uint32_t LORA_CH_SETTLE_MS = 4000;
 const uint32_t LORA_UNVERIFIED_PER_MIN = 4;
+// A point-to-point reply the same peer has had before under the same xid can repeat a frame byte for byte, the same packet: a
+// repeater that carried it, and the manager's own radio, drop it as already seen, so the retry it answers never gets back.
+// Such a repeat carries a trailer outside the message: a repeat count (never zero) after each full frame, which a receiver
+// ignores up to one cipher block past the frame, and a NUL then the count after the last frame's text, where the message
+// ends (LORA_MANAGEMENT.md section 4). The channel needs none: each of its frames carries a byte that changes on every send.
+const size_t LORA_REPEAT_TRAILER = 2;
 
 class LoraLink {
 public:
@@ -70,6 +76,11 @@ public:
     uint8_t tx_xid, tx_idx, tx_count;
     bool tx_flood_ok;
     uint32_t tx_deadline;
+    uint8_t tx_rep;       // this reply's repeat count, 0 for a first send (LORA_REPEAT_TRAILER)
+    // the xid of the last reply queued for this peer, to know a repeat of it
+    uint8_t last_xid;
+    uint8_t last_rep;
+    bool last_valid;
   };
   struct Counts {
     uint32_t frames, incomplete, dropped_bad, dropped_budget, dropped_deadline, dropped_memory, evicted, binding_reads, dropped_group_bulk;
@@ -112,8 +123,11 @@ public:
     const uint8_t xid = f[1], idx = f[2], cnt = f[3];
     size_t blen = n - LORA_HDR;
     // The datagram's encryption pads to whole blocks with zeros: a full frame reads longer than it is, and a last one has
-    // zeros after its text, which holds no NUL.
-    if (cnt != 0 && idx + 1 == cnt) { while (blen && f[LORA_HDR + blen - 1] == 0) blen--; }
+    // zeros after its text, which holds no NUL. A repeated reply's last frame has a NUL and its repeat count there.
+    if (cnt != 0 && idx + 1 == cnt) {
+      const void* end = memchr(f + LORA_HDR, 0, blen);
+      if (end) blen = (size_t)(static_cast<const uint8_t*>(end) - (f + LORA_HDR));
+    }
     else if (blen >= payload && blen < payload + LORA_CIPHER_BLOCK) blen = payload;
     // before anything is reserved. Only the last frame fixes the length: an earlier one says it is at least one byte past
     // the full frames before the last, so a message of up to LORA_MSG_MAX whose frames, all full, would exceed it is taken.
@@ -181,6 +195,14 @@ public:
     p.tx_count = (uint8_t)((len + pay - 1) / pay);
     p.tx_flood_ok = verified;
     p.tx_deadline = now + LORA_REPLY_MS;
+    // Any answer under the same xid as the last one queued for this peer is a repeat, whatever it says: a stored answer
+    // need not match the first byte for byte (its tail can differ), and a first frame that does is dropped all the same.
+    // Only the point-to-point path needs the count; a reboot starts it again.
+    if (!p.channel && p.last_valid && p.last_xid == p.xid) p.last_rep = p.last_rep == 255 ? 1 : (uint8_t)(p.last_rep + 1);
+    else p.last_rep = 0;
+    p.last_xid = p.xid;
+    p.last_valid = true;
+    p.tx_rep = p.last_rep;
     _next_send = p.channel ? now + LORA_CH_SETTLE_MS : now;
     return true;
   }
@@ -214,13 +236,18 @@ public:
     for (int k = 0; k < LORA_PEERS; k++) {   // every frame of a reply is one message: they never interleave on one peer
       Peer& p = _p[k];
       if (!p.used || !p.tx) continue;
-      uint8_t f[LORA_REPLY_HDR + LORA_REPLY_PAYLOAD];
+      uint8_t f[LORA_REPLY_HDR + LORA_REPLY_PAYLOAD + LORA_REPEAT_TRAILER];
       const size_t pay = p.channel ? LORA_CH_REPLY_PAYLOAD : LORA_REPLY_PAYLOAD;
       const size_t take = p.tx_len - p.tx_off < pay ? p.tx_len - p.tx_off : pay;
       memcpy(f, LORA_REPLY_MAGIC, 4);
       f[4] = p.tx_xid; f[5] = p.tx_idx; f[6] = p.tx_count;
       memcpy(f + LORA_REPLY_HDR, p.tx + p.tx_off, take);
-      if (!send(user, p, f, LORA_REPLY_HDR + take, p.tx_flood_ok)) return;
+      size_t fn = LORA_REPLY_HDR + take;
+      if (p.tx_rep) {
+        if (p.tx_off + take < p.tx_len) f[fn++] = p.tx_rep;   // a full frame: past its end
+        else { f[fn++] = 0; f[fn++] = p.tx_rep; }             // the last: after the NUL that ends the message
+      }
+      if (!send(user, p, f, fn, p.tx_flood_ok)) return;
       p.tx_off += take;
       p.tx_idx++;
       if (p.tx_off >= p.tx_len) freeTx(p);

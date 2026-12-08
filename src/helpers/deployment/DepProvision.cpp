@@ -14,7 +14,6 @@ const char* provErrCode(ProvErr e) {
     case P_BAD_AUTHORITY_SIGNATURE: return "bad_authority_signature";
     case P_BAD_AUTHORITY_SET: return "bad_authority_set";
     case P_STALE_REVISION: return "stale_revision";
-    case P_SYNC_KEY_GENERATION_BEHIND: return "sync_key_generation_behind";
     case P_BAD_BROKER_ROLES: return "bad_broker_roles";
     case P_BAD_DEPLOYMENT_NAME: return "bad_deployment_name";
   }
@@ -37,7 +36,7 @@ static bool sameContent(const ProvisionPayload& p, const Record& r, const char* 
   if (memcmp(p.dak, r.dak, KEY_LEN) != 0 || p.authority_epoch != r.authority_epoch) return false;
   if (p.set_len != r.set_len || memcmp(p.set_text, stored_text, p.set_len) != 0) return false;
   if (memcmp(p.set_sig, r.set_sig, SIG_LEN) != 0) return false;
-  if (p.sync_key_generation != r.sync_key_generation || p.n_roles != r.n_roles) return false;
+  if (p.n_roles != r.n_roles) return false;
   for (int i = 0; i < p.n_roles; i++)
     if (p.roles[i].profile != r.roles[i].profile || p.roles[i].role != r.roles[i].role) return false;
   return true;
@@ -93,9 +92,7 @@ ProvErr checkProvision(const ProvisionPayload& p, const ProvisionContext& ctx, R
   } else if (p.provision_revision == 0) {
     return P_STALE_REVISION;
   }
-  // 7. The sync key generation never goes back.
-  if (has && p.sync_key_generation < cur->sync_key_generation) return P_SYNC_KEY_GENERATION_BEHIND;
-  // 8. Broker roles name stored profiles and known roles, one role per profile.
+  // 7. Broker roles name stored profiles and known roles, one role per profile.
   if (p.n_roles > MAX_ROLES) return P_BAD_BROKER_ROLES;
   for (int i = 0; i < p.n_roles; i++) {
     if (p.roles[i].role > ROLE_LOCAL || !ctx.profile_exists(ctx.user, p.roles[i].profile)) return P_BAD_BROKER_ROLES;
@@ -117,7 +114,8 @@ ProvErr checkProvision(const ProvisionPayload& p, const ProvisionContext& ctx, R
   r.authority_epoch = root.authority_epoch;
   r.authority_revision = set->authority_revision;
   r.provision_revision = p.provision_revision;
-  r.sync_key_generation = p.sync_key_generation;
+  // sync_key_generation is not a provisioning field (MECON adds no profile fields, AUTHORITY.md section 14): a
+  // re-provisioning keeps the stored value, a first one starts at 0 (the memset above).
   memcpy(r.set_sig, p.set_sig, SIG_LEN);
   r.set_len = (uint16_t)p.set_len;
   r.n_roles = p.n_roles;

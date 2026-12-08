@@ -24,9 +24,12 @@ protected:
 
   #if ENV_INCLUDE_GPS
   LocationProvider* _location;
+  GpsDetectWindow _gps_window;                       // the boot's detection, settled from loop()
+  const CommonGpsPrefs* _deferred_gps_prefs = nullptr;  // applied while it ran: applied once it settles
   void start_gps();
   void stop_gps();
   void initBasicGPS();
+  void pollGpsDetection();
   #endif
 
 public:
@@ -34,6 +37,7 @@ public:
   EnvironmentSensorManager(LocationProvider &location): _location(&location){};
   LocationProvider* getLocationProvider() { return _location; }
   bool isGPSDetected() const override { return gps_detected; }
+  bool deferGpsPrefs(const CommonGpsPrefs* prefs) override;
   #else
   EnvironmentSensorManager(){};
   #endif

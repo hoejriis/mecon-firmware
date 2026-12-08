@@ -1,36 +1,78 @@
 name: ci
 
-# The one check branch protection requires (ci/all_green.py): it waits for every other check run and workflow run on the
-# pull request's head commit, and passes only when each passed, was skipped or was neutral. The other workflows' names
-# change per pull request (matrix groups, planned builds) and a path-filtered workflow may not run at all, so none of
-# them can be required directly.
+# The one check branch protection requires: a check run named all-green on the pull request's head commit (ci/all_green_gate.py).
+# It is written by this gate, which runs for seconds each time and holds no runner while the other workflows work. The gate
+# runs when a pull request opens or changes (so a pull request that no path-filtered workflow starts still gets a verdict)
+# and whenever another workflow that runs on pull requests finishes (so the last one to finish flips the check). Each run
+# reads every other check run and workflow run on the head commit once; the check run is in progress while any is
+# unfinished, failed on the first one that is not success, skipped or neutral, and passed when all are.
+#
+# The listed workflows are every workflow with a pull_request trigger except this one: add a new one here when it is
+# created. A workflow missing from the list is still counted when any other event runs the gate, but its finishing does
+# not trigger a re-check.
+#
+# Safety: nothing of the pull request is checked out or run. Under workflow_run the workflow file is the default
+# branch's, and the script is always checked out from the default branch. The pull request's head SHA is only data.
+# Fork pull requests get a read-only token under pull_request, so for them pull_request_target (default branch file,
+# write token, still no PR code) starts the gate; same-repository pull requests use pull_request. The job is named
+# all-green-gate, not all-green: the all-green check run is only ever the one the script writes.
 
 on:
+  workflow_run:
+    workflows:
+      - All boards
+      - Floor layout
+      - Mutation check
+      - PR Build Check
+      - Run Unit Tests
+      - Simulated boards
+      - Stack gate
+      - Target boards
+    types: [completed]
   pull_request:
-    types: [opened, synchronize, reopened, labeled]
+    types: [opened, synchronize, reopened, labeled, ready_for_review]
+  pull_request_target:
+    types: [opened, synchronize, reopened, labeled, ready_for_review]
 
+# One gate at a time per head commit, never cancelled: each run re-reads everything, and a run that is waiting in the
+# queue is replaced by a newer one, so the last event always gets a run that starts after it. Cancelling a running gate
+# could cut it between reading and writing; letting it finish costs seconds, except the pull request run's grace wait.
 concurrency:
-  group: all-green-${{ github.event.pull_request.number }}
-  cancel-in-progress: true
+  group: all-green-${{ github.event.workflow_run.head_sha || github.event.pull_request.head.sha }}
+  cancel-in-progress: false
 
 permissions:
-  checks: read
+  checks: write
   actions: read
   contents: read
+  pull-requests: read
 
 jobs:
-  all-green:
+  all-green-gate:
     runs-on: ubuntu-latest
-    # A full-ci pull request runs the whole mutation matrix, which can sit in the hosted queue for hours: it gets the
-    # most a hosted job may run (360 min), polling to 350. Others keep 175 under 180. A timeout still fails the check.
-    timeout-minutes: ${{ contains(github.event.pull_request.labels.*.name, 'full-ci') && 360 || 180 }}
+    timeout-minutes: 5
+    # workflow_run: only runs of pull requests (not pushes to main). pull_request: same-repository pull requests.
+    # pull_request_target: fork pull requests only.
+    if: >-
+      (github.event_name == 'workflow_run' && github.event.workflow_run.event == 'pull_request')
+      || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)
+      || (github.event_name == 'pull_request_target' && github.event.pull_request.head.repo.full_name != github.repository)
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPO: ${{ github.repository }}
+      SHA: ${{ github.event.workflow_run.head_sha || github.event.pull_request.head.sha }}
     steps:
       - uses: actions/checkout@v4
         with:
-          sparse-checkout: ci/all_green.py
+          ref: ${{ github.event.repository.default_branch }}
+          sparse-checkout: ci/all_green_gate.py
           sparse-checkout-cone-mode: false
-      - name: Wait for every other check on the head commit
-        env:
-          GH_TOKEN: ${{ github.token }}
-          ALL_GREEN_LIMIT_MIN: ${{ contains(github.event.pull_request.labels.*.name, 'full-ci') && '350' || '175' }}
-        run: python3 ci/all_green.py "${{ github.repository }}" "${{ github.event.pull_request.head.sha }}" "${{ github.run_id }}"
+          persist-credentials: false
+      # A pull request event may come before the other workflows have registered their runs: hold the check in progress and
+      # look once after a short wait. A workflow_run event needs none, a workflow has just finished.
+      - name: Write the all-green check run after a short wait
+        if: github.event_name != 'workflow_run'
+        run: python3 ci/all_green_gate.py "$REPO" "$SHA" --grace 75
+      - name: Write the all-green check run
+        if: github.event_name == 'workflow_run'
+        run: python3 ci/all_green_gate.py "$REPO" "$SHA"
