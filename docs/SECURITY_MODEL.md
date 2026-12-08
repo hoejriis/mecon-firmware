@@ -45,11 +45,14 @@ Hardened requirements:
 
 Changing posture requires authenticated management and a controlled reboot.
 
-**Target, not all shipped.** The list above is the model's requirement. What this firmware does is in [Standalone security postures](STANDALONE_POSTURES.md) and [AUTHORITY](contract/AUTHORITY.md); where it differs, as checked against the code on 2026-11-08:
+**Target, not all shipped.** The list above is the model's requirement. What this firmware does is in [Standalone security postures](STANDALONE_POSTURES.md) and [AUTHORITY](contract/AUTHORITY.md); where it differs, as checked against the code on 2026-11-08 and re-read against the code on main on 2026-12-08:
 - **BLE** starts in Hardened when the PIN is not the default (`Posture::bleMayStart`). A default-PIN link is untrusted and gets no management.
 - **USB.** Without a Deployment record, the cable keeps its rows in Hardened, a key export apart (`CliPolicy.h`). With a record, the unsigned cable identifies the device and offers the local unlock, and that is all.
 - **Changing posture.** `posture.set` reboots about 1.5 s after a change. The CLI's `set posture` saves the change without a restart, and what starts in each posture (BLE, the TCP server) follows at the next boot.
 - **Local UI.** In Hardened the display hides message text and names (`DisplayPrivacy.h`). No local UI on these builds composes or sends a user message in either posture, so there is nothing to block.
+
+- **MQTT.** Hardened uses a static broker profile only with TLS and an anchor, a fingerprint or a CA (since v0.4.0), and refuses plain profiles. A discovery profile is TLS by definition. Hardened also keeps the TCP companion server from starting.
+- **Console lines through a signature.** `cli.run` runs one console line as the signed principal (since v0.4.0), decided by the same privilege table as every other caller, never over LoRa. It does not change who holds authority: the secret and destructive classes are refused through it ([managed operations](contract/OPERATIONS.md#a-console-line-signed)).
 
 A full external flash erase/reflash by a person with physical possession is outside the enrolled firmware trust model.
 

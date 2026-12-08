@@ -178,6 +178,17 @@ Rows are grouped by capability. Boards are the Heltec V3, Heltec V4, Seeed Wio T
 | Heap and loop stack with a verified session | ✓ 2026-11-05 m13 | ✓ 2026-11-05 m13 | fam | ✓ 2026-11-06 d8 |
 | Role installed by serial DFU over a Companion's store | n/a | n/a | — | ✓ 2026-11-07 d7 |
 
+## Since v0.4.0
+
+The cells above predate the v0.4.0 checks. Those are recorded in [hardware evidence](HARDWARE_VERIFIED.md#v040-release-meshcore-1190-base) and are not yet laid out by cell, so a cell here that reads `—` for one of them is not a statement that it has not run. What has run, by board and role, for v0.4.0:
+
+- **The release's own files flashed and read:** Heltec V3 Companion (standalone), Heltec V4 Repeater, Wio Tracker L1 USB Companion, T1000-E BLE Companion. No other board or role.
+- **`cli.run` over USB:** Heltec V3, 30 of 30.
+- **`report.now` and the duty window over USB:** Heltec V3, 8 of 8.
+- **The nRF52 file-system guard:** Wio Tracker L1 only.
+- **Protective sleep:** Heltec V3 and V4, as the evidence page words it. It is not built on the nRF52 boards, which report the battery level only.
+- **Not run on a board:** a signed update to v0.4.0, a signed operation on an nRF52 board with the signing worker, a signed update over LoRa between two boards.
+
 ## Why a cell says n/a
 
 - **Wi-Fi, MQTT and HTTPS download on the Wio Tracker L1 and T1000-E:** the boards have no Wi-Fi and no IP link.

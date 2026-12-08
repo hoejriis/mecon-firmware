@@ -12,7 +12,7 @@ These pages describe the target product. [Availability](AVAILABILITY.md) says wh
 
 ## MeshCore protocol references
 
-These pages come from upstream MeshCore and apply unchanged:
+These pages come from upstream MeshCore. Most apply unchanged. The CLI commands and companion protocol pages carry the few additions listed in the [upstream delta register](UPSTREAM_DELTA.md), and the [CLI reference](CLI_REFERENCE.md) says where mecon-firmware changes a command:
 
 - [Frequently asked questions](./faq.md)
 - [CLI commands](./cli_commands.md)

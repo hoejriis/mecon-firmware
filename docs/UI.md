@@ -293,7 +293,7 @@ Wi-Fi mode, connected (*captured*), and with no profile:
 +---------------------+
 ```
 
-**BLE pairing PIN on the home page.** In BLE mode the firmware draws `Pin:nnnnnn` in the warning colour (size 2, or size 1 on builds with a clock) until a phone connects over BLE, then `< Connected >`. That is how a user pairs a phone. Two conditions differ from stock: only the BLE link decides (**changed**: stock showed `< Connected >` whenever any interface was connected, and the USB interface always reports itself connected, so a build with USB and BLE never showed its PIN), and it is **not drawn in Wi-Fi mode** (**changed**: the stock condition gained "and the mode is BLE"). Captured above. Per-device PINs are random numbers shown only here; the connectivity page below never shows digits.
+**BLE pairing PIN on the home page.** In BLE mode the firmware draws `Pin:nnnnnn` in the warning colour (size 2, or size 1 on builds with a clock) until a phone connects over BLE, then `< Connected >`. That is how a user pairs a phone. Two conditions differ from stock: only the BLE link decides (**changed**: stock showed `< Connected >` whenever any interface was connected, and the USB interface always reports itself connected, so a build with USB and BLE never showed its PIN), and it is **not drawn in Wi-Fi mode** (**changed**: the stock condition gained "and the mode is BLE"). Captured above. A PIN with none stored is a random six-digit number drawn at each start and not saved, shown only here (a PIN a user set is stored and stays the same); the connectivity page below never shows digits.
 
 ### Connectivity page
 

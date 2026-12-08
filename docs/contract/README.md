@@ -25,7 +25,7 @@ What a given device supports is never inferred from these pages: `hello` lists e
 1. MeshCore native behaviour (1.19.0) is reused where suitable. The contract marks the boundary rather than inventing duplicates.
 2. The MeshCore CLI and configuration are the management plane for native behaviour. The interface extends them rather than duplicating them.
 3. USB, BLE, MQTT and LoRa are transports for one operation model, never separate products. An operation means the same on each path that carries it, and each path says what it carries.
-4. Operations are allowlisted and versioned. There is no raw shell, even though CLI semantics are canonical.
+4. Operations are allowlisted and versioned. There is no unrestricted shell, even though CLI semantics are canonical: `cli.run` runs one console line, only when signed, never over LoRa, decided by the CLI privilege table, with the secret and destructive classes and lines that reboot at once refused ([OPERATIONS](OPERATIONS.md), "A console line, signed").
 5. The contracts are backend-neutral.
 6. Capabilities and independently versioned profiles describe behaviour.
 7. Authority is explicit and least-privilege. A transport is never authority.

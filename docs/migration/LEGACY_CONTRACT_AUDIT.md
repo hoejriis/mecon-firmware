@@ -1,5 +1,7 @@
 # Private MVP → MECON target contract audit
 
+> **Historical note.** This audit is migration history, written in October 2026 against MeshCore 1.18.0. It is not a current instruction set. The firmware has since moved to upstream MeshCore 1.19.0 (first release on it: v0.4.0). References to MeshCore 1.18 below record what was true when this page was written; they are not a statement about 1.19.0. For current behaviour, read the [contract pages](../contract/README.md), the [CLI reference](../CLI_REFERENCE.md) and the [upstream delta register](../UPSTREAM_DELTA.md).
+
 This is the completeness audit required before the public firmware can be considered rebuildable without consulting the earlier private firmware repository.
 
 The source set audited is the five firmware-owned private contracts:
@@ -15,7 +17,7 @@ The source set audited is the five firmware-owned private contracts:
 Every material private surface is classified as one of:
 
 - **KEEP / MECON v1** — required public behaviour; specify in `docs/contract/`.
-- **NATIVE 1.18** — use the released MeshCore 1.18 primitive and do not invent a parallel MECON implementation.
+- **NATIVE 1.18** (at the time: the native primitive of MeshCore 1.18) — use the released native MeshCore primitive and do not invent a parallel MECON implementation.
 - **CHANGE** — product behaviour remains but MECON target deliberately changes the wire/runtime model; `BACKEND_MIGRATION.md` must describe the backend change.
 - **RETIRE** — private implementation detail or obsolete behaviour not carried into MECON target.
 - **VERIFY 1.18** — final mapping cannot be frozen until released MeshCore 1.18 is on `main`; the product requirement is nevertheless documented now.

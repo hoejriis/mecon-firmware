@@ -11,7 +11,7 @@ What the simulated-board suite checks here is software behaviour. BLE needs a ra
 | Management over USB / UART | yes | yes |
 | Management over BLE | non-default PIN only (with a default PIN, messaging only, as the TCP server) | non-default PIN only; with a default PIN (0 or 123456) BLE does not start |
 | TCP companion server (Wi-Fi, Ethernet) | messaging only; management frames are refused, and no read carries the BLE PIN or a channel secret ([which frames](CLI.md)) | not started (Wi-Fi is joined only for MQTT over TLS, see [MQTT broker profiles](MQTT.md)) |
-| MQTT broker profiles (Wi-Fi) | plain or TLS static profiles, discovery profiles | plain static profiles refused (at the command and when used), TLS static and discovery profiles as in Normal |
+| MQTT broker profiles (Wi-Fi) | plain or TLS static profiles, discovery profiles | plain static profiles refused (at the command and when used). A TLS static profile is used only with an anchor, a fingerprint or a CA (since v0.4.0); one without an anchor stays stored and is not used until one is set. Discovery profiles as in Normal |
 | Remote admin over RF (repeater, room server) | refused while the admin password is the default; otherwise as stock minus `set prv.key` | read-only plus `reboot`; no remote settings changes |
 | Remote CLI on a Companion (contact flag) | reads plus `reboot` | off |
 | Command line over MQTT (Heltec Wi-Fi builds: Companion, Repeater, Room server) | TLS-verified broker session only: reads, settings and `reboot`; never the posture, the key or a factory reset | TLS-verified broker session only: reads; settings and `reboot` only when the broker profile is flagged for management (`set mqtt.profile <n> manage on`, set locally) |

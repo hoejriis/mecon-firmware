@@ -2,11 +2,15 @@
 
 From choosing a board to one useful result. This page is for operators. Contributor checks, such as the simulator and unit tests, are in [contributing](../CONTRIBUTING.md#build-and-test), and you do not need them to use the firmware.
 
-> **Availability.** Releases are pre-releases with signed images attached ([releases page](https://github.com/hoejriis/mecon-firmware/releases); [availability](AVAILABILITY.md) gives the as-of date), for the [signed update path](UPDATING_AND_RECOVERY.md). This guide builds from source and has not been walked with those images. Some features on these pages have run on few boards: see [availability](AVAILABILITY.md).
+> **Availability.** Releases are signed pre-releases with images attached ([releases page](https://github.com/hoejriis/mecon-firmware/releases); [availability](AVAILABILITY.md) gives the as-of date). No release is supported yet. Section 3 installs from a release's own files, section 4 builds from source. Both are described only as far as they have been run: each step says where it has not. Some features on these pages have run on few boards: see [availability](AVAILABILITY.md).
 
 ## 1. Choose a board and role
 
 [Supported hardware](SUPPORTED_HARDWARE.md#boards-and-roles) lists each board, its roles and the environment name to build. Use a spare board the first time, and keep a USB cable to hand: USB is the recovery path on every board.
+
+Pick the role by the file name in a release, which is the board and role: for example `Heltec_v3_repeater` is a Heltec V3 Repeater. The Heltec boards have one Companion build, `companion_radio_standalone`, which carries Bluetooth, Wi-Fi, MQTT and USB. The nRF52 boards (Wio Tracker L1, SenseCAP T1000-E) have two: `companion_radio_usb` (USB) and `companion_radio_ble` (Bluetooth). In the v0.4.0 board check a T1000-E BLE Companion could not be read over USB and was read over Bluetooth, so plan to reach a BLE build over Bluetooth (the Wio Tracker L1 BLE build was not checked this way). The Room server is the upstream role and is not a managed profile ([README](../README.md#fleet-profiles)).
+
+**Not supported, whatever the file name:** a board that is not one of the four listed in [supported hardware](SUPPORTED_HARDWARE.md#boards-and-roles); the Heltec `_usb`, `_ble` and `_wifi` Companion builds, which have no managed-device interface and cannot take a signed update; and the Wio-E5 mini Companion, which has no release build because its 1.19.0 image is larger than the board's 224 KB app area ([availability](AVAILABILITY.md)).
 
 ## 2. Keep what is on the device
 
@@ -26,9 +30,43 @@ Some things hold on every board:
 
 These are results from particular runs, not a guarantee for your device. If you cannot lose it, back it up first and compare afterwards. A factory reset erases everything, the node key included.
 
-## 3. Install
+## 3. Install from a signed release
 
-Build inside the project container rather than on your computer:
+This is the shortest path to a device, and the one this project releases. Download the files for your board and role from the [releases page](https://github.com/hoejriis/mecon-firmware/releases). A release lists 14 variants (v0.4.0). Each file is named `<variant>-v1.19.0-mecon.<tag>.<ending>`. What each ending is:
+
+| Ending | Board | What it is | Use |
+|---|---|---|---|
+| `.bin` | Heltec V3, V4 | The application image | Written to the board over USB for a first flash (below), or the image of a signed update |
+| `.manifest.json` | all | The signed release manifest for that image | Only for a signed update. The device checks it against the release keys built into its firmware ([release keys](RELEASE_KEYS.md)) |
+| `.deflate`, `.deflate.manifest.json` | Heltec V3, V4 | The compressed transfer, and its manifest, for an update over LoRa | Not for flashing. That path has not run between two boards ([availability](AVAILABILITY.md)) |
+| `.zip` | Wio Tracker L1, T1000-E | The signed package for the bootloader's serial DFU | The normal install on these boards |
+| `.uf2` | Wio Tracker L1, T1000-E | An unsigned copy of the same application for the bootloader's USB drive | Recovery only, [below](#recovering-a-board-left-in-its-bootloader) |
+| `update-set.json` | all | The release's index of every file with its SHA-256 | Check a download against it |
+
+### First flash, or a signed update
+
+- **A signed update** is for a device that already runs this firmware v0.3.0 or later. A manager signs the install request, or, on a device that is in no Deployment, the cable takes it unsigned ([update and recover](UPDATING_AND_RECOVERY.md)). A manager is needed for the signed path, and this project publishes none. No board has taken v0.4.0 by a signed update: it is signed for that path from v0.3.0 to v0.3.27, but the release's own notes say it was not run.
+- **A first flash over a cable** is for everything else: a board on stock MeshCore, on an earlier build of this firmware, or on a device that is not enrolled. A cable flash installs whatever it is given and checks no signature, so check the file against `update-set.json` first.
+
+### Heltec V3 and V4 over USB
+
+Write the release's `.bin` alone to the application slot, at `0x10000`, as in the source-build section below: `esptool --port <port> write-flash 0x10000 <variant>-v1.19.0-mecon.<tag>.bin`. This was run for v0.4.0 on a Heltec V3 Companion and a Heltec V4 Repeater that ran v0.3.27, and both kept their node key. What has not been run: a release `.bin` over stock MeshCore or a blank board. A release carries no bootloader, partition table or boot selector, so on a board that does not already have them, take those from a source build (section 4), and take a flash dump first.
+
+### Wio Tracker L1 and SenseCAP T1000-E over USB
+
+Put the board in its bootloader and send the release's `.zip` with `adafruit-nrfutil dfu serial --package <variant>-v1.19.0-mecon.<tag>.zip -p <port> -b 115200 --singlebank --touch 1200`, as in section 4. Confirm the version afterwards: `Device programmed.` is no evidence, since a serial DFU can report success and activate nothing ([recovery](VERSIONING_AND_RELEASES.md#recovering-an-nrf52-board-from-the-bootloaders-uf2-drive)). For v0.4.0 this was run on a Wio Tracker L1 USB Companion and on a T1000-E BLE Companion, the Wio from v0.3.27 and the T1000-E from a version that could not be read, and the Wio kept its node key. On the T1000-E the earlier node key could not be read, so whether it was kept is not established. A release `.zip` over stock firmware has not been walked.
+
+### After the flash
+
+Go to [check the device](#5-check-the-device). `hello` reports the version, and `upstream` reads `v1.19.0`. Settings and the node key are kept only as step 2 describes, so compare afterwards.
+
+### Recovering a board left in its bootloader
+
+An nRF52 board that an interrupted update left in its bootloader is recovered by copying the release's `.uf2` onto the bootloader's USB drive, after checking that the drive names SoftDevice S140 7.3.0. The steps and their limits are in [versioning and releases](VERSIONING_AND_RELEASES.md#recovering-an-nrf52-board-from-the-bootloaders-uf2-drive). A UF2 made by hand from earlier packages recovered a Wio Tracker L1 four times. A release `.uf2` itself has not been copied to a board. An ESP32 board has no UF2: write its `.bin` again over USB.
+
+## 4. Build from source and install
+
+Use this when you change the firmware, or when no release covers your board and role. Build inside the project container rather than on your computer:
 
 ```sh
 docker build -t mecon-firmware-dev .
@@ -55,7 +93,7 @@ adafruit-nrfutil dfu serial --package .pio/build/<env>/firmware.zip -p <port> -b
 
 `--touch 1200` restarts the board into its bootloader. If the tool says the board is not in DFU mode, wait a few seconds and run it again. With PlatformIO installed on your computer, `pio run -e <env> -t upload` also works. On a Heltec board that upload also writes the bootloader, the partition table and the boot selector. Those steps were run by hand with `esptool` on one V3, over stock, and kept what step 2 says, so take a dump first if the data matters.
 
-## 4. Check the device
+## 5. Check the device
 
 Reach it over USB:
 
@@ -67,7 +105,7 @@ Before a device is enrolled, the cable can change anything below. Then check, an
 | What | Command | Check or set |
 |---|---|---|
 | Firmware | `ver` | The version you built, with the upstream base first. The build date beside it is fixed in the source, so it is not the day you built |
-| Identity | `get public.key`. On a Companion, the app's public key, or `node_key` from `hello` (step 5) | The same key as before, if you kept the data |
+| Identity | `get public.key`. On a Companion, the app's public key, or `node_key` from `hello` (step 6) | The same key as before, if you kept the data |
 | Name | `set name <name>` | |
 | Radio | `get radio`, `set radio <freq>,<bw>,<sf>,<cr>` | Applied at the next reboot. Choose a frequency and bandwidth that are legal where you are |
 | Duty cycle | `get dutycycle` | The band, the regulatory floor for your channel, your own limit and the airtime used. Just after a boot the airtime reads close to the limit on purpose: the hour before the boot counts as full, and room returns as time passes |
@@ -79,7 +117,7 @@ The full command list, with who may run each command and from where, is the [CLI
 
 Then check ordinary MeshCore operation, which needs no manager: send a message to, or get an advert from, a node on the same radio settings. On a Repeater, `discover.neighbors` and, some seconds later, `neighbors` list the nodes that answered. A Room server has neither command: `advert` sends its advert, for another node to hear. A stock app works on a Companion.
 
-## 5. Choose how to run it, and see one result
+## 6. Choose how to run it, and see one result
 
 **On its own.** Nothing more is needed. The device follows its posture rules, and you manage it over a trusted link. A first useful result is to ask it about its own state in the structured form a manager would use. On a Repeater or Room server, type this on the console, including `mecon>`, which is part of the command and not a prompt:
 
