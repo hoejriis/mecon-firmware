@@ -43,6 +43,8 @@ mutate dep_membership_lowered_ok src/helpers/deployment/DepRecord.cpp '    } els
 mutate dep_admitted_not_stored src/helpers/deployment/DepRecord.cpp '    x.adm[i].admitted_revision = p.u32();' '    p.u32();' unit:test_dep_record
 mutate dep_update_skips_membership src/helpers/deployment/DepProvision.cpp '  if (checkMembership(cur, *set) != OK) return P_BAD_AUTHORITY_SET;' '' unit:test_dep_provision
 mutate dep_provision_skips_membership src/helpers/deployment/DepProvision.cpp '  if (se == OK && has && checkMembership(*cur, *set) != OK) return P_BAD_AUTHORITY_SET;' '' unit:test_dep_provision
+mutate dep_reprovision_resets_sync_generation src/helpers/deployment/DepProvision.cpp '  r.provision_revision = p.provision_revision;' '  r.provision_revision = p.provision_revision; r.sync_key_generation = 0;' unit:test_dep_provision
+mutate dep_malformed_own_code src/helpers/deployment/DepWrapper.cpp '    case WR_MALFORMED: return "unauthenticated";' '    case WR_MALFORMED: return "bad_job_id";' unit:test_dep_wrapper
 mutate dep_duplicate_text_not_compared src/helpers/deployment/DepProvision.cpp '  if (se == DUPLICATE && (p.set_len != cur->set_len' '  if (false && (p.set_len != cur->set_len' unit:test_dep_provision
 mutate dep_update_duplicate_not_compared src/helpers/deployment/DepProvision.cpp '    if (set_len != cur.set_len || memcmp(set_text, current.set_text, set_len) != 0 ||' '    if (false &&' unit:test_dep_provision
 mutate dep_weak_dak_pinned src/helpers/deployment/DepProvision.cpp '    if (p.n_rotations > 0 || weakKey(p.dak)) return P_UNTRUSTED_AUTHORITY_KEY;' '    if (p.n_rotations > 0) return P_UNTRUSTED_AUTHORITY_KEY;' unit:test_dep_provision

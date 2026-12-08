@@ -20,7 +20,6 @@ enum ProvErr : uint8_t {
   P_BAD_AUTHORITY_SIGNATURE,
   P_BAD_AUTHORITY_SET,
   P_STALE_REVISION,
-  P_SYNC_KEY_GENERATION_BEHIND,
   P_BAD_BROKER_ROLES,
   P_BAD_DEPLOYMENT_NAME
 };
@@ -47,7 +46,6 @@ struct ProvisionPayload {
   uint8_t set_sig[SIG_LEN];
   uint8_t n_rotations;
   Rotation rotations[MAX_ROTATIONS];
-  uint32_t sync_key_generation;
   uint8_t n_roles;
   BrokerRoleEntry roles[MAX_ROLES];
   bool has_unlock;                  // unlock_secret: 32 bytes, set only by an authority (contract section 10)

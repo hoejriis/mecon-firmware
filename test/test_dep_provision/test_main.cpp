@@ -77,7 +77,6 @@ struct Fx : ::testing::Test {
     p.set_text = set1.data();
     p.set_len = set1.size();
     base64ToSig(AUTHORITY_SET_REV1_SIG, 88, p.set_sig);
-    p.sync_key_generation = 4;
     p.n_roles = 1;
     p.roles[0] = { 0, ROLE_PRIMARY };
     return p;
@@ -235,14 +234,22 @@ TEST_F(Fx, ForgedSetSignature) {
   EXPECT_EQ(P_BAD_AUTHORITY_SIGNATURE, run(p));
 }
 
-TEST_F(Fx, SyncGenerationNeverGoesBack) {
+// sync_key_generation is not a provisioning field (no MECON profile fields): a first provisioning starts it at 0 and a
+// re-provisioning keeps the stored value rather than resetting it (Issue #672).
+TEST_F(Fx, SyncGenerationIsKeptFromTheRecord) {
   ProvisionPayload p = first();
   ASSERT_EQ(P_OK, run(p));
+  EXPECT_EQ(0u, rec.sync_key_generation);
   commit(p);
+  cur.rec.sync_key_generation = 4;
   ProvisionPayload q = first();
   q.provision_revision = 2;
-  q.sync_key_generation = 3;
-  EXPECT_EQ(P_SYNC_KEY_GENERATION_BEHIND, run(q));
+  ASSERT_EQ(P_OK, run(q));
+  EXPECT_EQ(4u, rec.sync_key_generation);
+  // A byte-identical resend is still a duplicate whatever the stored generation.
+  commit(q);
+  cur.rec.sync_key_generation = 4;
+  EXPECT_EQ(P_DUPLICATE, run(q));
 }
 
 TEST_F(Fx, BrokerRoles) {
