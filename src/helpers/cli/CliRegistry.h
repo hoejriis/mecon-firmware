@@ -87,6 +87,8 @@ inline const Entry* entries(size_t& count) {
     {"battery test offset",    M_WORD,    ROLE_COMPANION | ROLE_REPEATER, C_DESTRUCTIVE, F_CABLE_ONLY, Posture::W_NONE,      nullptr,                      nullptr,                                            nullptr},
     // and on the nRF52 boards, whether its protective sleep really enters SYSTEMOFF: the USB cable only, as above
     {"battery test systemoff", M_WORD,    ROLE_COMPANION | ROLE_REPEATER, C_DESTRUCTIVE, F_CABLE_ONLY, Posture::W_NONE,      nullptr,                      nullptr,                                            nullptr},
+    // and the guard armed in RAM only (never saved), for a bench run on an enrolled board: the USB cable only, as above
+    {"battery test arm",       M_WORD,    ROLE_COMPANION | ROLE_REPEATER, C_DESTRUCTIVE, F_CABLE_ONLY, Posture::W_NONE,      nullptr,                      nullptr,                                            nullptr},
 #endif
     {"shutdown",               M_PREFIX,  ROLE_COMPANION | ROLE_REPEATER, C_DESTRUCTIVE, 0,            Posture::W_NONE,      nullptr,                      nullptr,                                            nullptr},
     // MeshCore 1.19.0 commands, classified here so none rides the generic "get " read or the unregistered write by accident.

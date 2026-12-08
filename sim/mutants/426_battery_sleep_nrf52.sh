@@ -31,6 +31,10 @@ mutate refusal_reason_lost src/helpers/BatterySleep.h '    _why = why;
 mutate external_pin_ignored src/helpers/BatterySleep.h '  return (senses_usb && usb) || (senses_pin && pin);' '  return senses_usb && usb;' $U
 # a reading the board does not sense trusted
 mutate external_unsensed_trusted src/helpers/BatterySleep.h '  return (senses_usb && usb) || (senses_pin && pin);' '  return usb || pin;' $U
+# the bench arm ignored by the controller: `battery test arm 1` would arm nothing
+mutate bench_arm_ignored src/helpers/BatterySleep.h '    if (_bench_arm) c.enabled = 1;   // a bench build' '    if (false) c.enabled = 1;        // a bench build' $U
+# the bench arm open to a paired BLE link: its cable-only flag dropped from the CLI table
+mutate bench_arm_not_cable_only src/helpers/cli/CliRegistry.h '    {"battery test arm",       M_WORD,    ROLE_COMPANION | ROLE_REPEATER, C_DESTRUCTIVE, F_CABLE_ONLY,' '    {"battery test arm",       M_WORD,    ROLE_COMPANION | ROLE_REPEATER, C_DESTRUCTIVE, 0,           ' sim/tests/test_battery_sleep.py::test_the_bench_arm_is_refused_over_a_paired_link
 # Not run here: the comparator-disagree refusal itself (armComparator in BatterySleepNrf52.cpp reads LPCOMP's RESULT
 # register) runs only on nRF52 hardware, and only on a real disagreement between the comparator and the ADC: a bench
 # offset puts the threshold above the real cell, so it cannot be staged there. What it feeds (the reason a refused sleep
