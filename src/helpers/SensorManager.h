@@ -9,6 +9,8 @@
 
 #define TELEM_CHANNEL_SELF   1   // LPP data channel for 'self' device
 
+class CommonGpsPrefs;
+
 class SensorManager {
 public:
   double node_lat, node_lon;  // modify these, if you want to affect Advert location
@@ -24,6 +26,10 @@ public:
   virtual bool setSettingValue(const char* name, const char* value) { return false; }
   virtual LocationProvider* getLocationProvider() { return NULL; }
   virtual bool isGPSDetected() const { return false; }
+  // While the boot's GPS detection is still running (EnvironmentSensorManager), GPS preferences applied meanwhile are
+  // kept and applied once it settles, so they neither cut the detection short nor act before it. True when kept.
+  // The preferences must outlive the detection (they are the node's own, held for the life of the program).
+  virtual bool deferGpsPrefs(const CommonGpsPrefs* prefs) { (void)prefs; return false; }
 
   // Helper functions to manage setting by keys (useful in many places ...)
   const char* getSettingByKey(const char* key) {
