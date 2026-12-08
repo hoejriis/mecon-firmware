@@ -19,6 +19,9 @@
 # Channel favourite mark (Issue #652): measured on main (5173bb48) against this change. Heltec_v3_companion_radio_standalone flash
 # 1,840,412 to 1,841,268 B (+856, RAM +40 B); t1000e_companion_radio_ble flash 608,736 to 610,224 B (+1,488, RAM +40 B). Those two
 # rows were raised to the measured use rounded up to a whole KB; the other rows had room and are unchanged.
+# Discovery broker name (Issue #684): CI's measured flash put five ESP32 Heltec rows 88 to 420 B over (Heltec_v3_companion_radio_wifi,
+# Heltec_v3_room_server, heltec_v4_companion_radio_standalone, heltec_v4_companion_radio_wifi, heltec_v4_room_server). Raised to
+# the measured use rounded up to a whole KB; RAM unchanged.
 # MeshCore 1.19.0 base: CI measured eight Heltec V3 and V4 rows over budget (+156 to +6,332 B flash, RAM within budget).
 # Those rows were raised to the measured use rounded up to a whole KB; the nRF52 rows and the other rows had room.
 # Lows for the nRF52 loop stack and free heap (Issue #641): the heap-scope look moved out of line and a stack look added at each
@@ -80,15 +83,15 @@
 Heltec_v3_companion_radio_ble           1472512     122880
 Heltec_v3_companion_radio_standalone    1870848     141312
 Heltec_v3_companion_radio_usb            730112      41984
-Heltec_v3_companion_radio_wifi          1455104     118784
-Heltec_v3_repeater                      1626112      83968
-Heltec_v3_room_server                   1607680      88064
+Heltec_v3_companion_radio_wifi          1456128     118784
+Heltec_v3_repeater                      1626112      84992
+Heltec_v3_room_server                   1608704      88064
 heltec_v4_companion_radio_ble           1498112     122880
-heltec_v4_companion_radio_standalone    1858560     140288
+heltec_v4_companion_radio_standalone    1859584     141312
 heltec_v4_companion_radio_usb            717824      41984
-heltec_v4_companion_radio_wifi          1443840     118784
-heltec_v4_repeater                      1612800      83968
-heltec_v4_room_server                   1595392      88064
+heltec_v4_companion_radio_wifi          1444864     118784
+heltec_v4_repeater                      1613824      84992
+heltec_v4_room_server                   1596416      88064
 t1000e_companion_radio_ble               645120     168960
 t1000e_companion_radio_usb               637952     164864
 t1000e_repeater                          575488      44032
