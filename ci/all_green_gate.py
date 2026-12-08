@@ -98,19 +98,15 @@ def outcome(done, red, lines):
 
 
 def write(repo, sha, status, conclusion, title, summary):
-    """Create or update the single all-green check run owned by the Actions app on the commit."""
-    found = [c for c in pages("/repos/%s/commits/%s/check-runs?check_name=%s" % (repo, sha, CHECK_NAME), "check_runs")
-             if c["app"]["id"] == ACTIONS_APP_ID]
-    cur = max(found, key=lambda c: c["id"]) if found else None
-    body = {"status": status, "output": {"title": title, "summary": summary}}
+    """Write the verdict as a new all-green check run on the commit; never edit one. Branch protection reads the newest
+    check run of the name, and the workflow's concurrency group runs one gate at a time per head commit, so the newest
+    is always the latest verdict. Editing is not safe: a run of that name made in another check suite (a workflow job
+    named all-green on a pull request opened before this gate, or another gate run's suite) is refused to the
+    workflow token with HTTP 403, which left the gate failed and the merge held."""
+    body = {"name": CHECK_NAME, "head_sha": sha, "status": status, "output": {"title": title, "summary": summary}}
     if conclusion:
         body["conclusion"] = conclusion
-    # A finished check run is never turned back into a running one: that could leave its old conclusion standing.
-    # A new check run is the latest of its name, so it holds the merge.
-    if cur is None or (cur["status"] == "completed" and status != "completed"):
-        body.update(name=CHECK_NAME, head_sha=sha)
-        return api("POST", "/repos/%s/check-runs" % repo, body)
-    return api("PATCH", "/repos/%s/check-runs/%d" % (repo, cur["id"]), body)
+    return api("POST", "/repos/%s/check-runs" % repo, body)
 
 
 def read(repo, sha):
