@@ -227,7 +227,11 @@ mutate lora_refusal_counts_as_verified src/helpers/iface/ConsoleIface.cpp '     
 mutate lora_budget_off src/helpers/iface/LoraLink.h '    if (_tok < 15000) return false;' '' unit:test_lora_link
 mutate lora_unverified_may_flood src/helpers/iface/LoraLink.h 'if (!verified && (p.channel || p.path_len == PATH_UNKNOWN || !takeBudget(now)))' 'if (!verified && (p.channel || !takeBudget(now)))' unit:test_lora_link
 mutate lora_messages_mix src/helpers/iface/LoraLink.h '    if (p->rx && (p->xid != xid || p->count != cnt)) freeRx(*p);' '' unit:test_lora_link
-mutate lora_padding_kept src/helpers/iface/LoraLink.h 'if (cnt != 0 && idx + 1 == cnt) { while (blen && f[LORA_HDR + blen - 1] == 0) blen--; }' 'if (false) { }' unit:test_lora_link
+mutate lora_padding_kept src/helpers/iface/LoraLink.h '    if (cnt != 0 && idx + 1 == cnt) {' '    if (false) {' unit:test_lora_link
+# Issue #689: a repeated point-to-point reply carries a trailer, and the receiver ends a last frame at its NUL.
+mutate lora_repeat_not_detected src/helpers/iface/LoraLink.h '    if (!p.channel && p.last_valid && p.last_xid == p.xid)' '    if (false)' unit:test_lora_link
+mutate lora_full_frame_without_trailer src/helpers/iface/LoraLink.h '        if (p.tx_off + take < p.tx_len) f[fn++] = p.tx_rep;' '        if (p.tx_off + take < p.tx_len) {}' unit:test_lora_link
+mutate lora_last_frame_not_cut_at_nul src/helpers/iface/LoraLink.h '      if (end) blen = (size_t)(static_cast<const uint8_t*>(end) - (f + LORA_HDR));' '' unit:test_lora_link
 mutate lora_no_reassembly_deadline src/helpers/iface/LoraLink.h 'if (p.rx && !p.complete && (int32_t)(now - p.first_ms) >= (int32_t)LORA_REASSEMBLY_MS) partsMissing(p, now);' '' unit:test_lora_link
 mutate lora_reply_never_expires src/helpers/iface/LoraLink.h 'if (p.tx && (int32_t)(now - p.tx_deadline) >= 0) { _c.dropped_deadline++; freeTx(p); }' '' unit:test_lora_link
 mutate lora_path_not_reversed src/helpers/iface/LoraLink.h 'path + (size_t)(hops - 1 - i) * hash_size' 'path + (size_t)i * hash_size' unit:test_lora_link
