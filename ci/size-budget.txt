@@ -12,6 +12,10 @@
 # +104 B), and on Heltec_v3_repeater: 1,581,544 to 1,587,712 B (+6,168, RAM +88 B). The other 12 were raised by the same 7 KB.
 # GPS detection settled from loop() (Issue #738): CI measured heltec_v4_companion_radio_usb flash 717,004 B, 204 B over.
 # Raised to the measured use rounded up to a whole KB; RAM unchanged.
+# Rows PR CI does not build (one env per family), measured by CI's memory job on a PR against main 89e91c6f, which
+# has this change and the same day's other merges:
+# Heltec_v3_companion_radio_standalone 1,870,072 B, Heltec_v3_repeater 1,625,092 B and heltec_v4_companion_radio_standalone
+# 1,858,164 B, each over its row; raised the same way.
 # Channel favourite mark (Issue #652): measured on main (5173bb48) against this change. Heltec_v3_companion_radio_standalone flash
 # 1,840,412 to 1,841,268 B (+856, RAM +40 B); t1000e_companion_radio_ble flash 608,736 to 610,224 B (+1,488, RAM +40 B). Those two
 # rows were raised to the measured use rounded up to a whole KB; the other rows had room and are unchanged.
@@ -74,13 +78,13 @@
 # Heltec V3 room server 87,220 B, Heltec V4 repeater 83,608 B, Heltec V4 room server 87,200 B; raised the same way.
 # environment                             flash        ram
 Heltec_v3_companion_radio_ble           1472512     122880
-Heltec_v3_companion_radio_standalone    1869824     141312
+Heltec_v3_companion_radio_standalone    1870848     141312
 Heltec_v3_companion_radio_usb            730112      41984
 Heltec_v3_companion_radio_wifi          1455104     118784
-Heltec_v3_repeater                      1625088      83968
+Heltec_v3_repeater                      1626112      83968
 Heltec_v3_room_server                   1607680      88064
 heltec_v4_companion_radio_ble           1498112     122880
-heltec_v4_companion_radio_standalone    1857536     140288
+heltec_v4_companion_radio_standalone    1858560     140288
 heltec_v4_companion_radio_usb            717824      41984
 heltec_v4_companion_radio_wifi          1443840     118784
 heltec_v4_repeater                      1612800      83968
