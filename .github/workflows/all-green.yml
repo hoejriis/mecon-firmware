@@ -13,9 +13,10 @@ name: ci
 #
 # Safety: nothing of the pull request is checked out or run. Under workflow_run the workflow file is the default
 # branch's, and the script is always checked out from the default branch. The pull request's head SHA is only data.
-# Fork pull requests get a read-only token under pull_request, so for them pull_request_target (default branch file,
-# write token, still no PR code) starts the gate; same-repository pull requests use pull_request. The job is named
-# all-green-gate, not all-green: the all-green check run is only ever the one the script writes.
+# Fork pull requests get a read-only token under pull_request, so for them the gate runs only from workflow_run (default
+# branch file, write token, no PR code), once their first workflow finishes; there is no pull_request_target trigger, so
+# no event ever gives a fork's pull request a write token. The job is named all-green-gate, not all-green: the all-green
+# check run is only ever the one the script writes.
 
 on:
   workflow_run:
@@ -30,8 +31,6 @@ on:
       - Target boards
     types: [completed]
   pull_request:
-    types: [opened, synchronize, reopened, labeled, ready_for_review]
-  pull_request_target:
     types: [opened, synchronize, reopened, labeled, ready_for_review]
 
 # One gate at a time per head commit, never cancelled: each run re-reads everything, and a run that is waiting in the
@@ -52,11 +51,9 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     # workflow_run: only runs of pull requests (not pushes to main). pull_request: same-repository pull requests.
-    # pull_request_target: fork pull requests only.
     if: >-
       (github.event_name == 'workflow_run' && github.event.workflow_run.event == 'pull_request')
       || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)
-      || (github.event_name == 'pull_request_target' && github.event.pull_request.head.repo.full_name != github.repository)
     env:
       GH_TOKEN: ${{ github.token }}
       REPO: ${{ github.repository }}
