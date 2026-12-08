@@ -445,6 +445,13 @@ is held, across resets, for the image left running:
   raise appends the release. A USB install of the very image held keeps the hold, as that image was still never confirmed.
 - **Torn.** A hold or release torn by a power cut is a slot that does not check, so the page reads fail-closed as it did
   before: no install passes, and the floor is held, never released.
+- **Dropped by a recovery** *(on main, not yet in a release)*. A page that cannot be read, a torn hold or release among
+  the causes, stays that way until a member's signed `update.floor.recover` (UPDATES section 4, "Recovery"). That erases
+  the page and writes one floor slot, so any hold on it is gone, and the result's `holds_dropped` says whether one was on
+  (the last hold or release that still verifies was a hold, or a torn slot carried the hold magic). The floor then rises
+  for the running image at its next boot, as it would after a confirm. The image the hold protected can no longer be put
+  back below a floor that rises. A page that reads cleanly is never recovered, so no signature drops a hold from a healthy
+  page.
 - **Room.** A hold never erases the floor page, since an erase loses the floor for a moment and a hold would then keep it
   lost. Raises and releases leave two erased slots (they compact the page otherwise), so a hold always has room, and so
   does a second image's hold after it. A further hold over a full page is refused, and the record stays, holding the

@@ -317,6 +317,20 @@ TEST_F(Ring, FlushPolicy) {
   EXPECT_TRUE(r.shouldFlush(7));                           // nor does a factory reset
 }
 
+// update.floor.recover's entry: where the floor came from and the floor, in the one byte the entry has; written at once.
+TEST_F(Ring, AFloorRecoveryNamesItsSourceAndFloorAndIsWrittenAtOnce) {
+  EXPECT_STREQ("floor-recover", AuditRing::eventName(EV_FLOOR_RECOVER));
+  EXPECT_STREQ("compiled:3", AuditRing::whatName(EV_FLOOR_RECOVER, floorRecoverWhat(3, false)));
+  EXPECT_STREQ("slot:9", AuditRing::whatName(EV_FLOOR_RECOVER, floorRecoverWhat(9, true)));
+  EXPECT_STREQ("slot:126", AuditRing::whatName(EV_FLOOR_RECOVER, floorRecoverWhat(126, true)));
+  EXPECT_STREQ("compiled:127+", AuditRing::whatName(EV_FLOOR_RECOVER, floorRecoverWhat(127, false)));
+  EXPECT_STREQ("slot:127+", AuditRing::whatName(EV_FLOOR_RECOVER, floorRecoverWhat(70000, true)));
+  r.add(1, EV_REFUSED, CALLER_NET, W_CLI);
+  r.markFlushed(5);
+  r.add(2, EV_FLOOR_RECOVER, CALLER_CABLE, floorRecoverWhat(1, false));
+  EXPECT_TRUE(r.shouldFlush(6));
+}
+
 TEST_F(Ring, FailedWriteIsRetriedAfterTheIntervalNotEveryPass) {
   r.add(1, EV_POSTURE_SET, CALLER_CABLE, HARDENED);
   r.markFlushed(100, false);

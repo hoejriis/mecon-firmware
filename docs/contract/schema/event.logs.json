@@ -30,7 +30,8 @@
         "low-mem",
         "unlock",
         "clock-back",
-        "cli-run"
+        "cli-run",
+        "floor-recover"
       ]
     },
     "caller": {
@@ -47,7 +48,7 @@
     },
     "what": {
       "type": "string",
-      "description": "the command class refused, or the new posture or connectivity mode (posture: normal or hardened; mode: ble or wifi)"
+      "description": "the command class refused, or the new posture or connectivity mode (posture: normal or hardened; mode: ble or wifi); for floor-recover, the new floor and its source, compiled:<n> or slot:<n> (127+ from 127 up)"
     },
     "count": {
       "type": "integer",

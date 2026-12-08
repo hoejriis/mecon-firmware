@@ -14,6 +14,11 @@
 //   anything else          not kept: floorRead() is 0 and floorRaise() fails.
 #include <stdint.h>
 
+#include "UpdFeatures.h"   // UPD_FLOOR_RECOVER
+#ifdef UPD_FLOOR_RECOVER
+#include "UpdFloorPage.h"
+#endif
+
 #ifndef MECON_SECURITY_VERSION
 #define MECON_SECURITY_VERSION 1   // every build with the authority layer is at least 1 (UPDATES.md section 4)
 #endif
@@ -28,5 +33,12 @@ bool floorRaise(uint32_t v);
 // The platform can keep a floor. False: no install of any kind is offered (update.offer answers unsupported).
 bool floorSupported();
 inline bool floorAtBoot() { return floorRaise(MECON_SECURITY_VERSION); }   // to this image's compiled version
+
+#ifdef UPD_FLOOR_RECOVER
+// Rewrites a store that cannot be read to max(compiled, the highest floor it still holds that verifies), dropping any
+// hold (floorPageRecover()). A store that reads cleanly is left as it is: FLOOR_PAGE_READABLE. The simulated board's file
+// holds one number and no slots: an unreadable file is rewritten to the compiled version.
+FloorRecoverOutcome floorRecover(uint32_t compiled, FloorRecovery* r);
+#endif
 
 }  // namespace Upd

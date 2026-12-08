@@ -80,9 +80,13 @@
 # The same static buffers on the ESP32 server roles, from CI's memory job on this change: Heltec V3 repeater RAM 83,628 B,
 # Heltec V3 room server 87,220 B, Heltec V4 repeater 83,608 B, Heltec V4 room server 87,200 B; raised the same way.
 # environment                             flash        ram
+# update.floor.recover (src/helpers/updates/UpdService.cpp, UpdFloorPage.h's floorPageRecover; Issue #717): measured locally
+# against the branch base (13becfe4), flash WioTrackerL1_repeater 660,944 to 664,176 B (+3,232), WioTrackerL1_companion_radio_ble
+# 681,544 to 683,960 (+2,416), t1000e_companion_radio_usb 636,544 to 639,312 (+2,768); static RAM +64 B. The seven nRF52 rows it put
+# over were raised to the measured use rounded up to a whole KB; WioTrackerL1_companion_radio_usb had room. The ESP32 builds do not carry it.
 Heltec_v3_companion_radio_ble           1472512     122880
 Heltec_v3_companion_radio_standalone    1870848     141312
-Heltec_v3_companion_radio_usb            730112      41984
+Heltec_v3_companion_radio_usb            731136      41984
 Heltec_v3_companion_radio_wifi          1456128     118784
 Heltec_v3_repeater                      1626112      84992
 Heltec_v3_room_server                   1608704      88064
@@ -92,14 +96,14 @@ heltec_v4_companion_radio_usb            717824      41984
 heltec_v4_companion_radio_wifi          1444864     118784
 heltec_v4_repeater                      1613824      84992
 heltec_v4_room_server                   1596416      88064
-t1000e_companion_radio_ble               645120     168960
-t1000e_companion_radio_usb               637952     164864
-t1000e_repeater                          575488      44032
-t1000e_room_server                       559104      49152
-WioTrackerL1_companion_radio_ble         683008      95232
+t1000e_companion_radio_ble               647168     168960
+t1000e_companion_radio_usb               640000     164864
+t1000e_repeater                          576512      44032
+t1000e_room_server                       560128      49152
+WioTrackerL1_companion_radio_ble         685056      95232
 WioTrackerL1_companion_radio_usb         705536      91136
-WioTrackerL1_repeater                    662528      47104
-WioTrackerL1_room_server                 647168      51200
+WioTrackerL1_repeater                    665600      47104
+WioTrackerL1_room_server                 649216      51200
 # NimBLE twins (Issue #68, docs/NIMBLE_EVALUATION.md) and the LilyGo T-LoRa Bluedroid build they are compared with.
 LilyGo_TLora_V2_1_1_6_companion_radio_ble           1540096      82944
 # The STM32WLE5 Companion: 229376 B is the board's whole app area (board_upload.maximum_size), so its budget is the

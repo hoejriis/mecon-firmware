@@ -65,6 +65,9 @@ const char* const CAPABILITIES[] = {"hello", "status.get", "config.schema", "con
 #ifdef UPD_LORA
                                     , "update.manifest.part"
 #endif
+#ifdef UPD_FLOOR_RECOVER
+                                    , "update.floor.recover"
+#endif
 #if defined(BLE_PIN_CODE)
                                     , "ble.bonds", "ble.pin.get", "ble.pin.set"
 #endif
@@ -130,6 +133,9 @@ Status opUpdManifest(OpContext& c) { return self(c)->updates().opManifest(c, mil
 Status opUpdStatus(OpContext& c) { return self(c)->updates().opStatus(c); }
 Status opUpdOffer(OpContext& c) { return self(c)->updates().opOffer(c, millis()); }
 Status opUpdChunk(OpContext& c) { return self(c)->updates().opChunk(c, millis()); }
+#ifdef UPD_FLOOR_RECOVER
+Status opUpdFloorRecover(OpContext& c) { return self(c)->updates().opFloorRecover(c, self(c)->auditCaller()); }
+#endif
 #ifdef UPD_LORA
 Status opUpdManifestPart(OpContext& c) { return self(c)->updates().opManifestPart(c, millis()); }
 #endif
@@ -256,6 +262,11 @@ const OpEntry OPS[] = {
   // is the offset expected next, which a retry asks again.
   {"update.offer", opUpdOffer, PRIV_UPDATE, true},
   {"update.chunk", opUpdChunk, PRIV_READ, false},
+#ifdef UPD_FLOOR_RECOVER
+  // Signed only (the handler refuses any other caller), at once, and kept like the offer: the same signed bytes get the
+  // same answer back and never run twice.
+  {"update.floor.recover", opUpdFloorRecover, PRIV_UPDATE, true},
+#endif
 #ifdef MAX_GROUP_CHANNELS
   // The native contact table (OPERATIONS.md section 5.1): no shared secret in a read, no grant in a write.
   {"contact.list", opContList, PRIV_READ, false},

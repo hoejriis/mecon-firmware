@@ -27,7 +27,8 @@
 namespace Posture {
 
 enum Event : uint8_t { EV_POSTURE_SET = 1, EV_REFUSED = 2, EV_LOGIN_FAILED = 3, EV_FACTORY_RESET = 4, EV_MODE_SET = 5, EV_LOW_MEM = 6, EV_UNLOCK = 7, EV_CLOCK_BACK = 8,
-                    EV_CLI_RUN = 9 };   // a signed cli.run line ran (its masked line is in the cli.run record, not here)
+                    EV_CLI_RUN = 9,     // a signed cli.run line ran (its masked line is in the cli.run record, not here)
+                    EV_FLOOR_RECOVER = 10 };   // update.floor.recover rewrote the floor store; `what` is floorRecoverWhat()
 enum Caller : uint8_t { CALLER_CABLE = 1, CALLER_BLE = 2, CALLER_NET = 3, CALLER_REMOTE_ADMIN = 4, CALLER_REMOTE_CLI = 5, CALLER_BUTTON = 6, CALLER_MQTT = 7, CALLER_SYSTEM = 8 };
 enum What : uint8_t {
   W_NONE = 0, W_CLI = 1, W_KEY_EXPORT = 2, W_KEY_IMPORT = 3, W_SET_PIN = 4, W_FACTORY_RESET = 5, W_POSTURE = 6,
@@ -37,6 +38,12 @@ enum What : uint8_t {
   W_CLOCK_BACK = 21,
   W_STALE_LOGIN = 20   // a correct password whose login timestamp was not newer than the client's last one (issue #112)
 };
+
+// The `what` of a floor recovery: where the new floor came from (bit 7: a slot on the page; clear: the compiled version)
+// and the floor itself in the low 7 bits, 127 standing for 127 or more. Read back as "slot:<n>" or "compiled:<n>".
+inline uint8_t floorRecoverWhat(uint32_t floor, bool from_slot) {
+  return (uint8_t)((from_slot ? 0x80 : 0) | (floor < 127 ? floor : 127));
+}
 
 struct AuditEntry {
   uint32_t ts;
@@ -91,7 +98,7 @@ public:
     serial[n] = ++recorded;
     e[n++] = rec;
     _dirty = true;
-    if (event == EV_POSTURE_SET || event == EV_FACTORY_RESET || event == EV_MODE_SET) _urgent = true;
+    if (event == EV_POSTURE_SET || event == EV_FACTORY_RESET || event == EV_MODE_SET || event == EV_FLOOR_RECOVER) _urgent = true;
   }
 
   // Like add(), but only when this kind of event is not in the ring yet. For things that can repeat on
@@ -171,6 +178,7 @@ public:
       case EV_UNLOCK: return "unlock";
       case EV_CLOCK_BACK: return "clock-back";
       case EV_CLI_RUN: return "cli-run";
+      case EV_FLOOR_RECOVER: return "floor-recover";
     }
     return "?";
   }
@@ -190,6 +198,11 @@ public:
   static const char* whatName(uint8_t event, uint8_t v) {
     if (event == EV_POSTURE_SET) return v == 0 ? "normal" : "hardened";
     if (event == EV_MODE_SET) return v == 0 ? "ble" : "wifi";
+    if (event == EV_FLOOR_RECOVER) {   // "slot:<n>" or "compiled:<n>"; one buffer, read by the caller at once
+      static char buf[16];
+      snprintf(buf, sizeof(buf), "%s:%u%s", (v & 0x80) ? "slot" : "compiled", (unsigned)(v & 0x7F), (v & 0x7F) == 127 ? "+" : "");
+      return buf;
+    }
     switch (v) {
       case W_NONE: return "-";
       case W_CLI: return "cli";

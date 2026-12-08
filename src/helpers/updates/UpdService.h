@@ -18,6 +18,7 @@
 #include <stddef.h>
 #include <stdint.h>
 #include "UpdFeatures.h"
+#include "UpdFloor.h"
 #include "UpdPreflight.h"
 #ifdef UPD_LORA
 #include "UpdLoraOffer.h"
@@ -131,6 +132,12 @@ public:
   Iface::Status opOffer(Iface::OpContext& c, uint32_t now_ms);
   // { "job", "token", "offset", "data" } -> { "next" }
   Iface::Status opChunk(Iface::OpContext& c, uint32_t now_ms);
+#ifdef UPD_FLOOR_RECOVER
+  // update.floor.recover {} -> { "floor", "source", "slot_max", "holds_dropped", "torn_slots" } (UPDATES.md section 4): a
+  // floor store that cannot be read is rewritten to max(the compiled version, the highest floor slot that still verifies),
+  // dropping any hold. Signed only; runs at once, no job. `audit_caller` is the caller's Posture::CALLER_*, for the ring.
+  Iface::Status opFloorRecover(Iface::OpContext& c, uint8_t audit_caller);
+#endif
 #ifdef UPD_LORA
   // { "sha256", "part", "parts", "data" } -> { "sha256", "part", "parts", "held" } until the last part arrives, then what
   // update.manifest answers (LORA_UPDATES.md section 5)

@@ -1,0 +1,41 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/hoejriis/mecon-firmware/docs/contract/schema/update.floor.recover.result.json",
+  "title": "Result of update.floor.recover",
+  "description": "The security floor a signed recovery wrote to a floor store that could not be read (UPDATES.md section 4). floor is max(the running image's compiled security version, the highest floor slot that still verified anywhere on the page); source says which: slot, or compiled (the floor may then be lower than the one the page held before it tore). slot_max is the highest floor slot that verified, null when none did. holds_dropped is true when a hold was on (the last verifying hold or release was a hold, or a torn slot carried the hold magic); the recovery leaves none. torn_slots counts the slots that neither verified nor were erased. The request's args are an empty object. A store that reads cleanly answers invalid floor-page-readable and nothing is written; a failed erase, write or read-back answers failed io-error.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "floor",
+    "source",
+    "slot_max",
+    "holds_dropped",
+    "torn_slots"
+  ],
+  "properties": {
+    "floor": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "source": {
+      "enum": [
+        "slot",
+        "compiled"
+      ]
+    },
+    "slot_max": {
+      "type": [
+        "integer",
+        "null"
+      ],
+      "minimum": 0
+    },
+    "holds_dropped": {
+      "type": "boolean"
+    },
+    "torn_slots": {
+      "type": "integer",
+      "minimum": 0
+    }
+  }
+}
