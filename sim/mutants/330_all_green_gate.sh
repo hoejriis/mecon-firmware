@@ -8,3 +8,5 @@ mutate all_green_failed_workflow_ignored $AG 'elif r["conclusion"] not in OK:' '
 mutate all_green_counts_itself $AG 'if c["name"] in IGNORED_CHECKS:' 'if False:' $AG_T::test_the_gate_itself_never_counts
 mutate all_green_running_beats_red $AG 'if red:' 'if False:' $AG_T::test_red_wins_over_still_running
 mutate all_green_no_settle $AG 'return max(0.0, oldest + settle - now)' 'return 0' $AG_T::test_a_pass_waits_until_the_oldest_run_has_settled
+mutate all_green_edits_a_check_run $AG 'return api("POST", "/repos/%s/check-runs" % repo, body)' 'return api("PATCH", "/repos/%s/check-runs/%d" % (repo, 5), body)' $AG_T::test_every_verdict_is_a_new_check_run_never_an_edit
+mutate all_green_conclusion_dropped $AG '        body["conclusion"] = conclusion' '        pass' $AG_T::test_every_verdict_is_a_new_check_run_never_an_edit
