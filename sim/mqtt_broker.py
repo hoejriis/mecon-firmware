@@ -130,11 +130,16 @@ class SniProbe:
                 except (OSError, ssl.SSLError):
                     c.close()
                 # a client that sent no server_name never reaches the callback
-        threading.Thread(target=run, daemon=True).start()
+        self._thread = threading.Thread(target=run, daemon=True)
+        self._thread.start()
         return self
 
     def stop(self):
+        # The accept loop ends first (it wakes every 0.2 s), so the listener is closed when stop returns and the
+        # next probe can bind the same address.
         self._stop = True
+        if getattr(self, "_thread", None):
+            self._thread.join(5)
         if self._sock:
             self._sock.close()
 
