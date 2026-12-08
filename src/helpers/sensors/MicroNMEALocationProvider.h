@@ -240,6 +240,8 @@ public:
         return _driver->detect(timeout_ms);
     }
 
+    bool detectWaits() const override { return true; }   // a serial receiver: detected by hearing it
+
     void setGpsPeriod(uint32_t seconds) override {
         _gpsPeriodSeconds = seconds;
         _nextAcquisition = millis();

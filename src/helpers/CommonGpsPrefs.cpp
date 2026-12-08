@@ -45,6 +45,7 @@ void CommonGpsPrefs::onClockSetManually(SensorManager& sensors) {
 bool CommonGpsPrefs::apply(SensorManager& sensors) const {
   LocationProvider* location = sensors.getLocationProvider();
   if (location == nullptr) return false;
+  if (sensors.deferGpsPrefs(this)) return true;   // the boot's GPS detection is still running: applied when it settles
   applyGuardReference(sensors);
   uint32_t first_fix;
   if (getFirstFixTimeout(first_fix)) location->setFirstFixTimeout(first_fix);

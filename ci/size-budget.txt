@@ -10,6 +10,8 @@
 # Reports kept for later (Issue #610), 2026-11-25: every env with the device interface (the 14 rows that carry the standing
 # instructions) got 7 KB more flash on top of the rows above. Measured on t1000e_repeater: 544,248 to 550,432 B (+6,184, RAM
 # +104 B), and on Heltec_v3_repeater: 1,581,544 to 1,587,712 B (+6,168, RAM +88 B). The other 12 were raised by the same 7 KB.
+# GPS detection settled from loop() (Issue #738): CI measured heltec_v4_companion_radio_usb flash 717,004 B, 204 B over.
+# Raised to the measured use rounded up to a whole KB; RAM unchanged.
 # Channel favourite mark (Issue #652): measured on main (5173bb48) against this change. Heltec_v3_companion_radio_standalone flash
 # 1,840,412 to 1,841,268 B (+856, RAM +40 B); t1000e_companion_radio_ble flash 608,736 to 610,224 B (+1,488, RAM +40 B). Those two
 # rows were raised to the measured use rounded up to a whole KB; the other rows had room and are unchanged.
@@ -79,7 +81,7 @@ Heltec_v3_repeater                      1625088      83968
 Heltec_v3_room_server                   1607680      88064
 heltec_v4_companion_radio_ble           1498112     122880
 heltec_v4_companion_radio_standalone    1857536     140288
-heltec_v4_companion_radio_usb            716800      41984
+heltec_v4_companion_radio_usb            717824      41984
 heltec_v4_companion_radio_wifi          1443840     118784
 heltec_v4_repeater                      1612800      83968
 heltec_v4_room_server                   1595392      88064

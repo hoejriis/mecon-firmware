@@ -3,6 +3,7 @@
 #include "Mesh.h"
 #include <stddef.h>
 #include <stdio.h>
+#include "GpsDetectWindow.h"
 
 
 class GpsGuard;
@@ -71,8 +72,16 @@ public:
     #ifdef ENV_SKIP_GPS_DETECT
         bool found = true;
     #else
-        bool found = detect(5000);
+        bool found = detect(GPS_DETECT_TIMEOUT_MS);
     #endif
+        return finishDetect(found);
+    }
+    // True when detect() waits for the receiver to speak (a serial NMEA receiver). EnvironmentSensorManager then
+    // powers it at boot and watches for it from loop() (GpsDetectWindow.h) instead of waiting in begin(). False for
+    // a probe that answers at once, which keeps the plain autoDetect().
+    virtual bool detectWaits() const { return false; }
+    // The end of a detection: leave the GPS on or off as the board wants. Returns found.
+    virtual bool finishDetect(bool found) {
     #ifdef PERSISTANT_GPS
         if (found) return true;
     #endif

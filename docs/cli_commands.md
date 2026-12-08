@@ -1064,6 +1064,8 @@ region save
 ---
 ### GPS (When GPS support is compiled in)
 
+**At boot (on main, not yet in a release):** a serial GPS receiver is detected for up to 5 seconds after boot, while the node already runs; boot no longer waits for it. Until the detection settles, the receiver is powered and listened to, `gps` may report it `on`, and a `gps on` or `gps off` takes effect when the detection settles. A receiver that sent nothing by then is powered off and counted as absent, as before.
+
 #### View GPS state
 **Usage:**
 - `gps`
