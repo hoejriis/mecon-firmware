@@ -37,6 +37,15 @@ struct StreamDef {
 extern const StreamDef STREAMS[STREAM_COUNT];
 int streamIndex(const char* name, size_t len);   // -1 when there is no such stream
 
+// A periodic stream's data is built whole, then put in its envelope and signed (streamTick in both roles' interfaces).
+// STREAM_DATA_BYTES holds the longest health snapshot with every member at its widest: 597 bytes on an nRF52 bench
+// build with the guard's block filled in, 590 on an ESP32 (test_health_size, which fails before a new member outgrows
+// it). The event buffer is sized from it, so the two cannot drift apart. STREAM_NAME_MAX covers every name in STREAMS
+// (sim/tests/test_stream_sizes.py).
+const size_t STREAM_NAME_MAX = 16;
+const size_t STREAM_DATA_BYTES = 600;
+const size_t STREAM_EVENT_BYTES = EVENT_ENVELOPE_FIXED + STREAM_NAME_MAX + (STREAM_DATA_BYTES - 1) + EVENT_SIGN_ROOM;
+
 inline uint32_t streamBit(StreamId s) { return 1u << s; }
 
 struct Sub {
@@ -343,11 +352,45 @@ inline void writeSleepState(JsonWriter& w, const BatteryLevel& bl) {
   (void)bl;
 }
 
+// The health snapshot's first members, as both roles write them (status.get and the health stream): uptime, the heap
+// and the battery. `stream`: the health stream, which adds the battery level and the guard (writeBatteryLevelOf).
+struct HealthHead {
+  uint32_t uptime_s = 0;
+  bool heap_known = false;   // false on a platform without a heap API: heap is null
+  uint32_t free = 0, largest = 0, min_free = 0, loop_stack_free = 0, worker_stack_free = 0, psram = 0;
+  uint16_t battery_mv = 0;
+};
+template <class Board> void writeBatteryLevelOf(JsonWriter& w, Board* b, bool guard_role = true);
+template <class Board> void writeHealthHead(JsonWriter& w, const HealthHead& h, Board* b, bool stream, bool guard_role = true) {
+  w.key("uptime_s"); w.unum(h.uptime_s);
+  w.key("heap");
+  if (!h.heap_known) w.null();
+  else {
+    w.beginObject();
+    w.key("free"); w.unum(h.free);
+    w.key("largest"); w.unum(h.largest);
+    w.key("min_free"); if (h.min_free) w.unum(h.min_free); else w.null();
+    w.key("loop_stack_free"); if (h.loop_stack_free) w.unum(h.loop_stack_free); else w.null();
+    if (h.worker_stack_free) { w.key("worker_stack_free"); w.unum(h.worker_stack_free); }   // nRF52 (#158)
+    if (h.psram) { w.key("psram_free"); w.unum(h.psram); }
+    w.endObject();
+  }
+  w.key("battery_mv"); if (h.battery_mv) w.unum(h.battery_mv); else w.null();
+  if (stream) writeBatteryLevelOf(w, b, guard_role);
+}
+// A Companion's contact store in its health snapshot.
+inline void writeContactCounts(JsonWriter& w, uint32_t count, uint32_t capacity) {
+  w.key("contacts"); w.beginObject();
+  w.key("count"); w.unum(count);
+  w.key("capacity"); w.unum(capacity);
+  w.endObject();
+}
+
 // The health stream's battery level (TELEMETRY.md), from the tracker the role's loop feeds, and where the board can tell,
 // what it runs from. `power_source` is `external` or `battery` only on a board that senses USB power (hasUsbPowerDetect);
 // every other board says `unknown`, and a voltage is never taken for a source. `b` may be null (no board: unknown).
 // `guard_role`: false on the roles that have no battery guard (the Room server, the Sensor): `supported` is then false.
-template <class Board> void writeBatteryLevelOf(JsonWriter& w, Board* b, bool guard_role = true) {
+template <class Board> void writeBatteryLevelOf(JsonWriter& w, Board* b, bool guard_role) {
   const BatteryLevel& bl = batteryLevel();
   w.key("battery_level"); w.str(BatteryLevel::name(bl.level()));
   w.key("battery_level_method"); w.str(BatteryLevel::method());

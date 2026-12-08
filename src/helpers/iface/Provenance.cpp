@@ -75,7 +75,7 @@ int Provenance::sign(const char* stream, char* buf, size_t len, size_t cap, cons
                 (unsigned long)seq);
   if (tl < 0 || (size_t)tl >= sizeof(tail)) return -1;
   const size_t text_len = len - 1 + (size_t)tl;
-  static const size_t SIG_MEMBER = 9 + 88 + 2;   // ,"usig":"  + 88 base64 characters + "}   (and the NUL, kept inside cap)
+  // SIG_MEMBER (IfaceEnvelope.h): ,"usig":"  + 88 base64 characters + "}   (and the NUL, kept inside cap)
   if (text_len + SIG_MEMBER >= cap) return -1;
   const size_t slen = strlen(stream);
   const size_t pre = sizeof(DOMAIN) /* with its NUL */ + slen + 1;

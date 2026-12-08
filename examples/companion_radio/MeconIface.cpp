@@ -508,27 +508,16 @@ Status opHello(OpContext& c) {
 // `stream`: the health stream also carries the battery level; status.get does not (its whole answer must fit one signed
 // LoRa reply).
 void writeHealth(JsonWriter& w, MyMesh* mesh, bool stream = false) {
-  w.key("uptime_s"); w.unum(Uptime::secs(millis()));
   const MemStats ms = memStats();
-  w.key("heap");
-  if (!ms.known) w.null();
-  else {
-    w.beginObject();
-    w.key("free"); w.unum(ms.free);
-    w.key("largest"); w.unum(ms.largest);
-    w.key("min_free"); if (ms.min_free) w.unum(ms.min_free); else w.null();
-    w.key("loop_stack_free"); if (ms.loop_stack_free) w.unum(ms.loop_stack_free); else w.null();
-    if (const uint32_t ws = NrfWorker::workerStackFree()) { w.key("worker_stack_free"); w.unum(ws); }   // nRF52 (#158)
-    if (ms.psram) { w.key("psram_free"); w.unum(ms.psram); }
-    w.endObject();
-  }
-  const uint16_t mv = mesh->batteryMilliVolts();
-  w.key("battery_mv"); if (mv) w.unum(mv); else w.null();
-  if (stream) writeBatteryLevelOf(w, &board);
-  w.key("contacts"); w.beginObject();
-  w.key("count"); w.unum(mesh->getNumContacts());
-  w.key("capacity"); w.unum(mesh->getContactCapacity());
-  w.endObject();
+  HealthHead h;
+  h.uptime_s = Uptime::secs(millis());
+  h.heap_known = ms.known;
+  h.free = ms.free; h.largest = ms.largest; h.min_free = ms.min_free; h.loop_stack_free = ms.loop_stack_free;
+  h.worker_stack_free = ms.known ? NrfWorker::workerStackFree() : 0;
+  h.psram = ms.psram;
+  h.battery_mv = mesh->batteryMilliVolts();
+  writeHealthHead(w, h, &board, stream);
+  writeContactCounts(w, mesh->getNumContacts(), mesh->getContactCapacity());
 }
 
 // status.get's "lora_tx", once a LoRa management frame has been queued here: a message's first frame apart from the rest,
@@ -1385,10 +1374,16 @@ void MeconIface::streamTick(uint32_t now) {
     if (s == SID_INVENTORY) { startInventory(now); continue; }   // paged: inventoryTick sends it
     if (s == SID_SCREEN) { _screen.start(now); continue; }       // in parts: screenTick sends it
     // static: 1.3 KB next to the signer took an nRF52 loop stack to 424 B free (#517), as the boot event below (#234); loop only
-    static char data[512];
+    static char data[STREAM_DATA_BYTES];
     JsonWriter w(data, sizeof(data));
-    if (!writeStream(s, w)) continue;
-    static char ev[800];   // an event of up to 640 bytes, and its signature
+    if (!writeStream(s, w)) {
+      // never silently: a snapshot that outgrew its buffer says so on a trace build (the stream name and the room needed)
+      if (!w.ok()) MECON_TRACE("stream %s did not fit: needs %u of %u bytes", STREAMS[s].name, (unsigned)w.wanted(), (unsigned)sizeof(data));
+      continue;
+    }
+    static char ev[STREAM_EVENT_BYTES];   // the event around the longest data, and its signature
+    static_assert(sizeof(ev) >= EVENT_ENVELOPE_FIXED + STREAM_NAME_MAX + sizeof(data) - 1 + EVENT_SIGN_ROOM,
+                  "the event buffer holds the longest data, its envelope and its signature");
     int n = writeEvent(ev, sizeof(ev), STREAMS[s].name, ++_clock.seq[s], _epoch, ts_known, ts, data);
     if (n > 0) n = _prov.sign(STREAMS[s].name, ev, (size_t)n, sizeof(ev));   // -1: not signable, so not sent
     if (n <= 0) continue;

@@ -91,7 +91,7 @@ bool charsetOk(Charset cs, char c);
 // writer stays failed and ok() is false, so a result is either complete or visibly not.
 class JsonWriter {
 public:
-  JsonWriter(char* buf, size_t cap) : _b(buf), _cap(cap), _n(0), _depth(0), _fail(cap == 0) { if (cap) _b[0] = 0; }
+  JsonWriter(char* buf, size_t cap) : _b(buf), _cap(cap), _n(0), _want(0), _depth(0), _fail(cap == 0) { if (cap) _b[0] = 0; }
   void beginObject() { open('{'); }
   void endObject() { close('}'); }
   void beginArray() { open('['); }
@@ -108,7 +108,10 @@ public:
   bool ok() const { return !_fail; }
   size_t size() const { return _n; }
   size_t cap() const { return _cap; }
-  void reset() { _n = 0; _depth = 0; _fail = (_cap == 0); if (_cap) _b[0] = 0; }
+  // The bytes the whole output needs, the terminator included: counted on past an overflow, so a writer that failed
+  // can say how much room it would have taken (the streams' trace line).
+  size_t wanted() const { return _want + 1; }
+  void reset() { _n = 0; _want = 0; _depth = 0; _fail = (_cap == 0); if (_cap) _b[0] = 0; }
   bool balanced() const { return _depth == 0; }
 private:
   static const int MAX_NEST = 8;
@@ -120,7 +123,7 @@ private:
   void digits(uint64_t v);
   void raw_(const char* s) { while (*s) put(*s++); }
   void string(const char* v, size_t n);
-  char* _b; size_t _cap, _n;
+  char* _b; size_t _cap, _n, _want;
   int _depth;
   bool _fail;
   bool _need_comma[MAX_NEST];
