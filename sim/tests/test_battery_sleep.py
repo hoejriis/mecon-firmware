@@ -322,8 +322,12 @@ def test_the_bench_arm_is_refused_over_a_paired_link(nodes):
     b = n.connect_ble(654321)
     b.app_start()
     assert not b.cli("battery test arm 1").startswith("OK")
+    # the registry refuses it for this caller before any handler runs (cable only); the Companion's handler checks the
+    # cable again, a second layer
+    assert b.cli("get mecon.cli.check battery test arm 1").endswith("not-permitted")
     b.close()
     assert d.c.cli("battery test arm") == "> 0"
+    assert d.c.cli("get mecon.cli.check battery test arm 1").endswith("allowed")
 
 
 def test_no_release_build_defines_the_bench_offset():
