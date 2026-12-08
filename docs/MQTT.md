@@ -106,6 +106,11 @@ Timings are `MqttTiming` defaults in `MqttCore.h`.
 - **Return to a better profile** only when the current session is at least the **hold-down (60 s)** old and the better profile is not cooling down; a discovery responder must also have been seen in every browse for the whole hold-down (one missed browse restarts the clock). That bounds the cost of a flapping better broker at one interruption per hold-down. The first connect after boot or after a lost link is immediate. An edit you make with the CLI skips the hold-down, once.
 - **Discovery runs only while the device is not on the best available profile.** On the best profile there is no browse at all. Otherwise one browse starts at link-up (before any lower-priority fallback is chosen) and then every 60 s. The browse is asynchronous (the ESP-IDF mDNS query, polled from the main loop) and never blocks it; the mDNS responder is started once and kept initialised between browses. A browse that never reports is abandoned after 10 s.
 - A lost Wi-Fi link ends the session without penalty to the profile; the same profile is used when the link returns.
+- **A switch does not reopen what already ran.** The device interface's request-id record and the Deployment's job marks belong to the device, not the session. So after a failover or a return:
+  - an unsigned request sent again with the same id, through the new broker, is answered from the record and not run again;
+  - a signed request sent again is refused as `replay` below the mark, or answered from the record at the mark.
+
+  Only a session's channel nonce and its subscriptions lapse with it. Simulated-board cases cover both paths; a reboot is another matter (the record is in RAM).
 
 ## Credentials and postures
 
