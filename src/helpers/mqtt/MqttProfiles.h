@@ -49,6 +49,9 @@ struct MqttProfile {
   char user[USER_BUF];
   char pwd[PWD_BUF];
   char path[PATH_BUF];   // the WebSocket path; empty = /mqtt
+  // Discovery only: the provisioned broker name, or empty. When set it is sent as the TLS server name (SNI), and with a CA
+  // anchor the certificate must carry it, as a static profile's host name (docs/MQTT.md). Not the advertised name.
+  char name[HOST_BUF];
   char* ca;          // base64 DER of the CA certificate anchor, or nullptr; owned by MqttProfiles
 
   bool useTls() const { return kind == Discovery || tls != 0; }

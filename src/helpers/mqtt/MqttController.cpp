@@ -156,6 +156,8 @@ void MqttController::attempt(const MqttAction& a) {
     if (!_core.candidate(a.cand, c)) { _core.onConnectFailed(now, MqttFail::Lost); return; }
     j.addr = c.addr;
     j.port = c.port;
+    // A provisioned broker name goes out as SNI and, with a CA anchor, must be in the certificate; the advertised name never is.
+    strlcpy_(j.name, q.name, sizeof(j.name));
   }
   j.tls = q.useTls();
   j.has_anchor = j.tls && q.hasAnchor();
