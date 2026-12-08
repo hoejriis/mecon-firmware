@@ -35,6 +35,27 @@ def _lockstep(request):
     return int(m.kwargs.get("quantum_us", 1000)), int(m.kwargs.get("start_after", 0))
 
 
+def pytest_addoption(parser):
+    parser.addoption("--shard", default=None, metavar="INDEX/COUNT",
+                     help="run one shard of the suite, split by test on measured times (sim/shard.py)")
+
+
+def pytest_collection_modifyitems(config, items):
+    """--shard i/n keeps this shard's tests. Every shard collects the same suite and sim/shard.py assigns each test to
+    exactly one, so splitting cannot drop a test."""
+    spec = config.getoption("--shard")
+    if not spec:
+        return
+    from sim import shard
+    index, count = shard.parse(spec)
+    here = os.path.dirname(os.path.abspath(__file__))
+    rel = {item: os.path.relpath(str(item.fspath), here) + "::" + item.nodeid.split("::", 1)[1] for item in items}
+    keep = set(shard.assign(sorted(rel.values()), count, shard.load_times())[0][index])
+    deselected = [item for item in items if rel[item] not in keep]
+    items[:] = [item for item in items if rel[item] in keep]
+    config.hook.pytest_deselected(items=deselected)
+
+
 def pytest_configure(config):
     config.addinivalue_line("markers", "timescale(n): run the broker and nodes n times faster than real time")
     config.addinivalue_line("markers", "lockstep(quantum_us=1000, start_after=0): lock-step virtual time, broker-driven")
