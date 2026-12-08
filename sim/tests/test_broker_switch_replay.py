@@ -88,7 +88,7 @@ def test_the_request_id_cache_answers_a_resend_after_a_failover_and_after_the_re
     first = apply(a, "r-switch-1", "BeforeFailover")
     assert first and first["status"] == "ok", first
     assert name(d) == "> BeforeFailover"
-    assert d.c.cli("set name ChangedByCable").startswith(">")   # what a second run would overwrite
+    assert d.c.cli("set name ChangedByCable").startswith("OK")   # what a second run would overwrite
 
     failover(d, a)
     again = apply(b, "r-switch-1", "BeforeFailover")
@@ -97,7 +97,7 @@ def test_the_request_id_cache_answers_a_resend_after_a_failover_and_after_the_re
 
     second = apply(b, "r-switch-2", "OnTheBackup")
     assert second and second["status"] == "ok", second
-    assert d.c.cli("set name ChangedAgain").startswith(">")
+    assert d.c.cli("set name ChangedAgain").startswith("OK")
 
     return_to(d, a)
     for rid, answer, value in (("r-switch-2", second, "OnTheBackup"), ("r-switch-1", first, "BeforeFailover")):
