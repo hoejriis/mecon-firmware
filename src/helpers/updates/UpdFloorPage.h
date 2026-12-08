@@ -212,4 +212,49 @@ inline bool floorPageRaiseAs(Dep::FlashPage& p, uint32_t v, SelfImage& self) {
   return floorPageRaise(p, v);
 }
 
+// Recovery of a page that cannot be read (a torn slot of any kind, or bytes not ours), for the signed
+// update.floor.recover (UPDATES.md section 4). A page that reads cleanly is never touched, held or not, so a signature
+// cannot drop a hold from a healthy page. Every slot is looked at, not only the clean prefix: the floor written is the
+// highest of the running image's compiled version and every floor slot that still verifies anywhere on the page. Holds
+// are dropped. The page is erased and that one floor slot written and read back. A power cut between the erase and the
+// write leaves an erased page, a floor of 0 (readable), which the next boot raises to the compiled version: that ends at
+// the compiled version, not at the highest slot found.
+enum FloorRecoverOutcome { FLOOR_RECOVERED, FLOOR_PAGE_READABLE, FLOOR_RECOVER_IO };
+
+struct FloorRecovery {
+  uint32_t floor;         // the floor written
+  bool from_slot;         // a verifying slot set it, above the compiled version; else the compiled version did
+  bool slot_found;        // a floor slot still verified somewhere on the page
+  uint32_t slot_max;      // the highest of those (0 when none)
+  bool holds_dropped;     // the last verifying hold or release was a hold, or a torn slot carried the hold magic
+  uint32_t torn_slots;    // slots that neither verify nor are erased
+};
+
+inline FloorRecoverOutcome floorPageRecover(Dep::FlashPage& p, uint32_t compiled, FloorRecovery* r) {
+  *r = FloorRecovery{0, false, false, 0, false, 0};
+  if (floorPageScan(p).readable) return FLOOR_PAGE_READABLE;
+  bool last_is_hold = false, torn_hold = false;
+  uint8_t s[FLOOR_SLOT];
+  for (size_t off = 0; off + FLOOR_SLOT <= p.size(); off += FLOOR_SLOT) {
+    if (!p.read((uint32_t)off, s, sizeof(s))) { r->torn_slots++; continue; }
+    uint32_t w[4];
+    const FloorSlotKind k = floorSlotKind(s, w);
+    if (k == SLOT_FLOOR) {
+      if (!r->slot_found || w[1] > r->slot_max) r->slot_max = w[1];
+      r->slot_found = true;
+    } else if (k == SLOT_HOLD || k == SLOT_RELEASE) {
+      last_is_hold = k == SLOT_HOLD;
+    } else if (!Dep::markerSlotErased(s)) {
+      r->torn_slots++;
+      if (w[0] == HOLD_MAGIC) torn_hold = true;
+    }
+  }
+  r->holds_dropped = last_is_hold || torn_hold;
+  r->from_slot = r->slot_found && r->slot_max > compiled;
+  r->floor = r->from_slot ? r->slot_max : compiled;
+  if (!floorPageCompact(p, r->floor)) return FLOOR_RECOVER_IO;
+  const FloorScan after = floorPageScan(p);
+  return (after.readable && !after.held && after.floor >= r->floor) ? FLOOR_RECOVERED : FLOOR_RECOVER_IO;
+}
+
 }  // namespace Upd

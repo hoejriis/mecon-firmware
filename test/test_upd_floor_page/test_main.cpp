@@ -338,6 +338,160 @@ TEST(FloorHold, HoldAndReleaseSlotsAreNeverAFloor) {
   EXPECT_EQ(0u, floorOf(p));
 }
 
+// ---- recovery of a page that cannot be read (update.floor.recover) ----------------------------------------------
+
+static void putFloorSlot(RamPage& p, size_t at, uint32_t v) {   // a verifying floor slot written straight in
+  ASSERT_TRUE(floorPageAppend(p, at, FLOOR_MAGIC, v, ~v));
+}
+
+static void tearSlot(RamPage& p, size_t at, uint32_t magic) {   // a slot with the magic and a bad CRC
+  uint32_t w[4] = {magic, 7, 8, 0x12345678};
+  memcpy(p.b.data() + at, w, sizeof(w));
+}
+
+TEST(FloorRecover, AReadablePageIsNeverTouchedHeldOrNot) {
+  RamPage p;
+  Self a;
+  ASSERT_TRUE(floorPageRaise(p, 9));
+  ASSERT_TRUE(floorPageHold(p, a));
+  const std::vector<uint8_t> before = p.b;
+  FloorRecovery r;
+  EXPECT_EQ(FLOOR_PAGE_READABLE, floorPageRecover(p, 3, &r));
+  EXPECT_EQ(before, p.b);
+  EXPECT_EQ(0, p.erases);
+  EXPECT_TRUE(heldFor(p, a)) << "a signature cannot drop a hold from a healthy page";
+  RamPage e;   // an erased page reads cleanly too: a floor of 0
+  EXPECT_EQ(FLOOR_PAGE_READABLE, floorPageRecover(e, 3, &r));
+  EXPECT_EQ(0, e.erases);
+}
+
+TEST(FloorRecover, ATornFloorSlotIsRecoveredToTheHighestVerifyingSlot) {
+  RamPage p;
+  for (uint32_t v = 1; v <= 5; v++) ASSERT_TRUE(floorPageRaise(p, v));
+  tearSlot(p, 5 * FLOOR_SLOT, FLOOR_MAGIC);
+  uint32_t f;
+  ASSERT_FALSE(floorPageRead(p, &f));
+  FloorRecovery r;
+  ASSERT_EQ(FLOOR_RECOVERED, floorPageRecover(p, 2, &r));
+  EXPECT_EQ(5u, r.floor);
+  EXPECT_TRUE(r.from_slot);
+  EXPECT_TRUE(r.slot_found);
+  EXPECT_EQ(5u, r.slot_max);
+  EXPECT_EQ(1u, r.torn_slots);
+  EXPECT_FALSE(r.holds_dropped);
+  EXPECT_EQ(5u, floorOf(p));
+}
+
+TEST(FloorRecover, AVerifyingSlotAfterATornOneCounts) {
+  RamPage p;
+  putFloorSlot(p, 0, 4);
+  tearSlot(p, FLOOR_SLOT, FLOOR_MAGIC);
+  putFloorSlot(p, 2 * FLOOR_SLOT, 11);   // beyond the clean prefix
+  p.b[40 * FLOOR_SLOT] = 0x00;           // and stray bits further on
+  FloorRecovery r;
+  ASSERT_EQ(FLOOR_RECOVERED, floorPageRecover(p, 6, &r));
+  EXPECT_EQ(11u, r.floor);
+  EXPECT_TRUE(r.from_slot);
+  EXPECT_EQ(2u, r.torn_slots);
+  EXPECT_EQ(11u, floorOf(p));
+}
+
+TEST(FloorRecover, NeverBelowTheCompiledVersion) {
+  RamPage p;
+  putFloorSlot(p, 0, 4);
+  tearSlot(p, FLOOR_SLOT, FLOOR_MAGIC);
+  FloorRecovery r;
+  ASSERT_EQ(FLOOR_RECOVERED, floorPageRecover(p, 7, &r));
+  EXPECT_EQ(7u, r.floor);
+  EXPECT_FALSE(r.from_slot) << "the compiled version set it";
+  EXPECT_TRUE(r.slot_found);
+  EXPECT_EQ(4u, r.slot_max);
+  EXPECT_EQ(7u, floorOf(p));
+}
+
+TEST(FloorRecover, WithNoVerifyingSlotTheCompiledVersionIsWrittenAndSaysSo) {
+  RamPage p;
+  memset(p.b.data(), 0x5A, 64);   // another firmware's data over the page
+  FloorRecovery r;
+  ASSERT_EQ(FLOOR_RECOVERED, floorPageRecover(p, 3, &r));
+  EXPECT_EQ(3u, r.floor);
+  EXPECT_FALSE(r.from_slot);
+  EXPECT_FALSE(r.slot_found) << "the floor the page held is unknown: possibly a downgrade";
+  EXPECT_EQ(4u, r.torn_slots);
+  EXPECT_EQ(3u, floorOf(p));
+}
+
+TEST(FloorRecover, ATornHoldOrReleaseIsRecoveredAndTheHoldDropped) {
+  for (uint32_t magic : {HOLD_MAGIC, RELEASE_MAGIC}) {
+    RamPage p;
+    Self a;
+    ASSERT_TRUE(floorPageRaise(p, 9));
+    ASSERT_TRUE(floorPageHold(p, a));
+    if (magic == RELEASE_MAGIC) tearSlot(p, 2 * FLOOR_SLOT, RELEASE_MAGIC);   // a release cut short
+    else tearSlot(p, 1 * FLOOR_SLOT, HOLD_MAGIC);                            // the hold itself cut short
+    FloorRecovery r;
+    ASSERT_EQ(FLOOR_RECOVERED, floorPageRecover(p, 2, &r));
+    EXPECT_EQ(9u, r.floor);
+    EXPECT_TRUE(r.holds_dropped);
+    EXPECT_FALSE(heldFor(p, a));
+    EXPECT_EQ(9u, floorOf(p));
+  }
+}
+
+TEST(FloorRecover, AReleasedHoldIsNotReportedDropped) {
+  RamPage p;
+  Self a;
+  ASSERT_TRUE(floorPageRaise(p, 9));
+  ASSERT_TRUE(floorPageHold(p, a));
+  ASSERT_TRUE(floorPageRelease(p));
+  tearSlot(p, 3 * FLOOR_SLOT, FLOOR_MAGIC);
+  FloorRecovery r;
+  ASSERT_EQ(FLOOR_RECOVERED, floorPageRecover(p, 2, &r));
+  EXPECT_FALSE(r.holds_dropped);
+}
+
+TEST(FloorRecover, AFailedEraseOrWriteOrAStuckWriteIsAnIoError) {
+  {
+    RamPage p;
+    tearSlot(p, 0, FLOOR_MAGIC);
+    p.fail_erase = true;
+    FloorRecovery r;
+    EXPECT_EQ(FLOOR_RECOVER_IO, floorPageRecover(p, 3, &r));
+    uint32_t f;
+    EXPECT_FALSE(floorPageRead(p, &f)) << "left as the failure leaves it: still unreadable";
+  }
+  {
+    RamPage p;
+    tearSlot(p, 0, FLOOR_MAGIC);
+    p.fail_write = true;
+    FloorRecovery r;
+    EXPECT_EQ(FLOOR_RECOVER_IO, floorPageRecover(p, 3, &r));
+  }
+  {
+    RamPage p;
+    tearSlot(p, 0, FLOOR_MAGIC);
+    p.stuck = true;   // the write reports success and stores nothing: only the read-back catches it
+    FloorRecovery r;
+    EXPECT_EQ(FLOOR_RECOVER_IO, floorPageRecover(p, 3, &r));
+  }
+}
+
+TEST(FloorRecover, ACutAfterTheEraseEndsAtTheCompiledVersionAndNeedsNoRepeat) {
+  RamPage p;
+  putFloorSlot(p, 0, 12);
+  tearSlot(p, FLOOR_SLOT, FLOOR_MAGIC);
+  p.tear_after = 0;
+  p.fail_write = true;   // the erase happens, then the power goes before the slot is written
+  FloorRecovery r;
+  EXPECT_EQ(FLOOR_RECOVER_IO, floorPageRecover(p, 7, &r));
+  EXPECT_EQ(1, p.erases);
+  p.fail_write = false;
+  EXPECT_EQ(0u, floorOf(p)) << "an erased page: a floor of 0, readable";
+  ASSERT_TRUE(floorPageRaise(p, 7)) << "the next boot raises it to the compiled version";
+  EXPECT_EQ(7u, floorOf(p)) << "the compiled version, not the slot of 12 recovery found";
+  EXPECT_EQ(FLOOR_PAGE_READABLE, floorPageRecover(p, 7, &r)) << "nothing left to recover";
+}
+
 int main(int argc, char** argv) {
   ::testing::InitGoogleTest(&argc, argv);
   return RUN_ALL_TESTS();
