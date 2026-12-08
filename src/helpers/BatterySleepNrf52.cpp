@@ -28,11 +28,10 @@ extern uint32_t g_nrf52_reset_reason;   // NRF52Board.cpp: RESETREAS, read befor
 static BatterySleep::State g_state __attribute__((section(".noinit"), aligned(32)));
 #ifdef MECON_BATTERY_TEST_OFFSET
 static uint32_t g_offset_word __attribute__((section(".noinit"), aligned(32)));   // offset low, complement high
-static uint32_t g_bench_word __attribute__((section(".noinit"), aligned(32)));    // 1 = enter SYSTEMOFF, complement high
+static uint32_t g_bench_word __attribute__((section(".noinit"), aligned(32)));    // bit 0 SYSTEMOFF, bit 1 arm; complement high
 #endif
 
 static const char* g_refusal = "timer-failed";
-static uint16_t g_wake_mv = 0;
 
 static uint32_t ramPowerMask(uint8_t section) { return (POWER_RAM_POWER_S0RETENTION_Msk << section); }
 
@@ -100,10 +99,12 @@ static bool armComparator(uint8_t k) {
 #endif
 
 #ifdef MECON_BATTERY_TEST_OFFSET
-static bool benchSystemOff() {
+static uint16_t benchBits() {
   const uint16_t lo = (uint16_t)(g_bench_word & 0xFFFF), hi = (uint16_t)(g_bench_word >> 16);
-  return (uint16_t)~lo == hi && lo == 1;
+  return (uint16_t)~lo == hi && lo <= 3 ? lo : 0;   // a power-on's random RAM reads as nothing set
 }
+static void benchBitsSet(uint16_t lo) { g_bench_word = ((uint32_t)(uint16_t)~lo << 16) | lo; }
+static bool benchSystemOff() { return (benchBits() & 1) != 0; }
 #endif
 
 namespace BatterySleep {
@@ -116,14 +117,6 @@ uint16_t readMv() { return offsetReading(board.getBattMilliVolts()); }
 void restoreAdc(uint16_t) {}
 void early() {}
 const char* sleepRefusal() { return g_refusal; }
-const char* wakeMethod() {
-#ifdef BATTERY_SLEEP_LPCOMP_AIN
-  return "lpcomp";
-#else
-  return "vbus";
-#endif
-}
-uint16_t wakeThresholdMv() { return g_wake_mv; }
 
 bool deepSleep(uint32_t secs, bool peripherals_up) {
   (void)secs;   // SYSTEMOFF has no timer
@@ -144,7 +137,6 @@ bool deepSleep(uint32_t secs, bool peripherals_up) {
     return false;
   }
   if (!armComparator(r.k)) return false;
-  g_wake_mv = r.battery_mv;
   Serial.printf("guard: SYSTEMOFF, wake at %u mV (lpcomp %u/16 of VDD %u mV, recovery %u mV)\r\n",
                 (unsigned)r.battery_mv, (unsigned)r.k, (unsigned)vdd, (unsigned)recoverMv(g_state));
 #else
@@ -226,10 +218,9 @@ void testOffsetCommit() {
   g_offset_word = ((uint32_t)(uint16_t)~lo << 16) | lo;
 }
 bool testSystemOff() { return benchSystemOff(); }
-void testSystemOffSet(bool on) {
-  const uint16_t lo = on ? 1 : 0;
-  g_bench_word = ((uint32_t)(uint16_t)~lo << 16) | lo;
-}
+void testSystemOffSet(bool on) { benchBitsSet((uint16_t)((benchBits() & ~1u) | (on ? 1u : 0u))); }
+bool testArm() { return (benchBits() & 2) != 0; }
+void testArmSet(bool on) { benchBitsSet((uint16_t)((benchBits() & ~2u) | (on ? 2u : 0u))); }
 #endif
 
 }  // namespace BatterySleep

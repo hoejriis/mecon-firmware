@@ -710,3 +710,22 @@ TEST(Nrf52, ExternalPowerFromWhatTheBoardSenses) {
   EXPECT_FALSE(externalPower(false, true, false, true)) << "a reading the board does not sense counts for nothing";
   EXPECT_FALSE(externalPower(false, false, false, false)) << "the Heltecs sense neither";
 }
+
+TEST(BenchArm, ArmsTheGuardInRamWithTheStoredSettingOffAndDisarmingTurnsItOff) {
+  Feed f;   // the stored setting stays off throughout
+  Controller c;
+  State s;
+  clear(s);
+  EXPECT_EQ(windowTick(f, c, s, 3300), 0u);
+  EXPECT_EQ(eff(c), "off");
+  c.benchArm(true);
+  for (int i = 0; i < 2; i++) EXPECT_EQ(windowTick(f, c, s, 3300), 0u);
+  EXPECT_EQ(windowTick(f, c, s, 3300), 900u) << "armed in RAM: three critical windows, then the sleep";
+  EXPECT_EQ(f.b.settings().enabled, 0) << "the stored setting is not touched";
+  EXPECT_TRUE(valid(s));
+  EXPECT_EQ(s.enabled, 1) << "the block is kept, so a wake decides as an armed guard";
+  c.benchArm(false);
+  EXPECT_EQ(windowTick(f, c, s, 3300), 0u);
+  EXPECT_EQ(eff(c), "off");
+  EXPECT_FALSE(valid(s)) << "disarmed with the setting off: the block is cleared, as turning the guard off does";
+}

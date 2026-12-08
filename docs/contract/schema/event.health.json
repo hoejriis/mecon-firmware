@@ -25,7 +25,7 @@
                                      "failed_recoveries": {"type": ["integer", "null"], "minimum": 0, "maximum": 20},
                                      "sleeps": {"type": ["integer", "null"], "minimum": 0, "maximum": 65535},
                                      "interval_s": {"type": ["integer", "null"], "minimum": 300, "maximum": 3600},
-                                     "recover_mv": {"type": ["integer", "null"], "minimum": 0}, "wake_method": {"type": "string", "enum": ["timer", "lpcomp", "vbus"], "description": "What wakes the protective sleep: timer (Heltec V3, V4), lpcomp (the Wio Tracker L1: the battery comparator, USB power, the button or reset) or vbus (the T1000-E: USB power, the button or reset). Since v0.4.1."}, "wake_threshold_mv": {"type": ["integer", "null"], "minimum": 0, "description": "lpcomp only: the battery voltage the last armed comparator threshold stood for; null before the first and on the other methods."},
+                                     "recover_mv": {"type": ["integer", "null"], "minimum": 0},
                                      "test_offset_mv": {"type": "integer", "minimum": 0, "maximum": 2000, "description": "A bench build only: the offset the guard takes off each reading."}}},
     "contacts": {"type": "object", "description": "Absent on a role with no contact list.", "required": ["count", "capacity"],
                  "properties": {"count": {"type": "integer", "minimum": 0}, "capacity": {"type": "integer", "minimum": 0}}}
