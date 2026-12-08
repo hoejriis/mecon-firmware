@@ -190,6 +190,8 @@ public:
   uint32_t produced() const { return streamsProduced(); }
   void attachScreen(DisplayDriver* d) { _screen.attach(d); }   // the screen stream, on a board whose display can be read
   uint8_t postureNow() const { return _host.posture(_host.user); }
+  // The caller's audit identity (Posture::CALLER_*), as cli.run names it: the console, or the broker session.
+  uint8_t auditCaller() const;
   ResetHost resetHost();
   NetProfileHost netHost() { return netProfileHost(cliRun, this, Cli::principalOf(_ctx) == Cli::P_CABLE); }
   void rebootSoon() { _reboot_at = millis() + (_on_lora ? LORA_REBOOT_MS : 1500); }

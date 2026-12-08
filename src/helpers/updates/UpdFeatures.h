@@ -17,3 +17,10 @@
 #ifdef UPD_LORA
 #define UPD_LORA_DEFLATE_CAPABILITY "update.lora.deflate"
 #endif
+
+// UPD_FLOOR_RECOVER: update.floor.recover (docs/contract/UPDATES.md section 4), the signed recovery of a floor store that
+// cannot be read. Carried by the builds whose store can tear: the nRF52 builds with a floor page (MECON_FLOOR_PAGE), and the
+// simulator, whose floor file stands in for it. Elsewhere the operation does not exist (unknown-op).
+#if !defined(UPD_FLOOR_RECOVER) && (defined(SIM_FREE_HEAP) || (defined(NRF52_PLATFORM) && defined(MECON_FLOOR_PAGE)))
+#define UPD_FLOOR_RECOVER 1
+#endif

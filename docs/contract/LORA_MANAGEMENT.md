@@ -42,7 +42,7 @@ Every role carries both paths. A Repeater or Room server holds a single manageme
   same signed request would be allowed over MQTT, USB or BLE, with the same class, the same per-line check for an
   operation that maps to a CLI line, and the same audit of a refusal.
 - **Opt in, per operation.** One list names what goes point to point and a shorter one what goes on the channel
-  ([managed operations](OPERATIONS.md) section 5.4). A new operation stays off LoRa until someone adds it. The four update operations of [LoRa updates](LORA_UPDATES.md) (`update.manifest`, `update.manifest.part`, `update.offer`, `update.status`) are on the point-to-point list in builds that have that path, and never on the channel's. An operation
+  ([managed operations](OPERATIONS.md) section 5.4). A new operation stays off LoRa until someone adds it. The four update operations of [LoRa updates](LORA_UPDATES.md) (`update.manifest`, `update.manifest.part`, `update.offer`, `update.status`) are on the point-to-point list in builds that have that path, and never on the channel's. So is `update.floor.recover` (on main, not yet in a release; [UPDATES](UPDATES.md) section 5), a signed request like the offer, in the builds that carry both it and that path: the simulated boards today, since no nRF52 build has the LoRa update path. An operation
   not listed for a path answers `unknown-op` there, and `hello` on that link leaves it out. `update.lora.deflate`, which
   names what a build takes rather than an operation ([LoRa updates](LORA_UPDATES.md) section 6), is listed on every link.
 - **Never over LoRa:** a write-only setting such as a password, refused by key (`not-over-lora`), and every `secret`-class operation, on either path, since key material never goes on the air,

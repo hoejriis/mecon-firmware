@@ -13,6 +13,7 @@
 #endif
 #include "helpers/MeconVersion.h"
 #include "helpers/MemStats.h"
+#include "helpers/AuditLog.h"
 #include "helpers/BootTrace.h"
 #include "helpers/cli/CliPolicy.h"
 #include "helpers/deployment/DepAuthority.h"
@@ -662,6 +663,41 @@ Status UpdateService::opOffer(OpContext& c, uint32_t now_ms) {
   memset(tok, 0, sizeof(tok));
   return ST_OK;
 }
+
+#ifdef UPD_FLOOR_RECOVER
+// ---- update.floor.recover
+
+Status UpdateService::opFloorRecover(OpContext& c, uint8_t audit_caller) {
+  // Only a member's signature, whatever the transport: an enrolled device has refused an unsigned request before the
+  // operation (unauthenticated); a standalone one answers here, as cli.run does. A signed request needs a record, so a
+  // standalone device cannot recover at all.
+  if (!(_host.signed_now && _host.signed_now(_host.user))) { c.error = "signature-required"; return ST_REFUSED; }
+  // The one-job rule: it changes state, so not while another job is open.
+  static char g_open_error[16 + Job::ID_CAP];
+  JobTable* t = table();
+  const Job* open = t ? t->openJob() : nullptr;
+  if (open) {
+    snprintf(g_open_error, sizeof(g_open_error), "job-open:%s", open->id);
+    c.error = g_open_error;
+    return ST_BUSY;
+  }
+  FloorRecovery r;
+  const FloorRecoverOutcome o = floorRecover(MECON_SECURITY_VERSION, &r);
+  if (o == FLOOR_PAGE_READABLE) { c.error = "floor-page-readable"; return ST_INVALID; }   // nothing written
+  if (o != FLOOR_RECOVERED) { c.error = "io-error"; return ST_FAILED; }
+  // One entry in the audit ring: the caller, the new floor and where it came from. No slot bytes.
+  uint32_t ts = 0;
+  if (!_host.clock || !_host.clock(_host.user, &ts)) ts = 0;
+  Posture::audit().add(ts, Posture::EV_FLOOR_RECOVER, audit_caller, Posture::floorRecoverWhat(r.floor, r.from_slot));
+  JsonWriter& w = *c.out;
+  w.key("floor"); w.unum(r.floor);
+  w.key("source"); w.str(r.from_slot ? "slot" : "compiled");
+  w.key("slot_max"); if (r.slot_found) w.unum(r.slot_max); else w.null();
+  w.key("holds_dropped"); w.boolean(r.holds_dropped);
+  w.key("torn_slots"); w.unum(r.torn_slots);
+  return ST_OK;
+}
+#endif
 
 // ---- update.chunk
 

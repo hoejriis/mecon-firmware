@@ -343,7 +343,11 @@ inline bool loraOpAllowed(const char* op) {
                                     "region.remove", "region.flood", "region.home", "region.default", "report.list", "report.ack"};
   for (const char* o : OPS) if (strcmp(o, op) == 0) return true;
 #if defined(UPD_LORA)
-  static const char* const UPD[] = {"update.manifest", "update.manifest.part", "update.offer", "update.status"};
+  static const char* const UPD[] = {"update.manifest", "update.manifest.part", "update.offer", "update.status"
+#ifdef UPD_FLOOR_RECOVER
+                                    , "update.floor.recover"   // a signed request, as the offer is; never on the channel
+#endif
+                                    };
   for (const char* o : UPD) if (strcmp(o, op) == 0) return true;
 #endif
   return false;
