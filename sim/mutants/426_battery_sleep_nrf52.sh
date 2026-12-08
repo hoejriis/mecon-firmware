@@ -32,4 +32,6 @@ mutate external_pin_ignored src/helpers/BatterySleep.h '  return (senses_usb && 
 # a reading the board does not sense trusted
 mutate external_unsensed_trusted src/helpers/BatterySleep.h '  return (senses_usb && usb) || (senses_pin && pin);' '  return usb || pin;' $U
 # Not run here: the comparator-disagree refusal itself (armComparator in BatterySleepNrf52.cpp reads LPCOMP's RESULT
-# register) runs only on the nRF52 hardware; its board row (the `lpcomp-above` refusal seen on the console) covers it.
+# register) runs only on nRF52 hardware, and only on a real disagreement between the comparator and the ADC: a bench
+# offset puts the threshold above the real cell, so it cannot be staged there. What it feeds (the reason a refused sleep
+# reports) is covered by refusal_reason_lost.
