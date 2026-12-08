@@ -74,6 +74,9 @@ bool trialPending() { return Upd::runningState() == Upd::RS_PENDING; }
 uint16_t readMv() { return offsetReading(board.getBattMilliVolts()); }
 void restoreAdc(uint16_t) {}
 void early() {}
+const char* sleepRefusal() { return "timer-failed"; }   // the timer is the only wake that can fail to arm
+const char* wakeMethod() { return "timer"; }
+uint16_t wakeThresholdMv() { return 0; }
 
 bool deepSleep(uint32_t secs, bool) {
   if (!secs || access(path(".timerfail").c_str(), F_OK) == 0) return false;

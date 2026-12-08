@@ -60,9 +60,12 @@ enum Phase : uint8_t { PH_NONE = 0, PH_ASLEEP = 1, PH_PROBATION = 2 };
 // Why the device last went to sleep.
 enum Entry : uint8_t { E_NONE = 0, E_CRITICAL, E_EMERGENCY, E_BROWNOUT };
 // Why it last came back, or did not go.
-enum Recovery : uint8_t { V_NONE = 0, V_VOLTAGE, V_BUTTON, V_SENSOR_INVALID, V_TIMER_FAILED, V_RESET, V_STATE_LOST };
-// What started this boot.
-enum Wake : uint8_t { W_OTHER = 0, W_TIMER, W_BUTTON, W_BROWNOUT };
+enum Recovery : uint8_t { V_NONE = 0, V_VOLTAGE, V_BUTTON, V_SENSOR_INVALID, V_TIMER_FAILED, V_RESET, V_STATE_LOST,
+                          V_EXTERNAL };
+// What started this boot. W_TIMER is the ESP32's timer wake. The nRF52 boards (BatterySleepNrf52.h) have no timer in
+// their sleep: W_COMPARATOR is their comparator wake (the cell rose past the threshold armed for it), checked as a timer
+// wake is, and W_EXTERNAL their USB VBUS wake.
+enum Wake : uint8_t { W_OTHER = 0, W_TIMER, W_BUTTON, W_BROWNOUT, W_COMPARATOR, W_EXTERNAL };
 
 inline const char* entryName(uint8_t e) {
   switch (e) {
@@ -80,6 +83,7 @@ inline const char* recoveryName(uint8_t v) {
     case V_TIMER_FAILED: return "timer-failed";
     case V_RESET: return "reset";
     case V_STATE_LOST: return "state-lost";
+    case V_EXTERNAL: return "external-power";
     default: return nullptr;
   }
 }
@@ -197,7 +201,13 @@ inline Boot boot(State& s, Wake w, bool trial_pending, const Io& io) {
       seal(s);
       return {O_CONTINUE, V_BUTTON};
     }
-    if (w != W_TIMER) {    // reset by hand, or a crash: a normal boot, the loop decides again
+    if (w == W_EXTERNAL) { // power plugged in: the device runs from it, and the loop sees it
+      s.phase = PH_NONE;
+      s.recovery = V_EXTERNAL;
+      seal(s);
+      return {O_CONTINUE, V_NONE};
+    }
+    if (w != W_TIMER && w != W_COMPARATOR) {   // reset by hand, or a crash: a normal boot, the loop decides again
       s.phase = PH_NONE;
       s.recovery = V_RESET;
       seal(s);
@@ -216,6 +226,11 @@ inline Boot boot(State& s, Wake w, bool trial_pending, const Io& io) {
       if (m < want) {      // still low: back to sleep, nothing else started and nothing written
         const State before = s;
         s.sleeps++;
+        if (w == W_COMPARATOR) {   // the comparator saw the cell above its threshold, the bursts did not: one rebound
+          const uint32_t b = (uint32_t)s.bump_mv + RELAPSE_BUMP_MV;   // the next threshold one step higher, capped,
+          s.bump_mv = (uint16_t)(b > BUMP_MAX_MV ? BUMP_MAX_MV : b);  // so a rebound cannot wake it in a loop
+          if (s.failed < FAIL_CAP) s.failed++;
+        }
         seal(s);
         return {sleepOrStay(s, before, io) ? O_SLEPT : O_CONTINUE, V_NONE};
       }
@@ -271,15 +286,19 @@ public:
     return s.interval_s;
   }
 
-  // The timer could not be armed: nothing slept. The block goes back as it was, and the next window tries again.
-  void sleepFailed(State& s) {
+  // The wake could not be armed: nothing slept. The block goes back as it was, and the next window tries again. `why`
+  // is what effective() reports: timer-failed (the ESP32's timer), or on the nRF52 boards lpcomp-above (the comparator
+  // already reads above its threshold: it and the ADC disagree), vdd-invalid or no-threshold (it cannot be armed) and,
+  // in a bench build, bench-dry.
+  void sleepFailed(State& s, const char* why = "timer-failed") {
     s = _before;
     s.recovery = V_TIMER_FAILED;
     seal(s);
     _timer_failed = true;
     _failed_at = _seen;
     _eff = BLOCKED;
-    _why = "timer-failed";
+    _why = why;
+    _fail_why = why;
   }
 
   // "off", "armed", "confirming", "probation" or "blocked:<reason>" (lease, level-unknown, external-power,
@@ -320,7 +339,7 @@ private:
     if (lv != BatteryLevel::CRITICAL) { _eff = s.phase == PH_PROBATION ? PROBATION : ARMED; return false; }
     const bool emergency = bl.valid() && (uint32_t)bl.lastMean() + EMERGENCY_BELOW_MV < c.critical_mv;
     if (_crit < CONFIRM_WINDOWS && !emergency) { _eff = CONFIRMING; return false; }
-    if (_timer_failed && _failed_at == _seen) { _why = "timer-failed"; return false; }   // once per window
+    if (_timer_failed && _failed_at == _seen) { _why = _fail_why; return false; }   // once per window
     const char* r = busy ? busy(user, emergency) : nullptr;
     if (r) { _why = r; return false; }
     _emergency = emergency;
@@ -352,6 +371,7 @@ private:
   State _before = {};
   uint32_t _begin = 0;
   const char* _why = nullptr;
+  const char* _fail_why = "timer-failed";
   uint16_t _seen = 0;
   uint16_t _failed_at = 0;
   uint8_t _crit = 0;
@@ -359,6 +379,20 @@ private:
   uint8_t _eff = OFF;
   bool _begun = false, _lease = false, _timer_failed = false, _emergency = false;
 };
+
+// Whether the device runs from external power, from what the board can sense: USB power where it senses that (the Wio
+// Tracker L1), or its external-power pin (the T1000-E). A board that senses neither (the Heltecs) never says so, and a
+// voltage is never taken for it. On the nRF52 boards this matters twice: external power holds the sleep off, and a
+// sleep entered on it would wait for a VBUS edge that does not come until the cable is pulled and put back.
+inline bool externalPower(bool senses_usb, bool usb, bool senses_pin, bool pin) {
+  return (senses_usb && usb) || (senses_pin && pin);
+}
+
+// The platform's report of its wake (BatterySleepEsp32.cpp, BatterySleepNrf52.cpp, the simulated board), for the health
+// stream: what wakes the sleep on this board (timer, lpcomp or vbus), and the battery voltage the last armed comparator
+// threshold stood for (0: none).
+const char* wakeMethod();
+uint16_t wakeThresholdMv();
 
 // The one controller of this firmware.
 inline Controller& controller() {

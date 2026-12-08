@@ -1,10 +1,12 @@
 #pragma once
 // The protective sleep on a board: the boot guard, the loop's part and the bench offset (BatterySleep.h has the policy).
-// Built where BATTERY_SLEEP_BOARD and the device interface are: the Heltec V3 and V4 Companion and Repeater, and the
-// simulated board. The platform part is src/helpers/BatterySleepEsp32.cpp and variants/sim/sim_battery.cpp.
+// Built where BATTERY_SLEEP_BOARD and the device interface are: the Heltec V3 and V4, the Wio Tracker L1 and the T1000-E
+// Companion and Repeater, and the simulated board. The platform part is src/helpers/BatterySleepEsp32.cpp,
+// src/helpers/BatterySleepNrf52.cpp and variants/sim/sim_battery.cpp.
 #include <Arduino.h>
 #include <MeshCore.h>
 #include "BatterySleep.h"
+#include "AuditLog.h"
 
 #if defined(BATTERY_SLEEP_BOARD) && defined(ENABLE_MECON_IFACE)
 #define BATTERY_SLEEP 1
@@ -22,6 +24,7 @@ void restoreAdc(uint16_t x1000);    // the ADC factor the block carries, before 
 // Sleep for secs. Arms the timer first: false when it cannot, and then nothing has been turned off and the device
 // keeps running. Otherwise it never returns. peripherals_up: the display, the radio and the GPS have started.
 bool deepSleep(uint32_t secs, bool peripherals_up);
+const char* sleepRefusal();         // why the last deepSleep() returned false (BatterySleep::Controller::sleepFailed)
 void early();                       // first thing in setup(): let go of the pads a protective sleep held
 
 // The bench test offset (MECON_BATTERY_TEST_OFFSET, never in a release build): mV taken off each reading the guard
@@ -29,7 +32,19 @@ void early();                       // first thing in setup(): let go of the pad
 #ifdef MECON_BATTERY_TEST_OFFSET
 int16_t& testOffset();
 void testOffsetCommit();
+#ifdef NRF52_PLATFORM
+// Whether a protective sleep really enters SYSTEMOFF (`battery test systemoff 1`). Off by default: a bench build logs
+// the threshold it would arm and stays up (`blocked:bench-dry`), because a board in SYSTEMOFF has left the USB bus and
+// only a hand (USB re-plugged, the button, reset) brings it back. Kept in retained RAM.
+bool testSystemOff();
+void testSystemOffSet(bool on);
 #endif
+#endif
+
+// Whether the device runs from external power, as far as the board can tell: USB power where it senses that, or its
+// external-power pin (the T1000-E). A board that senses neither never says so, and a voltage is never taken for it. In a
+// bench build with an offset set, an nRF52 board on its USB cable is taken as on battery, or the offset could never
+// put it to sleep there (its sleep is SYSTEMOFF, which the cable's VBUS does not hold off). Defined below.
 
 inline uint16_t offsetReading(uint16_t mv) {
 #ifdef MECON_BATTERY_TEST_OFFSET
@@ -56,6 +71,15 @@ inline uint8_t& bootNote() {
   return n;
 }
 
+inline bool externalSensed(mesh::MainBoard* b) {
+  if (!b) return false;
+#if defined(MECON_BATTERY_TEST_OFFSET) && defined(NRF52_PLATFORM)
+  if (testOffset() > 0) return false;
+#endif
+  const bool su = b->hasUsbPowerDetect(), sp = b->hasPowerDetect();
+  return externalPower(su, su && b->isUsbPowered(), sp, sp && b->isExternalPowered());
+}
+
 #ifdef BATTERY_SLEEP
 // Whether RTC memory holds a guard block, valid or damaged: false with the guard off and after a power-on.
 inline bool holdsBlock() { return rtc().magic == MAGIC; }
@@ -79,18 +103,28 @@ inline void bootGuard() {
 
 // The loop's part, after the level tracker's reading. busy: BusyGate::reason over the role's jobs and update service.
 // before: called once the guard decided to sleep and before the timer is armed (the Companion saves dirty contacts).
+// ts: the clock, for the audit entry a refused sleep writes.
 inline void loopTick(uint32_t now, const BatteryLevel& bl, mesh::MainBoard* b, Controller::BusyFn busy, void* user,
-                     void (*before)(void*)) {
+                     void (*before)(void*), uint32_t ts = 0) {
+  static const char* audited = nullptr;   // one audit entry per run of the same refusal, not one per window
+  if (bl.level() != BatteryLevel::CRITICAL) audited = nullptr;   // the episode is over
   State& s = rtc();
   const State was = s;
-  const bool external = b && b->hasUsbPowerDetect() && b->isUsbPowered();
+  const bool external = externalSensed(b);
   const float adc = b ? b->getAdcMultiplier() : 0.0f;
   const uint16_t adc_x1000 = adc > 0.0f && adc < 60.0f ? (uint16_t)(adc * 1000.0f + 0.5f) : 0;
   const uint32_t secs = controller().tick(now, s, bl, external, adc_x1000, busy, user, bootNote());
   if (secs) {
     rtcCommit();
     if (before) before(user);
-    if (!deepSleep(secs, true)) controller().sleepFailed(s);
+    if (!deepSleep(secs, true)) {
+      const char* why = sleepRefusal();
+      controller().sleepFailed(s, why);
+      // A device the guard wanted asleep and could not put there: it is critical and up, so a manager sees it in the
+      // audit log (`refused system guard-sleep`) as well as in the health stream's `effective`.
+      if (why != audited) Posture::audit().add(ts, Posture::EV_REFUSED, Posture::CALLER_SYSTEM, Posture::W_GUARD_SLEEP);
+      audited = why;
+    }
   }
   if (memcmp(&was, &s, sizeof(s)) != 0) rtcCommit();
 }
@@ -100,6 +134,22 @@ inline void loopTick(uint32_t now, const BatteryLevel& bl, mesh::MainBoard* b, C
 // "battery test offset" (reads it) and "battery test offset <0-2000>" (sets it). The role calls this for its USB
 // cable's lines only. False when the line is not this one.
 inline bool testLine(const char* cmd, char* reply, size_t cap) {
+#ifdef NRF52_PLATFORM
+  static const char Q[] = "battery test systemoff";
+  const size_t q = sizeof(Q) - 1;
+  if (memcmp(cmd, Q, q) == 0 && (cmd[q] == 0 || cmd[q] == ' ')) {
+    if (!cmd[q]) {
+      snprintf(reply, cap, "> %d", testSystemOff() ? 1 : 0);
+    } else if ((cmd[q + 1] == '0' || cmd[q + 1] == '1') && !cmd[q + 2]) {
+      testSystemOffSet(cmd[q + 1] == '1');
+      snprintf(reply, cap, "OK - battery test systemoff %c (bench build: 1 enters SYSTEMOFF, 0 stops before it)",
+               cmd[q + 1]);
+    } else {
+      snprintf(reply, cap, "Err - battery test systemoff 0 or 1");
+    }
+    return true;
+  }
+#endif
   static const char P[] = "battery test offset";
   const size_t n = sizeof(P) - 1;
   if (memcmp(cmd, P, n) != 0 || (cmd[n] != 0 && cmd[n] != ' ')) return false;
