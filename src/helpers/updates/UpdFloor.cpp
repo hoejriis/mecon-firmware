@@ -39,6 +39,19 @@ bool floorRaise(uint32_t v) {
   return floorRead(&cur) && cur >= v;
 }
 
+// The file holds one number and no slots, so nothing in an unreadable one verifies: the compiled version is written, and
+// the file's content counts as one torn slot.
+FloorRecoverOutcome floorRecover(uint32_t compiled, FloorRecovery* r) {
+  *r = FloorRecovery{compiled, false, false, 0, false, 1};
+  uint32_t cur;
+  if (floorRead(&cur)) { r->torn_slots = 0; return FLOOR_PAGE_READABLE; }
+  FILE* f = fopen(floorPath().c_str(), "wb");
+  if (!f) return FLOOR_RECOVER_IO;
+  const bool wrote = fprintf(f, "%lu\n", (unsigned long)compiled) > 0;
+  if (fclose(f) != 0 || !wrote) return FLOOR_RECOVER_IO;
+  return floorRead(&cur) && cur >= compiled ? FLOOR_RECOVERED : FLOOR_RECOVER_IO;   // read back
+}
+
 }  // namespace Upd
 
 #elif defined(ESP_PLATFORM)
@@ -136,6 +149,12 @@ bool floorRaise(uint32_t v) {
   if (!pageUsable()) return false;
   NrfFloorPage p;
   return floorPageRaise(p, v);
+}
+
+FloorRecoverOutcome floorRecover(uint32_t compiled, FloorRecovery* r) {
+  if (!pageUsable()) { *r = FloorRecovery{0, false, false, 0, false, 0}; return FLOOR_RECOVER_IO; }   // no store to write
+  NrfFloorPage p;
+  return floorPageRecover(p, compiled, r);
 }
 
 }  // namespace Upd
