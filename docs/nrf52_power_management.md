@@ -58,6 +58,7 @@ Shutdown reason codes (stored in GPREGRET2):
 
 Notes:
 - "Implemented" reflects Phase 1 (boot lockout + shutdown reason capture).
+- This firmware's battery guard (docs/contract/OPERATIONS.md, `battery.guard`) has its own protective sleep on the Wio Tracker L1 and the T1000-E, separate from this module, which neither board enables: SYSTEMOFF with GPREGRET2 set to `0x4C` (Low Voltage), woken by VBUS, the user button and reset, and on the Wio by LPCOMP on AIN7 at a threshold chosen from VDD at the moment of the sleep (src/helpers/BatterySleepNrf52.cpp).
 - User power-off on Heltec T114 does not enable LPCOMP wake.
 - VBUS detection is used to skip boot lockout on external power, and VBUS wake is configured alongside LPCOMP when supported hardware exposes VBUS to the nRF52.
 

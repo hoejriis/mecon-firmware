@@ -346,6 +346,11 @@ inline void writeSleepState(JsonWriter& w, const BatteryLevel& bl) {
   w.key("sleeps"); if (s) w.unum(s->sleeps); else w.null();
   w.key("interval_s"); if (s) w.unum(s->interval_s); else w.null();
   w.key("recover_mv"); if (s) w.unum(BatterySleep::recoverMv(*s)); else w.null();
+  // What wakes the sleep (timer, lpcomp or vbus), and on a comparator board the battery voltage the last armed threshold
+  // stood for (null before the first).
+  w.key("wake_method"); w.str(BatterySleep::wakeMethod());
+  const uint16_t wt = BatterySleep::wakeThresholdMv();
+  w.key("wake_threshold_mv"); if (wt) w.unum(wt); else w.null();
 #ifdef MECON_BATTERY_TEST_OFFSET
   w.key("test_offset_mv"); w.unum((uint32_t)BatterySleep::testOffset());   // a bench build only
 #endif

@@ -38,6 +38,9 @@ Wake wakeCause() {
 }
 
 bool trialPending() { return Upd::runningState() == Upd::RS_PENDING; }
+const char* sleepRefusal() { return "timer-failed"; }   // the timer is the only wake that can fail to arm
+const char* wakeMethod() { return "timer"; }
+uint16_t wakeThresholdMv() { return 0; }
 uint16_t readMv() { return offsetReading(board.getBattMilliVolts()); }
 void restoreAdc(uint16_t x1000) {
   if (x1000) board.setAdcMultiplier(x1000 / 1000.0f);
