@@ -38,6 +38,7 @@ const char* MqttCore::failName(MqttFail f) {
     case MqttFail::Posture: return "posture";
     case MqttFail::Plain: return "plain";
     case MqttFail::Ws: return "ws";
+    case MqttFail::Address: return "address";
   }
   return "?";
 }
@@ -130,6 +131,14 @@ bool MqttCore::profileCooling(uint8_t i, uint32_t now) {
   return p.cooling;
 }
 
+bool MqttCore::privateAddress(uint32_t addr) {
+  return (addr >> 24) == 10 || (addr >> 20) == 0xAC1 || (addr >> 16) == 0xC0A8;   // 10/8, 172.16/12, 192.168/16
+}
+
+bool MqttCore::lanAddress(uint32_t addr) const {
+  return privateAddress(addr) || (_loopback_lan && (addr >> 24) == 127);
+}
+
 bool MqttCore::candCooling(Cand& c, uint32_t now) {
   if (c.cooling && reached(now, c.cool_until)) c.cooling = false;
   return c.cooling;
@@ -149,9 +158,15 @@ int MqttCore::findCand(uint8_t prof, uint32_t addr, uint16_t port) const {
 
 int MqttCore::freeCandSlot() const {
   for (uint8_t k = 0; k < MAX_CANDS; k++) if (!_c[k].used) return k;
-  // Full: make room by dropping a candidate that is not (yet) visible, never the one in use.
-  for (uint8_t k = 0; k < MAX_CANDS; k++) if (!_c[k].vis && k != _cur_cand) return k;
-  return -1;
+  // Full: make room by dropping a candidate that is not (yet) visible, never the one in use. A refused candidate that
+  // is away (remembered only for its cool-down) goes before one that answers in the browse in progress.
+  int k_new = -1;
+  for (uint8_t k = 0; k < MAX_CANDS; k++) {
+    if (_c[k].vis || k == _cur_cand) continue;
+    if (!_c[k].seen_now) return k;
+    if (k_new < 0) k_new = k;
+  }
+  return k_new;
 }
 
 void MqttCore::dropCands(uint8_t prof) {
@@ -301,6 +316,11 @@ void MqttCore::browseObserve(uint32_t addr, uint16_t port, bool secure, const ch
     const MqttProfile& q = _profiles->p[i];
     if (q.kind != MqttProfile::Discovery || !_profiles->configured(i)) continue;
     if (strcmp(q.site, site) != 0) continue;
+    if (!lanAddress(addr)) {
+      // Not an IPv4 private address: not a broker on this LAN. Ignored, with the reason as the profile's last failure.
+      if (_cur != i) _p[i].fail = MqttFail::Address;
+      continue;
+    }
     if (!secure) {
       // A broker that offers plain MQTT is never used for a discovery profile.
       if (_cur != i) _p[i].fail = MqttFail::Plain;
@@ -330,15 +350,15 @@ void MqttCore::browseDone(uint32_t now) {
     if (c.seen_now) {
       if (!c.vis) { c.vis = true; c.vis_since = now; }
     } else {
-      const bool in_use = _state == MqttState::Connected && _cur_cand == k;
-      c.used = false;   // gone from the network: forget it, and its cooldown with it
-      if (in_use) {
-        // The responder this session rides on has left: fail over.
-        _p[_cur].fail = MqttFail::Lost;
-        _pending_disconnect = true;
-        _state = MqttState::Idle;
-        _cur = _cur_cand = NONE;
-      }
+      c.vis = false;   // missing from this browse: no longer a candidate for a new connect
+      // A session is never ended by its responder missing from a browse (mDNS is lossy): only a real drop ends it, and
+      // the slot stays while the session (or the attempt) uses it.
+      const bool in_use = (_state == MqttState::Connected || _state == MqttState::Connecting) && _cur_cand == k;
+      if (in_use) continue;
+      // A refused candidate is remembered while it is away, so it is still cooling down if it answers again and its
+      // next refusal escalates; until its cool-down has ended and cand_memory_ms after. freeCandSlot() gives it up first.
+      if (c.fails > 0 && !reached(now, c.cool_until + _t.cand_memory_ms)) continue;
+      c.used = false;   // gone from the network: forget it
     }
   }
 }

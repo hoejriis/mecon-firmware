@@ -8,21 +8,24 @@
 //    (local, then primary, then secondary, then a profile with no role), then the highest priority, then the lower
 //    profile number. A role is signed by the Deployment, so no local priority edit lifts a profile above it. A static profile is available unless it is cooling down; a discovery
 //    profile is available while a responder carrying its site ID is visible and not cooling down.
-//  * Failover: a failed connect (DNS, TCP, TLS, pinned certificate, credentials, timeout), a session that drops, a
-//    responder that vanishes from a browse, or a posture that forbids the profile ends the session and the next
-//    available profile is tried. A failed profile cools down (escalating, so a wrong password or a rogue broker is not
+//  * Failover: a failed connect (DNS, TCP, TLS, pinned certificate, credentials, timeout), a session that drops, or a
+//    posture that forbids the profile ends the session and the next available profile is tried. A responder that
+//    vanishes from a browse does not: mDNS is lossy, so only a real drop ends a session; the vanished responder is no
+//    longer a candidate for a new connect. A failed profile cools down (escalating, so a wrong password or a rogue broker is not
 //    retried every minute).
 //  * Return: a better profile replaces the current session only when the session is at least the hold-down old and
 //    the better profile is not cooling down; a discovery responder must also have been seen in every browse for the
 //    whole hold-down. At most one interruption per hold-down time.
 //  * Discovery: a responder is browsed only while the device is not on the best available profile. A responder that
-//    advertises plain MQTT is never a candidate for a discovery profile. A candidate that fails its certificate check
-//    cools down on its own, so a rogue broker does not shut out the real one that carries the same site ID.
+//    advertises plain MQTT is never a candidate for a discovery profile, nor is one whose address is not IPv4 private
+//    (10/8, 172.16/12, 192.168/16). A candidate that fails its certificate check cools down on its own, so a rogue
+//    broker does not shut out the real one that carries the same site ID, and a refused candidate that leaves the
+//    browse is remembered (bounded) so its cool-down still holds, and escalates, when it answers again.
 #include <stdint.h>
 #include "MqttProfiles.h"
 
 enum class MqttState : uint8_t { Off, NoLink, Idle, Connecting, Connected, Backoff };
-enum class MqttFail : uint8_t { None, Dns, Tcp, Tls, Pin, Auth, Timeout, Dropped, Lost, Posture, Plain, Ws };
+enum class MqttFail : uint8_t { None, Dns, Tcp, Tls, Pin, Auth, Timeout, Dropped, Lost, Posture, Plain, Ws, Address };
 
 struct MqttTiming {
   uint32_t rescan_ms = 60000;            // between browses while on a lower-priority profile (or with nothing up)
@@ -36,6 +39,9 @@ struct MqttTiming {
   uint32_t auth_cooldown_max_ms = 3600000;
   uint32_t pin_cooldown_ms = 300000;     // a certificate that does not match the anchor: doubling ...
   uint32_t pin_cooldown_max_ms = 3600000;
+  // A refused discovery candidate that leaves the browse is remembered until its cool-down has ended and this long
+  // after, so one that answers only now and then still escalates (at most MAX_CANDS candidates in all).
+  uint32_t cand_memory_ms = 3600000;
 };
 
 struct MqttAction {
@@ -66,6 +72,13 @@ public:
   // so the usual return-to-better rule moves a running session there once the hold-down allows).
   static constexpr uint8_t TIER_NONE = 3;
   void setTiers(const uint8_t* tiers, uint8_t n);
+  // A discovered broker must be on the LAN: an IPv4 private address (10/8, 172.16/12, 192.168/16). Link-local
+  // (169.254/16) and carrier-grade NAT (100.64/10) are not a LAN; anything else is refused too. A responder with
+  // another address is ignored and recorded as the profile's last failure, `address`.
+  static bool privateAddress(uint32_t addr);
+  // The simulator only: its brokers listen on loopback addresses (127/8), which are then taken as the LAN too. Kept
+  // across configure(). No real platform sets it.
+  void setLoopbackLan(bool on) { _loopback_lan = on; }
   uint8_t tier(uint8_t i) const { return i < MqttProfiles::COUNT ? _tier[i] : TIER_NONE; }
   void setLink(uint32_t now, bool up);      // the Wi-Fi link
   // A profile was edited. `credentials`: anything but the priority. Re-evaluates without a reboot.
@@ -110,7 +123,7 @@ private:
     uint8_t prof;
     uint32_t addr;
     uint16_t port;
-    bool vis;            // seen in the last browse
+    bool vis;            // seen in the last browse (and so a candidate for a new connect)
     bool seen_now;       // seen in the browse in progress
     uint32_t vis_since;  // when the current run of consecutive sightings began
     bool cooling;
@@ -135,6 +148,7 @@ private:
   bool _verified = false;
   bool _pending_disconnect = false;
   uint8_t _tier[MqttProfiles::COUNT];   // TIER_NONE until setTiers(); kept across configure(), which may come later
+  bool _loopback_lan = false;           // kept across configure(), like the tiers
   bool _browsing = false;
   uint32_t _browse_started = 0;
   uint32_t _next_browse = 0;
@@ -144,6 +158,7 @@ private:
   bool better(uint8_t a, uint8_t b) const;
   bool profileCooling(uint8_t i, uint32_t now);
   bool candCooling(Cand& c, uint32_t now);
+  bool lanAddress(uint32_t addr) const;
   uint8_t availability(uint8_t i, uint32_t now, bool upgrade);   // NONE, STATIC_OK or a candidate index
   uint8_t pick(uint32_t now, bool upgrade, uint8_t* cand_out);
   bool browseWanted(uint32_t now);
