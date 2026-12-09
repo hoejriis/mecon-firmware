@@ -11,24 +11,24 @@
 #endif
 
 struct GpsDetectWindow {
-  enum State : uint8_t { IDLE, PENDING, FOUND, NONE };
+  enum State : uint8_t { DETECT_IDLE, DETECT_PENDING, DETECT_FOUND, DETECT_NONE };
 
-  State state = IDLE;
+  State state = DETECT_IDLE;
   uint32_t deadline = 0;
 
   void start(uint32_t now_ms, uint32_t timeout_ms = GPS_DETECT_TIMEOUT_MS) {
-    state = PENDING;
+    state = DETECT_PENDING;
     deadline = now_ms + timeout_ms;
   }
 
-  bool pending() const { return state == PENDING; }
+  bool pending() const { return state == DETECT_PENDING; }
 
   // One look: heard is whether the receiver has sent anything. Data heard at the deadline still counts as found,
   // as it did in the blocking wait. Once settled, the answer no longer changes.
   State poll(uint32_t now_ms, bool heard) {
-    if (state != PENDING) return state;
-    if (heard) state = FOUND;
-    else if ((int32_t)(now_ms - deadline) >= 0) state = NONE;
+    if (state != DETECT_PENDING) return state;
+    if (heard) state = DETECT_FOUND;
+    else if ((int32_t)(now_ms - deadline) >= 0) state = DETECT_NONE;
     return state;
   }
 };

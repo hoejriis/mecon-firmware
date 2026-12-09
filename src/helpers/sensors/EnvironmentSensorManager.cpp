@@ -729,9 +729,9 @@ bool EnvironmentSensorManager::deferGpsPrefs(const CommonGpsPrefs* prefs) {
 // GPS preferences applied meanwhile are applied now.
 void EnvironmentSensorManager::pollGpsDetection() {
   const GpsDetectWindow::State st = _gps_window.poll(millis(), _location->detect(0));   // no wait: data already there
-  if (st == GpsDetectWindow::PENDING) return;
+  if (st == GpsDetectWindow::DETECT_PENDING) return;
   // Found: the receiver's own detection once more, which returns at once with data waiting and settles its baud rate.
-  gps_detected = _location->finishDetect(st == GpsDetectWindow::FOUND && _location->detect(1));
+  gps_detected = _location->finishDetect(st == GpsDetectWindow::DETECT_FOUND && _location->detect(1));
   MESH_DEBUG_PRINTLN("%s", gps_detected ? "GPS detected" : "No GPS detected");
   if (_deferred_gps_prefs != nullptr) {
     const CommonGpsPrefs* prefs = _deferred_gps_prefs;
