@@ -41,6 +41,7 @@ This is the shortest path to a device, and the one this project releases. Downlo
 | `.deflate`, `.deflate.manifest.json` | Heltec V3, V4 | The compressed transfer, and its manifest, for an update over LoRa | Not for flashing. That path has not run between two boards ([availability](AVAILABILITY.md)) |
 | `.zip` | Wio Tracker L1, T1000-E | The signed package for the bootloader's serial DFU | The normal install on these boards |
 | `.uf2` | Wio Tracker L1, T1000-E | An unsigned copy of the same application for the bootloader's USB drive | Recovery only, [below](#recovering-a-board-left-in-its-bootloader) |
+| `.stage.bin`, `.stage.manifest.json`, `.stage.deflate`, `.stage.deflate.manifest.json` | Wio Tracker L1 Repeater, Room server | The main image alone, without the apply loader, and its manifests, for an update a manager pushes into the board's stage | Not for flashing: written at 0x27000 it would leave the board without its loader. The `.zip` and `.uf2` of these two roles carry the loader and main together ([LoRa updates](contract/LORA_UPDATES.md) section 12) |
 | `update-set.json` | all | The release's index of every file with its SHA-256 | Check a download against it |
 
 ### First flash, or a signed update

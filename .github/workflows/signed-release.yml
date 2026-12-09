@@ -1,7 +1,8 @@
 # A signed release (docs/contract/UPDATES.md section 3.1, docs/RELEASE_KEYS.md). A version tag builds every variant on GitHub's
 # runners, signs on the F1 runner that holds release key 1, and leaves a draft pre-release with the update set attached. Each
 # ESP32 (app) variant gets two manifests: the plain one every running image stages, and one naming its deflate transfer for
-# LoRa (docs/contract/LORA_UPDATES.md section 6), published with the transfer.
+# LoRa (docs/contract/LORA_UPDATES.md section 6), published with the transfer. A variant above the nRF52 apply loader gets
+# its USB package of the loader and main joined, and two more: main alone as a kind app stage image, plain and deflate.
 name: Signed release
 
 on:
@@ -37,15 +38,26 @@ jobs:
         with:
           python-version: '3.13'
       - run: pip install "platformio==6.2.0" PyYAML
-      - run: python3 tools/lib_lock.py install ${{ matrix.env }}
-      - run: python3 tools/pio_fetch.py ${{ matrix.env }}
+      - id: v
+        # The env of the nRF52 apply loader the variant runs above, if any (ci/release-variants.json `loader`).
+        run: echo "loader=$(jq -r --arg e '${{ matrix.env }}' '.variants[] | select(.variant == $e) | .loader // ""' ci/release-variants.json)" >> "$GITHUB_OUTPUT"
+      - run: python3 tools/lib_lock.py install ${{ matrix.env }} ${{ steps.v.outputs.loader }}
+      - run: python3 tools/pio_fetch.py ${{ matrix.env }} ${{ steps.v.outputs.loader }}
       - run: bin/idf5_libs.sh ${{ matrix.env }}
-      - run: pio run -e ${{ matrix.env }}
+      - run: pio run -e ${{ matrix.env }} ${{ steps.v.outputs.loader && format('-e {0}', steps.v.outputs.loader) || '' }}
       - name: The image, under its variant's name
+        env:
+          LOADER: ${{ steps.v.outputs.loader }}
         run: |
           mkdir image
           B=.pio/build/${{ matrix.env }}
-          if [ -f "$B/firmware.zip" ]; then
+          if [ -n "$LOADER" ]; then
+            # Main above the apply loader: PlatformIO's own package of main alone was removed (bin/loader_main_env.py). The
+            # zip and the UF2 carry the loader and main joined, installed from 0x27000; main alone is the stage image.
+            test ! -e "$B/firmware.zip"
+            python3 tools/mecon_loader_image.py package ".pio/build/$LOADER/firmware.hex" "$B/firmware.hex" image/${{ matrix.env }}
+            rm image/${{ matrix.env }}.hex
+          elif [ -f "$B/firmware.zip" ]; then
             # An nRF52 build: the signed DFU package, and the same application as a UF2 for the bootloader's USB drive. The hex
             # carries its own addresses. The update set's index decodes the UF2 and refuses it unless it equals the zip's image.
             cp "$B/firmware.zip" image/${{ matrix.env }}.zip

@@ -114,3 +114,36 @@ def test_the_layout_agrees_with_the_loader_and_the_linker_scripts():
     main_ld = open(os.path.join(root, "boards", "nrf52840_s140_v7_loader_main.ld")).read()
     assert mi.flash_region(loader_ld) == (li.LOADER_BASE, li.MAIN_BASE)
     assert mi.flash_region(main_ld) == (li.MAIN_BASE, li.RECORD_PAGE)
+
+
+def _has_nrfutil():
+    try:
+        li.nrfutil()
+        return True
+    except li.JoinError:
+        return False
+
+
+@pytest.mark.skipif(not _has_nrfutil(), reason="needs PlatformIO's adafruit-nrfutil (any nRF52 build installs it)")
+def test_package_makes_the_joined_zip_uf2_and_main_alone(tmp_path):
+    import importlib.util as iu
+    import zipfile
+    rs_spec = iu.spec_from_file_location("mecon_release_set", os.path.join(HERE, "..", "mecon_release_set.py"))
+    rs = iu.module_from_spec(rs_spec)
+    rs_spec.loader.exec_module(rs)
+    lh, mh = loader_hex(), main_hex()
+    out = li.package(lh, mh, str(tmp_path / "v"))
+    joined = mi.read_hex(li.join(lh, mh)[0])[1]
+    with zipfile.ZipFile(out[".zip"]) as z:
+        assert z.read("firmware.bin") == joined, "the package installs the loader and main joined, from 0x27000"
+    zip_bytes = open(out[".zip"], "rb").read()
+    assert rs.uf2_checked(open(out[".uf2"], "rb").read(), zip_bytes, "v.uf2") == li.LOADER_BASE
+    stage = open(out[".stage.bin"], "rb").read()
+    assert stage == mi.read_hex(mh)[1] and li.self_described(stage)
+    rs.stage_in_zip(stage, zip_bytes, "v")   # what the release index checks
+
+
+def test_package_writes_nothing_on_a_refusal(tmp_path):
+    with pytest.raises(li.JoinError):
+        li.package(loader_hex(), main_hex(base=li.LOADER_BASE), str(tmp_path / "v"))
+    assert not list(tmp_path.iterdir())

@@ -7,6 +7,9 @@
         A kind app variant (an ESP32 image, which takes an update over LoRa) also gets <variant>-<version>.deflate.manifest.txt:
         the same manifest with image.encoding "deflate" and the transfer_size of the image's deflate transfer
         (docs/contract/LORA_UPDATES.md section 6), made here with tools/mecon_lora_bulk.py and checked to inflate to the image.
+        A variant with a `loader` (the nRF52 apply loader below main) also gets <variant>-<version>.stage.manifest.txt and
+        <variant>-<version>.stage.deflate.manifest.txt: kind app, for <images dir>/<variant>.stage.bin, main alone, the image a
+        running image stages and the loader programs (LORA_UPDATES.md, "The nRF52 apply loader").
 
     mecon_release_set.py index <images dir> <tag> <signed dir>
         Writes <signed dir>/update-set.json from the signed manifests there, and copies each image in under its asset name.
@@ -16,12 +19,16 @@
         A bootloader-dfu variant also needs <images dir>/<variant>.uf2, the same application for the bootloader's USB drive. It
         is decoded and compared with the firmware.bin of that variant's zip, and refused unless they agree; it is copied in as
         <variant>-<version>.uf2 and the entry records its asset, hash and base address.
+        A variant with a `loader` gets a `stage` object in its entry: the stage manifest, image and deflate transfer, as a
+        kind app entry lists its own; the stage image is refused unless it is main within the zip's firmware.bin.
 
     mecon_release_set.py verify <signed dir>
         Checks every entry of the index: its signature against a production key in docs/contract/release-keys.json, and its
         image and manifest hashes, and for a listed recovery UF2 its hash and that it decodes to its zip's firmware.bin. A kind
         app entry must list a deflate manifest and transfer: the manifest's signature, that it is the raw manifest but for
         image.encoding and image.transfer_size, and that the transfer is that size and inflates to the image's digest.
+        A variant with a `loader` must list its stage, checked the same way, and its stage image must be main within the
+        zip's firmware.bin, at the offset of main above the loader.
         A test key does not pass.
 """
 import hashlib
@@ -118,6 +125,36 @@ def uf2_checked(uf2, zip_bytes, what):
     return base
 
 
+# Main above the nRF52 apply loader (src/loader/nrf52/LdrLayout.h): its offset in the application the bootloader installs.
+LOADER_BASE, MAIN_BASE = 0x27000, 0x2C000
+
+
+def stage_of(v):
+    """The stage variant of a variant with a loader: kind app, over main alone; None for any other variant."""
+    return {**v, "kind": "app"} if v.get("loader") else None
+
+
+def read_stage(images, v):
+    path = os.path.join(images, v["variant"] + ".stage.bin")
+    if not os.path.isfile(path):
+        fail("no stage image for %s: %s" % (v["variant"], path))
+    with open(path, "rb") as f:
+        return f.read()
+
+
+def stage_in_zip(stage, zip_bytes, what):
+    """Refuses a stage image that is not main within the DFU zip's firmware.bin (the loader and main joined)."""
+    import io
+    try:
+        with zipfile.ZipFile(io.BytesIO(zip_bytes)) as z:
+            fw = z.read("firmware.bin")
+    except (zipfile.BadZipFile, KeyError):
+        fail("the DFU zip for %s has no firmware.bin" % what)
+    off = MAIN_BASE - LOADER_BASE
+    if not stage or fw[off:off + len(stage)] != stage or len(fw) != off + len(stage):
+        fail("the stage image of %s is not main within its signed zip" % what)
+
+
 def has_deflate(v):
     """An ESP32 image (kind app) takes an update over LoRa (src/helpers/updates/UpdFeatures.h), so its variant gets a deflate
     manifest and transfer too. An nRF52 package (bootloader-dfu) never travels over LoRa."""
@@ -168,6 +205,15 @@ def manifests(images, tag, commit, key_id, issued_at, out):
             transfer = deflate_transfer(image, v["variant"])
             with open(os.path.join(out, name + ".deflate.manifest.txt"), "w") as f:
                 f.write(manifest_text(v, image, version, commit, key_id, int(issued_at), transfer))
+        sv = stage_of(v)
+        if sv:
+            stage = read_stage(images, v)
+            stage_in_zip(stage, image, v["variant"])
+            transfer = deflate_transfer(stage, v["variant"] + " (stage)")
+            with open(os.path.join(out, name + ".stage.manifest.txt"), "w") as f:
+                f.write(manifest_text(sv, stage, version, commit, key_id, int(issued_at)))
+            with open(os.path.join(out, name + ".stage.deflate.manifest.txt"), "w") as f:
+                f.write(manifest_text(sv, stage, version, commit, key_id, int(issued_at), transfer))
 
 
 def same_but_encoding(raw_text, deflate_text):
@@ -180,6 +226,26 @@ def same_but_encoding(raw_text, deflate_text):
     if {**d, "image": img} != raw:
         return None
     return d
+
+
+def deflate_listing(signed, name, text, image, what):
+    """Checks the signed <name>.deflate.manifest.json against the raw manifest `text`, writes <name>.deflate, and returns
+    the index fields that list them."""
+    with open(os.path.join(signed, name + ".deflate.manifest.json"), "rb") as f:
+        dtext = json.loads(f.read())["manifest"]
+    d = same_but_encoding(text, dtext)
+    if d is None:
+        fail("the signed deflate manifest of %s is not its raw manifest with a deflate transfer" % what)
+    transfer = deflate_transfer(image, what)
+    if len(transfer) != d["image"]["transfer_size"]:
+        fail("the deflate transfer of %s is %d bytes, not the signed manifest's transfer_size %d"
+             % (what, len(transfer), d["image"]["transfer_size"]))
+    with open(os.path.join(signed, name + ".deflate"), "wb") as f:
+        f.write(transfer)
+    return {"deflate_manifest": name + ".deflate.manifest.json",
+            "deflate_manifest_sha256": hashlib.sha256(dtext.encode()).hexdigest(),
+            "deflate_transfer": name + ".deflate", "deflate_transfer_sha256": hashlib.sha256(transfer).hexdigest(),
+            "deflate_transfer_size": len(transfer)}
 
 
 def index(images, tag, signed):
@@ -209,21 +275,22 @@ def index(images, tag, signed):
                 f.write(uf2)
             extra = {"recovery_uf2": uf2_asset, "recovery_uf2_sha256": hashlib.sha256(uf2).hexdigest(), "recovery_uf2_base": "0x%x" % base}
         if has_deflate(v):
-            with open(os.path.join(signed, name + ".deflate.manifest.json"), "rb") as f:
-                dtext = json.loads(f.read())["manifest"]
-            d = same_but_encoding(text, dtext)
-            if d is None:
-                fail("the signed deflate manifest of %s is not its raw manifest with a deflate transfer" % v["variant"])
-            transfer = deflate_transfer(image, v["variant"])
-            if len(transfer) != d["image"]["transfer_size"]:
-                fail("the deflate transfer of %s is %d bytes, not the signed manifest's transfer_size %d"
-                     % (v["variant"], len(transfer), d["image"]["transfer_size"]))
-            with open(os.path.join(signed, name + ".deflate"), "wb") as f:
-                f.write(transfer)
-            extra = {"deflate_manifest": name + ".deflate.manifest.json",
-                     "deflate_manifest_sha256": hashlib.sha256(dtext.encode()).hexdigest(),
-                     "deflate_transfer": name + ".deflate", "deflate_transfer_sha256": hashlib.sha256(transfer).hexdigest(),
-                     "deflate_transfer_size": len(transfer)}
+            extra = deflate_listing(signed, name, text, image, v["variant"])
+        sv = stage_of(v)
+        if sv:
+            stage = read_stage(images, v)
+            stage_in_zip(stage, image, v["variant"])
+            sname = name + ".stage"
+            with open(os.path.join(signed, sname + ".manifest.json"), "rb") as f:
+                stext = json.loads(f.read())["manifest"]
+            sm = json.loads(stext)
+            if (sm["image"]["sha256"] != hashlib.sha256(stage).hexdigest() or sm["variant"] != v["variant"]
+                    or sm["version"] != version or sm["kind"] != "app"):
+                fail("the signed stage manifest of %s is not for its stage image" % v["variant"])
+            shutil.copyfile(os.path.join(images, v["variant"] + ".stage.bin"), os.path.join(signed, sname + ".bin"))
+            extra["stage"] = {"manifest": sname + ".manifest.json", "manifest_sha256": hashlib.sha256(stext.encode()).hexdigest(),
+                              "image": sname + ".bin", "image_sha256": sm["image"]["sha256"], "image_size": len(stage),
+                              **deflate_listing(signed, sname, stext, stage, v["variant"] + " (stage)")}
         entries.append({"variant": v["variant"], "hardware": v["hardware"], "role": v["role"], "kind": v["kind"], "manifest": name + ".manifest.json",
                         "image": asset, "image_sha256": m["image"]["sha256"], "image_size": len(image),
                         "manifest_sha256": hashlib.sha256(text.encode()).hexdigest(), **extra})
@@ -257,6 +324,26 @@ def verify(signed, keys_file=os.path.join(ROOT, "docs", "contract", "release-key
             fail("the signature of %s does not verify" % what)
         return text
 
+    def check_deflate(e, text, what):
+        """A listing's deflate manifest and transfer (the entry's own, or its stage's) against its raw manifest `text`."""
+        if not all(k in e for k in deflate_keys):
+            fail("%s lists its deflate transfer only in part" % what)
+        dtext = signed_text(e["deflate_manifest"], what + " (deflate)")
+        if hashlib.sha256(dtext).hexdigest() != e["deflate_manifest_sha256"]:
+            fail("the index's hash of the deflate manifest of %s is wrong" % what)
+        d = same_but_encoding(text.decode(), dtext.decode())
+        if d is None:
+            fail("the deflate manifest of %s is not its raw manifest with a deflate transfer" % what)
+        with open(os.path.join(signed, e["deflate_transfer"]), "rb") as f:
+            transfer = f.read()
+        if hashlib.sha256(transfer).hexdigest() != e["deflate_transfer_sha256"]:
+            fail("the deflate transfer of %s is not the one listed" % what)
+        if not len(transfer) == e["deflate_transfer_size"] == d["image"]["transfer_size"]:
+            fail("the deflate transfer of %s is not the signed manifest's transfer_size" % what)
+        check_transfer(transfer, d["image"]["size"], d["image"]["sha256"], what)
+
+    deflate_keys = ("deflate_manifest", "deflate_manifest_sha256", "deflate_transfer", "deflate_transfer_sha256", "deflate_transfer_size")
+    by_variant = {v["variant"]: v for v in variants()}
     deflated = 0
     for e in entries:
         text = signed_text(e["manifest"], e["variant"])
@@ -268,25 +355,31 @@ def verify(signed, keys_file=os.path.join(ROOT, "docs", "contract", "release-key
             fail("the image of %s is not the one signed" % e["variant"])
         if hashlib.sha256(text).hexdigest() != e["manifest_sha256"]:
             fail("the index's hash of the manifest of %s is wrong" % e["variant"])
-        deflate_keys = ("deflate_manifest", "deflate_manifest_sha256", "deflate_transfer", "deflate_transfer_sha256", "deflate_transfer_size")
         if (e["kind"] == "app") != any(k in e for k in deflate_keys):
             fail("%s lists %s deflate manifest and transfer" % (e["variant"], "no" if e["kind"] == "app" else "a"))
         if e["kind"] == "app":
-            if not all(k in e for k in deflate_keys):
-                fail("%s lists its deflate transfer only in part" % e["variant"])
-            dtext = signed_text(e["deflate_manifest"], e["variant"] + " (deflate)")
-            if hashlib.sha256(dtext).hexdigest() != e["deflate_manifest_sha256"]:
-                fail("the index's hash of the deflate manifest of %s is wrong" % e["variant"])
-            d = same_but_encoding(text.decode(), dtext.decode())
-            if d is None:
-                fail("the deflate manifest of %s is not its raw manifest with a deflate transfer" % e["variant"])
-            with open(os.path.join(signed, e["deflate_transfer"]), "rb") as f:
-                transfer = f.read()
-            if hashlib.sha256(transfer).hexdigest() != e["deflate_transfer_sha256"]:
-                fail("the deflate transfer of %s is not the one listed" % e["variant"])
-            if not len(transfer) == e["deflate_transfer_size"] == d["image"]["transfer_size"]:
-                fail("the deflate transfer of %s is not the signed manifest's transfer_size" % e["variant"])
-            check_transfer(transfer, d["image"]["size"], d["image"]["sha256"], e["variant"])
+            check_deflate(e, text, e["variant"])
+            deflated += 1
+        loader = bool(by_variant.get(e["variant"], {}).get("loader"))
+        if loader != ("stage" in e):
+            fail("%s lists %s stage" % (e["variant"], "no" if loader else "a"))
+        if loader:
+            st = e["stage"]
+            what = e["variant"] + " (stage)"
+            stext = signed_text(st["manifest"], what)
+            sm = json.loads(stext)
+            if sorted(sm["image"]) != ["sha256", "size"] or sm["kind"] != "app" or sm["variant"] != e["variant"]:
+                fail("the stage manifest of %s is not a plain kind app manifest of the variant" % e["variant"])
+            if {**sm, "image": None, "kind": None, "issued_at": None} != {**json.loads(text), "image": None, "kind": None, "issued_at": None}:
+                fail("the stage manifest of %s differs from its manifest in more than the image and the kind" % e["variant"])
+            if hashlib.sha256(stext).hexdigest() != st["manifest_sha256"]:
+                fail("the index's hash of the stage manifest of %s is wrong" % e["variant"])
+            with open(os.path.join(signed, st["image"]), "rb") as f:
+                stage = f.read()
+            if not hashlib.sha256(stage).hexdigest() == st["image_sha256"] == sm["image"]["sha256"] or len(stage) != st["image_size"]:
+                fail("the stage image of %s is not the one signed" % e["variant"])
+            stage_in_zip(stage, image, e["variant"])
+            check_deflate(st, stext, what)
             deflated += 1
         if e["kind"] == "bootloader-dfu" and "recovery_uf2" not in e:
             fail("%s lists no recovery UF2" % e["variant"])

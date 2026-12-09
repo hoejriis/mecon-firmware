@@ -22,13 +22,13 @@ mutate lora_mgr_hello_first_page_only tools/lora_ota_manager.py '        cursor 
 # the release tool makes no deflate manifest or transfer for an ESP32 variant
 mutate release_no_deflate_for_esp32 tools/mecon_release_set.py '    return v["kind"] == "app"' '    return False' "$RS::test_an_esp32_variant_gets_a_second_manifest_naming_its_deflate_transfer_and_the_raw_one_is_unchanged"
 # the release check does not inflate the published transfer
-mutate release_deflate_transfer_not_inflated tools/mecon_release_set.py '            check_transfer(transfer, d["image"]["size"], d["image"]["sha256"], e["variant"])' '' "$RS::test_verify_refuses_a_transfer_that_does_not_inflate_to_the_images_digest"
+mutate release_deflate_transfer_not_inflated tools/mecon_release_set.py '        check_transfer(transfer, d["image"]["size"], d["image"]["sha256"], what)' '' "$RS::test_verify_refuses_a_transfer_that_does_not_inflate_to_the_images_digest"
 # the transfer is inflated but the image it gives is not compared with the digest
 mutate release_deflate_digest_unchecked tools/mecon_release_set.py '    if hashlib.sha256(out).hexdigest() != image_sha256:' '    if False:' "$RS::test_verify_refuses_a_transfer_that_does_not_inflate_to_the_images_digest"
 # a signed deflate manifest that differs from the raw one in another field passes
 mutate release_deflate_manifest_not_compared tools/mecon_release_set.py '    if {**d, "image": img} != raw:' '    if False:' "$RS::test_a_signed_deflate_manifest_that_differs_from_the_raw_one_or_a_raw_one_that_names_an_encoding_is_refused"
 # the index takes a signed deflate manifest whose transfer_size is not the transfer's
-mutate release_index_transfer_size_unchecked tools/mecon_release_set.py '            if len(transfer) != d["image"]["transfer_size"]:' '            if False:' "$RS::test_a_signed_deflate_manifest_that_differs_from_the_raw_one_or_a_raw_one_that_names_an_encoding_is_refused"
+mutate release_index_transfer_size_unchecked tools/mecon_release_set.py '    if len(transfer) != d["image"]["transfer_size"]:' '    if False:' "$RS::test_a_signed_deflate_manifest_that_differs_from_the_raw_one_or_a_raw_one_that_names_an_encoding_is_refused"
 # a raw manifest that names an encoding passes: every running image from before the deflate fields would refuse it
 mutate release_raw_manifest_may_name_encoding tools/mecon_release_set.py '        if sorted(json.loads(text)["image"]) != ["sha256", "size"]:' '        if False:' "$RS::test_a_signed_deflate_manifest_that_differs_from_the_raw_one_or_a_raw_one_that_names_an_encoding_is_refused"
 # an ESP32 entry without its deflate manifest and transfer passes the check

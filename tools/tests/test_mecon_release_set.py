@@ -454,3 +454,102 @@ def test_the_workflow_signs_every_manifest_the_tool_writes_and_checks_the_set_be
     assert "for m in manifests/*.manifest.txt; do" in wf and 'signed/$(basename "$m" .txt).json' in wf
     assert "python3 tools/mecon_release_set.py verify signed" in wf
     assert "release create \"$GITHUB_REF_NAME\" signed/*" in wf, "every asset the index lists goes out"
+
+
+# --- a variant above the nRF52 apply loader: its stage manifest and image ---
+
+STAGE = bytes((i * 13 + 5) % 251 + 1 for i in range(3000))       # main alone
+LOADER = bytes((i * 3 + 1) % 251 + 1 for i in range(14000)).ljust(rs.MAIN_BASE - rs.LOADER_BASE, b"\xff")
+JOINED = LOADER + STAGE                                            # what the bootloader installs at 0x27000
+
+
+@pytest.fixture
+def loader_set(tmp_path, monkeypatch):
+    """Images and signed manifests of one variant with a loader and one ESP32 variant; index not yet run."""
+    seed = tmp_path / "seed"
+    out = subprocess.run([sys.executable, KEY_TOOL, "generate", str(seed)], capture_output=True, text=True, check=True).stdout
+    kid = re.search(r"key_id +(\w+)", out).group(1)
+    pub = re.search(r"public_key (\w+)", out).group(1)
+    monkeypatch.setattr(rs, "variants", lambda: [
+        {"variant": "l", "hardware": "L", "role": "repeater", "kind": "bootloader-dfu", "loader": "l_loader"},
+        {"variant": "e", "hardware": "E", "role": "room", "kind": "app"}])
+    images, signed = tmp_path / "images", tmp_path / "signed"
+    images.mkdir(); signed.mkdir()
+    (images / "l.zip").write_bytes(make_zip(JOINED))
+    (images / "l.uf2").write_bytes(make_uf2(JOINED))
+    (images / "l.stage.bin").write_bytes(STAGE)
+    (images / "e.bin").write_bytes(b"esp image")
+    rs.manifests(str(images), "v0.2.0", "c" * 40, kid, 1790000000, str(tmp_path / "man"))
+    sign_all(seed, tmp_path / "man", signed)
+    keys = tmp_path / "keys.json"
+    keys.write_text(json.dumps({"keys": [{"key_id": kid, "public_key": pub, "use": "production"}]}))
+    return images, signed, keys, tmp_path / "man"
+
+
+def test_a_loader_variant_gets_a_kind_app_stage_manifest_for_main_alone(loader_set):
+    images, signed, keys, man = loader_set
+    raw = json.loads((man / "l-v1.19.0-mecon.0.2.0.manifest.txt").read_text())
+    st = json.loads((man / "l-v1.19.0-mecon.0.2.0.stage.manifest.txt").read_text())
+    assert raw["kind"] == "bootloader-dfu" and raw["image"]["sha256"] == hashlib.sha256(make_zip(JOINED)).hexdigest()
+    assert st["kind"] == "app" and st["image"] == {"size": len(STAGE), "sha256": hashlib.sha256(STAGE).hexdigest()}
+    assert {**st, "kind": None, "image": None} == {**raw, "kind": None, "image": None}, "only the kind and the image differ"
+    d = json.loads((man / "l-v1.19.0-mecon.0.2.0.stage.deflate.manifest.txt").read_text())
+    assert d["image"]["encoding"] == "deflate" and d["image"]["sha256"] == st["image"]["sha256"]
+    assert not (man / "l-v1.19.0-mecon.0.2.0.deflate.manifest.txt").exists(), "the package itself never travels over LoRa"
+
+
+def test_a_loader_variants_index_lists_its_stage_and_verifies(loader_set):
+    images, signed, keys, _ = loader_set
+    rs.index(str(images), "v0.2.0", str(signed))
+    idx = json.loads((signed / "update-set.json").read_text())
+    entry = {e["variant"]: e for e in idx["variants"]}["l"]
+    assert entry["kind"] == "bootloader-dfu" and entry["recovery_uf2_base"] == "0x27000"
+    st = entry["stage"]
+    assert st["image"] == "l-v1.19.0-mecon.0.2.0.stage.bin" and (signed / st["image"]).read_bytes() == STAGE
+    assert st["image_sha256"] == hashlib.sha256(STAGE).hexdigest() and st["image_size"] == len(STAGE)
+    assert st["manifest"] == "l-v1.19.0-mecon.0.2.0.stage.manifest.json"
+    assert st["deflate_transfer"] == "l-v1.19.0-mecon.0.2.0.stage.deflate" and (signed / st["deflate_transfer"]).exists()
+    assert "stage" not in {e["variant"]: e for e in idx["variants"]}["e"]
+    rs.verify(str(signed), str(keys))
+
+
+def test_a_stage_image_that_is_not_main_within_the_zip_is_refused(loader_set, tmp_path):
+    images, signed, keys, _ = loader_set
+    (images / "l.stage.bin").write_bytes(STAGE[:-1] + b"\x07")
+    with pytest.raises(SystemExit, match="not main within its signed zip"):
+        rs.manifests(str(images), "v0.2.0", "c" * 40, "k" * 16, 1790000000, str(tmp_path / "man2"))
+    (images / "l.stage.bin").write_bytes(STAGE[:-4])   # a shorter main: the zip holds more than it
+    with pytest.raises(SystemExit, match="not main within its signed zip"):
+        rs.index(str(images), "v0.2.0", str(signed))
+    (images / "l.stage.bin").unlink()
+    with pytest.raises(SystemExit, match="no stage image"):
+        rs.index(str(images), "v0.2.0", str(signed))
+
+
+def test_verify_refuses_a_changed_stage_a_missing_stage_and_a_stage_on_a_variant_without_a_loader(loader_set):
+    images, signed, keys, _ = loader_set
+    rs.index(str(images), "v0.2.0", str(signed))
+    path = signed / "update-set.json"
+    good = path.read_text()
+    asset = signed / "l-v1.19.0-mecon.0.2.0.stage.bin"
+    asset.write_bytes(STAGE[:-1] + b"\x07")
+    with pytest.raises(SystemExit, match="stage image of l is not the one signed"):
+        rs.verify(str(signed), str(keys))
+    asset.write_bytes(STAGE)
+    idx = json.loads(good)
+    del idx["variants"][0]["stage"]
+    path.write_text(json.dumps(idx))
+    with pytest.raises(SystemExit, match="l lists no stage"):
+        rs.verify(str(signed), str(keys))
+    idx = json.loads(good)
+    idx["variants"][1]["stage"] = idx["variants"][0]["stage"]
+    path.write_text(json.dumps(idx))
+    with pytest.raises(SystemExit, match="e lists a stage"):
+        rs.verify(str(signed), str(keys))
+    idx = json.loads(good)
+    idx["variants"][0]["stage"]["manifest"] = idx["variants"][0]["manifest"]   # the package's manifest named as the stage's
+    path.write_text(json.dumps(idx))
+    with pytest.raises(SystemExit, match="not a plain kind app manifest"):
+        rs.verify(str(signed), str(keys))
+    path.write_text(good)
+    rs.verify(str(signed), str(keys))
