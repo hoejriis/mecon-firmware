@@ -372,9 +372,10 @@ A Backend implements the manager side of sections 3 to 7 against the same fixtur
 
 ### The nRF52 apply loader
 
-> **Status: designed, and its logic built and tested on the host only (`src/helpers/updates/UpdLoader.h`), with the QSPI
-> stage writer (`src/helpers/updates/UpdStage.h`) and the job's `staged` end (section 8, on the simulated board); not yet in
-> any build, and nothing here has run on a board.** Section 8's table and the nRF52 builds are unchanged until it ships.
+> **Status: designed, and its logic built and tested on the host (`src/helpers/updates/UpdLoader.h`), with the QSPI stage
+> writer (`src/helpers/updates/UpdStage.h`) and the job's `staged` end (section 8). The loader program (`src/loader/nrf52`)
+> and a Wio Repeater linked above it build in two bench environments, not in any release; nothing here has run on a board
+> yet.** Section 8's table and the release builds are unchanged until it ships.
 
 **Decided by the maintainer (2026-12-03):**
 - **The SenseCAP T1000-E** has no LoRa updates, in any role: it has no external flash, and too little internal room for a
@@ -549,8 +550,23 @@ and size there, but a UF2 install records the bank valid with a CRC of 0 and a s
 "not checked". So the page cannot tell a fresh UF2 install from one before the apply. A CRC-16 also matches a mix of two
 images once in 65,536.
 
-The running image ends a halted apply like any other. What the loader program does for a halt (how it resets, how it
-enters DFU) comes with the program itself.
+The running image ends a halted apply like any other.
+
+**The loader program** (`src/loader/nrf52`, env `WioTrackerL1_loader`; the layout in `LdrLayout.h`):
+- **Where:** at most 20 KB at 0x27000, which the stock bootloader starts as the application. Main is linked at 0x2C000 and
+  ends below the record page, 0xEA000 (`boards/nrf52840_s140_v7_loader_main.ld`), 760 KB. The stage is the QSPI chip's
+  first MB and the backup its second.
+- **How it runs:** no framework, the SoftDevice disabled, no interrupt enabled. Internal flash is written through the NVMC,
+  the QSPI chip through the peripheral's registers. A watchdog main started keeps running through a reset, so it is fed
+  after every erase and program.
+- **Starting main:** it stops the QSPI peripheral, points the SoftDevice's interrupt forwarding at main's vector table
+  (`sd_softdevice_vector_table_base_set`), and jumps to main's reset handler with main's stack. A main whose vector table
+  is not plausible (a stack outside RAM, a reset handler outside main) is not started: the loader enters DFU instead.
+- **A halt** resets the chip; the halt log counts it, and after 3 the record reads halted.
+- **DFU:** it sets the bootloader's "stay in DFU" value (GPREGRET 0x57, the UF2 drive and serial DFU) and resets.
+- **A USB install** of the loader and main together: `tools/mecon_loader_image.py join` makes one image from the loader's
+  and main's `.hex`, the gap between them 0xFF. It refuses a loader past 0x2C000, a main elsewhere or into the record page,
+  and a main that is not self-described. The DFU package and the UF2 are made from the joined `.hex`.
 
 **Shown on the host:** a power cut before, during and after every write and erase of an apply, and two cuts in one
 apply, each followed by resets until the board is steady, ends with the new image confirmed when it confirms, the old

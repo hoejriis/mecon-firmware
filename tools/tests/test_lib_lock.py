@@ -80,3 +80,14 @@ def test_install_asks_platformio_for_exact_versions(tmp_path):
     assert (tmp_path / "pio-args").read_text().split() == [
         "pkg", "install", "-e", "boardA", "--no-save", "--skip-dependencies", "-l", "densaugeo/base64@1.4.0"], (
         "exactly the locked set: no dependency resolve, and an in-repo library is not fetched")
+
+
+def test_an_environment_locked_with_no_libraries_passes_check(tmp_path):
+    # a build with no framework (the nRF52 apply loader) links no library: its empty entry is its lock
+    os.makedirs(str(tmp_path / "libdeps" / "bare"), exist_ok=True)
+    with open(str(tmp_path / "lock.json"), "w") as f:
+        json.dump({"about": "", "envs": {"bare": []}}, f)
+    r = run(tmp_path, "check", "bare")
+    assert r.returncode == 0 and "0 libraries, exactly as locked" in r.stdout, r.stdout
+    r = run(tmp_path, "install", "bare")
+    assert r.returncode == 0, r.stdout + r.stderr
