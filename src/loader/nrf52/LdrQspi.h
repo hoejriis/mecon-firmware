@@ -155,23 +155,4 @@ private:
   bool _on = false;
 };
 
-// A window of a region: `pages` whole pages from page `first`. The stage is the chip's first MB and the backup its
-// second (docs/contract/LORA_UPDATES.md, "The nRF52 apply loader").
-class Window : public Ldr::Region {
-public:
-  Window(Ldr::Region& g, uint32_t first, uint32_t pages) : _g(g), _first(first), _pages(pages) {}
-  size_t size() const override { return (size_t)_pages * _g.pageSize(); }
-  size_t pageSize() const override { return _g.pageSize(); }
-  bool read(uint32_t off, void* buf, size_t n) override {
-    if (off > size() || n > size() - off) return false;
-    return _g.read(_first * (uint32_t)_g.pageSize() + off, buf, n);
-  }
-  bool erasePage(uint32_t page) override { return page < _pages && _g.erasePage(_first + page); }
-  bool programPage(uint32_t page, const void* buf) override { return page < _pages && _g.programPage(_first + page, buf); }
-
-private:
-  Ldr::Region& _g;
-  uint32_t _first, _pages;
-};
-
 }  // namespace LdrNrf

@@ -95,6 +95,9 @@
 
 namespace Ldr {
 
+// The larger steps are kept out of line: inlined into every caller they cost a running image tens of KB.
+#define LDR_NOINLINE __attribute__((noinline))
+
 // One copy area of flash in whole erase pages. read() any range inside; erasePage() sets a page to 0xFF; programPage()
 // writes one whole erased page from a buffer of pageSize() bytes, in a single call.
 class Region {
@@ -105,6 +108,25 @@ public:
   virtual bool read(uint32_t off, void* buf, size_t n) = 0;
   virtual bool erasePage(uint32_t page) = 0;
   virtual bool programPage(uint32_t page, const void* buf) = 0;
+};
+
+// A window of a region: `pages` whole pages from page `first`. The stage is the QSPI chip's first MB and the backup its
+// second (LdrLayout.h), each a window of the one chip.
+class Window : public Region {
+public:
+  Window(Region& g, uint32_t first, uint32_t pages) : _g(g), _first(first), _pages(pages) {}
+  size_t size() const override { return (size_t)_pages * _g.pageSize(); }
+  size_t pageSize() const override { return _g.pageSize(); }
+  bool read(uint32_t off, void* buf, size_t n) override {
+    if (off > size() || n > size() - off) return false;
+    return _g.read(_first * (uint32_t)_g.pageSize() + off, buf, n);
+  }
+  bool erasePage(uint32_t page) override { return page < _pages && _g.erasePage(_first + page); }
+  bool programPage(uint32_t page, const void* buf) override { return page < _pages && _g.programPage(_first + page, buf); }
+
+private:
+  Region& _g;
+  uint32_t _first, _pages;
 };
 
 const size_t REC_SIZE = 4096;
@@ -225,7 +247,7 @@ inline bool scanLog(Dep::FlashPage& p, uint32_t off, uint32_t slots, uint32_t ba
 }
 
 // The record as stored, fail closed.
-inline State recordRead(Dep::FlashPage& p, Record* r) {
+LDR_NOINLINE inline State recordRead(Dep::FlashPage& p, Record* r) {
   memset(r, 0, sizeof(*r));
   r->state = CORRUPT;
   r->next_mark[M_CLEARED] = -1;
@@ -359,7 +381,7 @@ inline State recordRead(Dep::FlashPage& p, Record* r) {
   return r->state;
 }
 
-inline State recordState(Dep::FlashPage& p) {
+LDR_NOINLINE inline State recordState(Dep::FlashPage& p) {
   Record r;
   return recordRead(p, &r);
 }
@@ -371,7 +393,7 @@ inline bool putWord(Dep::FlashPage& p, uint32_t off, uint32_t v) {
   return recWord(p, off, &back) && back == v;
 }
 // A mark into its next free try; false when every try is torn.
-inline bool putMark(Dep::FlashPage& p, const Record& r, Mark m) {
+LDR_NOINLINE inline bool putMark(Dep::FlashPage& p, const Record& r, Mark m) {
   const int32_t a = r.next_mark[m];
   return a >= 0 && putWord(p, markOff(m, (uint32_t)a), markWord(m, (uint32_t)a));
 }
@@ -379,7 +401,7 @@ inline bool putMark(Dep::FlashPage& p, const Record& r, Mark m) {
 // --- The running (main) image's side ---
 
 // Arms an apply of a verified stage: only over an erased record.
-inline bool arm(Dep::FlashPage& p, uint32_t length, uint32_t page_size, const uint8_t sha[32]) {
+LDR_NOINLINE inline bool arm(Dep::FlashPage& p, uint32_t length, uint32_t page_size, const uint8_t sha[32]) {
   if (recordState(p) != NONE) return false;
   uint8_t h[HEADER_LEN];
   const uint32_t w[3] = {REC_MAGIC, length, page_size};
@@ -392,7 +414,7 @@ inline bool arm(Dep::FlashPage& p, uint32_t length, uint32_t page_size, const ui
 }
 
 // The new image on trial confirms itself. A trial whose deadline was signalled can no longer confirm.
-inline bool confirm(Dep::FlashPage& p) {
+LDR_NOINLINE inline bool confirm(Dep::FlashPage& p) {
   Record r;
   const State s = recordRead(p, &r);
   if (s == CONFIRMED) return true;
@@ -403,13 +425,13 @@ inline bool confirm(Dep::FlashPage& p) {
 // The confirm as the running image makes it, with the floor page: once the record says confirmed, any hold on the floor
 // ends (Upd::floorPageRelease()), so the floor may rise in this boot. Called again over a confirmed record (a power cut
 // came between the mark and the release), it writes the release.
-inline bool confirm(Dep::FlashPage& p, Dep::FlashPage& floor) {
+LDR_NOINLINE inline bool confirm(Dep::FlashPage& p, Dep::FlashPage& floor) {
   if (!confirm(p)) return false;
   return Upd::floorPageRelease(floor);
 }
 
 // The trial's deadline passed unconfirmed: the loader reverts at the next boot.
-inline bool signalDeadline(Dep::FlashPage& p) {
+LDR_NOINLINE inline bool signalDeadline(Dep::FlashPage& p) {
   Record r;
   const State s = recordRead(p, &r);
   if (s != TRIAL) return false;
@@ -423,7 +445,7 @@ inline bool stageFree(Dep::FlashPage& p) { return recordState(p) == NONE; }
 // May the security floor rise to the running image's version now: only once the image is confirmed, or when nothing is
 // armed (the running image came by USB, or its apply was confirmed and cleared). Never on trial, never over a record it
 // cannot read. This only answers; the floor page is the caller's.
-inline bool mayFloorRise(Dep::FlashPage& p) {
+LDR_NOINLINE inline bool mayFloorRise(Dep::FlashPage& p) {
   const State s = recordState(p);
   return s == CONFIRMED || s == NONE;
 }
@@ -438,11 +460,11 @@ struct Boot {
 };
 
 // The floor question the running image asks: the record's answer, unless this boot cleared an unconfirmed apply.
-inline bool mayFloorRise(Dep::FlashPage& p, const Boot& boot) { return !boot.floor_held && mayFloorRise(p); }
+LDR_NOINLINE inline bool mayFloorRise(Dep::FlashPage& p, const Boot& boot) { return !boot.floor_held && mayFloorRise(p); }
 
 // The same question with the floor page: also no while the page holds the floor for the running image, or cannot be
 // read, or a hold is on and the image cannot name itself. An image the hold does not name came by USB: yes.
-inline bool mayFloorRise(Dep::FlashPage& p, const Boot& boot, Dep::FlashPage& floor, Upd::SelfImage& self) {
+LDR_NOINLINE inline bool mayFloorRise(Dep::FlashPage& p, const Boot& boot, Dep::FlashPage& floor, Upd::SelfImage& self) {
   if (!mayFloorRise(p, boot)) return false;
   bool held = true;
   return Upd::floorPageHeldFor(floor, self, &held) && !held;
@@ -451,7 +473,7 @@ inline bool mayFloorRise(Dep::FlashPage& p, const Boot& boot, Dep::FlashPage& fl
 // What the running image calls at boot and after a confirm: raises the floor to its compiled security version when it
 // may. True once the floor is at least `version`; false when it is below and may not rise now, or the raise failed. A
 // USB-installed image's raise ends a hold that names another image (Upd::floorPageRaiseAs()).
-inline bool raiseFloor(Dep::FlashPage& p, const Boot& boot, Dep::FlashPage& floor, Upd::SelfImage& self,
+LDR_NOINLINE inline bool raiseFloor(Dep::FlashPage& p, const Boot& boot, Dep::FlashPage& floor, Upd::SelfImage& self,
                        uint32_t version) {
   if (mayFloorRise(p, boot, floor, self)) return Upd::floorPageRaiseAs(floor, version, self);
   uint32_t now;
@@ -471,7 +493,7 @@ struct Outcome {
 };
 
 // sha256 of a region's first n bytes.
-inline bool regionSha(Region& g, uint32_t n, uint8_t out[32], uint8_t* buf, size_t bufsize) {
+LDR_NOINLINE inline bool regionSha(Region& g, uint32_t n, uint8_t out[32], uint8_t* buf, size_t bufsize) {
   Dep::Sha256Ctx c;
   Dep::sha256Init(&c);
   for (uint32_t off = 0; off < n;) {
@@ -499,7 +521,7 @@ inline bool mainWhole(const Record& r, Region& main, uint8_t* buf) {
 
 // The cheap half of a self-described image, read without hashing: the descriptor names a length inside the region, and
 // the trailer at that length checks (magic, the same length, crc32). `t` gets the trailer.
-inline bool describedTrailer(Region& g, uint32_t* len, uint8_t t[IMG_TRAILER_LEN]) {
+LDR_NOINLINE inline bool describedTrailer(Region& g, uint32_t* len, uint8_t t[IMG_TRAILER_LEN]) {
   uint32_t d[2];
   if (!g.read(IMG_DESC_OFF, d, sizeof(d)) || d[0] != IMG_MAGIC) return false;
   *len = d[1];
@@ -525,7 +547,7 @@ inline bool selfDescribed(Region& g, uint8_t* buf) {
 // names. Before the backup digest is recorded main is untouched, whatever it holds, so never then. `not_from`: a revert
 // part way, whose restored pages may already hold the old image whole: main's image equal to the one at the start of
 // the revert's source is the revert's own work, not a USB install.
-inline bool usbInstalled(const Record& r, Region& main, uint8_t* buf, Region* not_from = nullptr) {
+LDR_NOINLINE inline bool usbInstalled(const Record& r, Region& main, uint8_t* buf, Region* not_from = nullptr) {
   uint32_t len;
   uint8_t t[IMG_TRAILER_LEN];
   if (!describedTrailer(main, &len, t) || mainWhole(r, main, buf) || !shaEquals(main, len, t, buf, PAGE_MAX))
@@ -542,7 +564,7 @@ inline bool usbInstalled(const Record& r, Region& main, uint8_t* buf, Region* no
 
 // A step that cannot go on: one entry in the halt log, then stop; the next reset tries again. When the entry cannot be
 // written the retries end now, as HALTED would end them.
-inline Outcome halt(Dep::FlashPage& rec, const Record& r, State s, Region& main, uint8_t* buf) {
+LDR_NOINLINE inline Outcome halt(Dep::FlashPage& rec, const Record& r, State s, Region& main, uint8_t* buf) {
   if (r.next_halt >= 0 && putWord(rec, haltOff((uint32_t)r.next_halt), haltWord(r.halts))) return {HALT, s};
   return {mainWhole(r, main, buf) ? BOOT_MAIN : DFU, HALTED};
 }
@@ -554,7 +576,7 @@ inline Outcome halt(Dep::FlashPage& rec, const Record& r, State s, Region& main,
 // Over any record but a confirmed one it holds the floor for this boot (Boot).
 // The clear's three steps over the record as read (r, in state s); the running image's clear() below, and the loader's
 // over a USB install.
-inline bool clearSteps(Dep::FlashPage& p, const Record& r, State s, Region& stage, Region& backup) {
+LDR_NOINLINE inline bool clearSteps(Dep::FlashPage& p, const Record& r, State s, Region& stage, Region& backup) {
   const int32_t a = r.next_mark[M_CLEARED];   // -1 when already set, or when the header does not check
   if (s != CLEARING && a >= 0 && !putWord(p, markOff(M_CLEARED, (uint32_t)a), markWord(M_CLEARED, (uint32_t)a)))
     return false;
@@ -562,7 +584,7 @@ inline bool clearSteps(Dep::FlashPage& p, const Record& r, State s, Region& stag
   return p.erase() && recordState(p) == NONE;
 }
 
-inline bool clear(Dep::FlashPage& p, Region& stage, Region& backup, Boot& boot) {
+LDR_NOINLINE inline bool clear(Dep::FlashPage& p, Region& stage, Region& backup, Boot& boot) {
   Record r;
   const State s = recordRead(p, &r);
   if (s == NONE) return true;
@@ -577,7 +599,7 @@ inline bool clear(Dep::FlashPage& p, Region& stage, Region& backup, Boot& boot) 
 // Until the hold reads back the record is left as it is, and the record itself holds the floor: a power cut while the
 // hold is written, or a hold that cannot be written (the page unreadable, the image unable to name itself), never leaves
 // an erased record without a hold. The one-boot hold (Boot) is kept as well.
-inline bool clear(Dep::FlashPage& p, Region& stage, Region& backup, Boot& boot, Dep::FlashPage& floor,
+LDR_NOINLINE inline bool clear(Dep::FlashPage& p, Region& stage, Region& backup, Boot& boot, Dep::FlashPage& floor,
                   Upd::SelfImage& self) {
   const State s = recordState(p);
   if (s == NONE) return true;
@@ -602,7 +624,7 @@ inline bool fits(const Record& r, Region& stage, Region& backup, Region& main) {
 // Copies one page: the source is read before the target is erased, so an unreadable source leaves the target alone.
 // The progress entry (`word` at `word_off`) follows the copy. pad_from: bytes from here on in the page are set to 0xFF
 // (the ragged end).
-inline bool copyPage(Region& from, Region& to, uint32_t page, uint32_t ps, uint32_t pad_from, uint8_t* buf,
+LDR_NOINLINE inline bool copyPage(Region& from, Region& to, uint32_t page, uint32_t ps, uint32_t pad_from, uint8_t* buf,
                      Dep::FlashPage& rec, uint32_t word_off, uint32_t word, bool* source_unreadable) {
   *source_unreadable = false;
   if (!from.read(page * ps, buf, ps)) { *source_unreadable = true; return false; }
@@ -634,7 +656,7 @@ inline uint8_t* pageBuf() {
 }
 
 // The apply's steps from the record (boot(), below, adds the USB install check).
-inline Outcome applySteps(Dep::FlashPage& rec, Region& stage, Region& backup, Region& main) {
+LDR_NOINLINE inline Outcome applySteps(Dep::FlashPage& rec, Region& stage, Region& backup, Region& main) {
   uint8_t* const buf = pageBuf();
   // Checked once per reset, before the first write this reset makes to main: the source still holds what the record
   // names. A torn erase of the record can leave an earlier step's fields over a stage or backup that has since changed.

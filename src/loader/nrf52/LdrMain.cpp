@@ -52,7 +52,7 @@ bool mainPlausible() {
 int main() {
   FlashPage record(RECORD_PAGE);
   QspiChip chip;
-  Window stage(chip, STAGE_FIRST, WINDOW_PAGES), backup(chip, BACKUP_FIRST, WINDOW_PAGES);
+  Ldr::Window stage(chip, STAGE_FIRST, WINDOW_PAGES), backup(chip, BACKUP_FIRST, WINDOW_PAGES);
   FlashRegion mainRegion(MAIN_BASE, MAIN_SIZE);
   const Ldr::Outcome o = Ldr::boot(record, stage, backup, mainRegion);
   chip.end();

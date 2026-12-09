@@ -7,6 +7,8 @@
 //                          start-up checks pass (markValid); a reset before that returns to the previous slot.
 //   nRF52 + UPD_STAGE_QSPI the stage in the Wio Tracker L1's QSPI flash (UpdQspi.h), written by the stage writer (UpdStage.h)
 //                          and never activated: a stage board (slotIsStageBoard). The Repeater and Room server only.
+//   + UPD_LOADER           the same stage, applied by the nRF52 apply loader below main: a loader board
+//                          (UpdLoaderBoard.h), whose slots are the loader record's.
 //   simulated boards       files beside the data directory: <dir>.ota0 and <dir>.ota1 hold the two slots' images and
 //                          <dir>.otadata the running slot, the slot the next boot runs and the pending-verify flag. The
 //                          start of a node is its bootloader: slotBoot() switches slots and rolls back as ESP32 does.
@@ -81,5 +83,17 @@ bool slotIsStageBoard();
 enum RunState : uint8_t { RS_VALID, RS_PENDING, RS_UNKNOWN };
 RunState runningState();   // pending: booted from an install and not yet marked valid (the bootloader's rollback window)
 bool markValid();          // ends the rollback window
+
+// A loader board (UpdLoaderBoard.h): a stage board whose stage the nRF52 apply loader programs into main. The nRF52 with
+// UPD_LOADER is one; the simulated board plays one when "<dir>.loader-board" exists. Its rollback window is the loader's
+// trial, which lasts until the confirm, so markValid() there is the confirm and the start-up checks never call it. On
+// any other target slotIsLoaderBoard() is false and slotSettle() does nothing.
+bool slotIsLoaderBoard();
+// Ends the loader record once the service has ended its own record (an apply confirmed, reverted, refused or halted).
+void slotSettle();
+// A loader board's security floor (UpdFloor.h): its floor page, raised only through the loader record (Ldr::raiseFloor),
+// after a confirm or for an image installed by USB.
+bool slotLoaderFloorRead(uint32_t* out);
+bool slotLoaderFloorRaise(uint32_t v);
 
 }  // namespace Upd

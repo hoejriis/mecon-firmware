@@ -2889,6 +2889,214 @@ TEST(LoaderScriptImage, TheImageTheBuildScriptWritesIsSelfDescribedAndAnyByteCha
   EXPECT_FALSE(selfDescribed(erased, tb));
 }
 
+// --- A loader board's slots (UpdLoaderBoard.h): the update service's two-slot calls over the record ---
+
+#include "helpers/updates/UpdLoaderBoard.h"
+
+struct BoardWorld : World {
+  std::vector<uint8_t> buf = std::vector<uint8_t>(PAGE_MAX);
+  std::unique_ptr<Upd::LoaderBoard> board;   // main's, made again each boot as on the board (its Boot is this boot's)
+  BoardWorld() : World(256, 16, 2000, 7) {
+    describe(1500);
+    start();
+  }
+  void start() {
+    board.reset(new Upd::LoaderBoard(rec, stage, backup, main, floor, buf.data(), buf.size()));
+    board->refresh();
+  }
+  // A reset: the loader runs, then main starts and reads the record once.
+  Outcome restart() {
+    const Outcome o = boot();
+    start();
+    return o;
+  }
+  uint32_t size() const { return (uint32_t)image.size(); }
+};
+
+TEST(LoaderBoard, BeforeAnApplyTheOldImageIsSlotOneAndTheStageSlotTwo) {
+  BoardWorld w;
+  EXPECT_EQ(1u, w.board->running());
+  EXPECT_EQ(2u, w.board->written());
+  EXPECT_EQ(1u, w.board->booting());
+  EXPECT_FALSE(w.board->pending());
+  EXPECT_FALSE(w.board->setBoot(2)) << "nothing armed: slot 2 cannot boot";
+  EXPECT_TRUE(w.board->setBoot(1)) << "slot 1 boots already";
+  EXPECT_FALSE(w.board->setBoot(0));
+  EXPECT_FALSE(w.board->setBoot(3));
+}
+
+TEST(LoaderBoard, ActivateArmsOverTheStagesOwnBytesAndTheRebootRunsItOnTrial) {
+  BoardWorld w;
+  ASSERT_TRUE(w.board->activate(w.size()));
+  Record r;
+  ASSERT_EQ(ARMED, recordRead(w.rec, &r));
+  EXPECT_EQ(w.size(), r.length);
+  EXPECT_EQ(0, memcmp(r.sha, w.image_sha, 32)) << "the digest is read from the stage";
+  EXPECT_EQ(2u, w.board->booting());
+  EXPECT_EQ(1u, w.board->running()) << "main still holds the old image until the reboot";
+  EXPECT_TRUE(w.board->setBoot(2));
+  ASSERT_EQ(TRIAL, w.restart().state);
+  EXPECT_TRUE(w.mainIsNew());
+  EXPECT_EQ(2u, w.board->running());
+  EXPECT_EQ(1u, w.board->written());
+  EXPECT_TRUE(w.board->pending());
+  EXPECT_EQ(2u, w.board->booting());
+}
+
+TEST(LoaderBoard, ActivateRefusesASizeItCannotApplyOrAnImageOnTrial) {
+  BoardWorld w;
+  EXPECT_FALSE(w.board->activate(0));
+  EXPECT_FALSE(w.board->activate((uint32_t)w.stage.size() + 1));
+  EXPECT_EQ(NONE, recordState(w.rec)) << "nothing armed by a refusal";
+  ASSERT_TRUE(w.board->activate(w.size()));
+  ASSERT_EQ(TRIAL, w.restart().state);
+  EXPECT_FALSE(w.board->activate(w.size())) << "slot 2 runs: there is no stage to arm";
+  EXPECT_FALSE(w.board->open()) << "and no new transfer during the trial";
+  EXPECT_EQ(TRIAL, recordState(w.rec));
+}
+
+TEST(LoaderBoard, ActivateFailsOnAStageThatDoesNotRead) {
+  BoardWorld w;
+  w.stage.fail_all_reads = true;
+  EXPECT_FALSE(w.board->activate(w.size()));
+  EXPECT_EQ(NONE, recordState(w.rec));
+}
+
+TEST(LoaderBoard, SetBootOneOnTrialIsTheDeadlineAndTheLoaderReverts) {
+  BoardWorld w;
+  ASSERT_TRUE(w.board->activate(w.size()));
+  ASSERT_EQ(TRIAL, w.restart().state);
+  ASSERT_TRUE(w.board->setBoot(1));
+  EXPECT_EQ(1u, w.board->booting());
+  EXPECT_FALSE(w.board->setBoot(2)) << "the deadline cannot be taken back";
+  EXPECT_FALSE(w.board->confirm()) << "too late to confirm";
+  EXPECT_EQ(REVERTED, w.restart().state);
+  EXPECT_TRUE(w.mainIsOld());
+  EXPECT_EQ(1u, w.board->running());
+  EXPECT_FALSE(w.board->pending());
+}
+
+TEST(LoaderBoard, SetBootOneBeforeTheRebootEndsTheArmAndMainIsUntouched) {
+  BoardWorld w;
+  ASSERT_TRUE(w.board->activate(w.size()));
+  ASSERT_TRUE(w.board->setBoot(1));
+  EXPECT_EQ(NONE, recordState(w.rec));
+  EXPECT_EQ(1u, w.board->booting());
+  const int before = w.mainOps() + w.backup.erases + w.backup.programs;
+  EXPECT_EQ(NONE, w.restart().state);
+  EXPECT_EQ(before, w.mainOps() + w.backup.erases + w.backup.programs) << "the loader wrote nothing";
+  EXPECT_TRUE(w.mainIsOld());
+  EXPECT_EQ(1u, w.board->running());
+}
+
+TEST(LoaderBoard, TheConfirmKeepsSlotTwoUntilTheRecordIsEnded) {
+  BoardWorld w;
+  ASSERT_TRUE(w.board->activate(w.size()));
+  ASSERT_EQ(TRIAL, w.restart().state);
+  EXPECT_FALSE(w.board->settle()) << "never during a trial";
+  EXPECT_EQ(TRIAL, recordState(w.rec));
+  ASSERT_TRUE(w.board->confirm());
+  EXPECT_FALSE(w.board->pending());
+  EXPECT_EQ(CONFIRMED, w.restart().state);
+  EXPECT_TRUE(w.mainIsNew());
+  EXPECT_EQ(2u, w.board->running()) << "confirmed: the staged image runs";
+  ASSERT_TRUE(w.board->settle());
+  EXPECT_EQ(NONE, recordState(w.rec));
+  EXPECT_EQ(1u, w.board->running()) << "ended: main's image is slot 1 for the next apply";
+  EXPECT_TRUE(w.mainIsNew());
+  EXPECT_TRUE(w.board->settle()) << "nothing to end";
+}
+
+TEST(LoaderBoard, OpenEndsARecordThatIsOverAndThenNeedsItErased) {
+  BoardWorld w;
+  EXPECT_TRUE(w.board->open());
+  ASSERT_TRUE(w.board->activate(w.size()));
+  ASSERT_EQ(TRIAL, w.restart().state);
+  ASSERT_TRUE(w.board->setBoot(1));
+  ASSERT_EQ(REVERTED, w.restart().state);
+  EXPECT_TRUE(w.board->open()) << "a reverted record is ended first";
+  EXPECT_EQ(NONE, recordState(w.rec));
+}
+
+TEST(LoaderBoard, TheRunningHashIsMainsSelfDescribedImageTrailerAndAll) {
+  BoardWorld w;
+  const std::vector<uint8_t> old = describedImage(1500, 31);
+  uint8_t want[32], got[32];
+  sha(old, want);
+  ASSERT_TRUE(w.board->runningHash(got));
+  EXPECT_EQ(0, memcmp(want, got, 32));
+  ASSERT_TRUE(w.board->activate(w.size()));
+  ASSERT_EQ(TRIAL, w.restart().state);
+  ASSERT_TRUE(w.board->runningHash(got));
+  EXPECT_EQ(0, memcmp(w.image_sha, got, 32)) << "after the apply, the staged image's";
+}
+
+TEST(LoaderBoard, NoRunningHashForAMainThatDoesNotDescribeItself) {
+  BoardWorld w;
+  w.main.b[IMG_DESC_OFF] ^= 1;
+  uint8_t got[32];
+  EXPECT_FALSE(w.board->runningHash(got));
+}
+
+TEST(LoaderBoard, AStagedImageIsDescribedOnlyAtItsWholeLength) {
+  BoardWorld w;
+  EXPECT_TRUE(w.board->imageDescribed(w.stage, w.size()));
+  EXPECT_FALSE(w.board->imageDescribed(w.stage, w.size() - 4));
+  EXPECT_FALSE(w.board->imageDescribed(w.stage, w.size() + 4));
+  w.stage.b[IMG_DESC_OFF] ^= 1;
+  EXPECT_FALSE(w.board->imageDescribed(w.stage, w.size()));
+}
+
+TEST(LoaderBoard, TheFloorRisesThroughTheRecordOnlyOnceConfirmed) {
+  BoardWorld w;
+  uint32_t f = 0;
+  ASSERT_TRUE(w.board->activate(w.size()));
+  EXPECT_FALSE(w.board->raiseFloor(5)) << "armed";
+  ASSERT_EQ(TRIAL, w.restart().state);
+  EXPECT_FALSE(w.board->raiseFloor(5)) << "on trial";
+  ASSERT_TRUE(Upd::floorPageRead(w.floor, &f));
+  EXPECT_EQ(0u, f);
+  ASSERT_TRUE(w.board->confirm());
+  EXPECT_TRUE(w.board->raiseFloor(5));
+  ASSERT_TRUE(Upd::floorPageRead(w.floor, &f));
+  EXPECT_EQ(5u, f);
+}
+
+TEST(LoaderBoard, AnApplyThatNeverConfirmedHoldsTheFloorWhenItIsEnded) {
+  BoardWorld w;
+  ASSERT_TRUE(w.board->activate(w.size()));
+  ASSERT_EQ(TRIAL, w.restart().state);
+  ASSERT_TRUE(w.board->setBoot(1));
+  ASSERT_EQ(REVERTED, w.restart().state);
+  ASSERT_TRUE(w.board->settle());
+  EXPECT_FALSE(w.board->raiseFloor(5)) << "the hold keeps the floor for the image the revert brought back";
+  uint32_t f = 0;
+  ASSERT_TRUE(Upd::floorPageRead(w.floor, &f));
+  EXPECT_EQ(0u, f);
+}
+
+TEST(LoaderBoard, TheNextConfirmReleasesAnEarlierHold) {
+  BoardWorld w;
+  ASSERT_TRUE(w.board->activate(w.size()));
+  ASSERT_EQ(TRIAL, w.restart().state);
+  ASSERT_TRUE(w.board->setBoot(1));
+  ASSERT_EQ(REVERTED, w.restart().state);
+  ASSERT_TRUE(w.board->settle());   // the hold, for the image the revert brought back
+  EXPECT_FALSE(w.board->raiseFloor(5));
+  // The same image applied again, so the hold names the image that is then confirmed: only the release lets it rise.
+  const std::vector<uint8_t> same = describedImage(1500, 31);
+  ASSERT_TRUE(w.board->open());
+  memcpy(w.stage.b.data(), same.data(), same.size());
+  ASSERT_TRUE(w.board->activate((uint32_t)same.size()));
+  ASSERT_EQ(TRIAL, w.restart().state);
+  EXPECT_FALSE(w.board->raiseFloor(5)) << "held, and on trial";
+  ASSERT_TRUE(w.board->confirm());
+  EXPECT_TRUE(w.board->raiseFloor(5)) << "the confirm released the hold";
+  uint32_t f = 0;
+  ASSERT_TRUE(Upd::floorPageRead(w.floor, &f));
+  EXPECT_EQ(5u, f);
+}
+
 int main(int argc, char** argv) {
   ::testing::InitGoogleTest(&argc, argv);
   return RUN_ALL_TESTS();

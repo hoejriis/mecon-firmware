@@ -1099,7 +1099,8 @@ void UpdateService::loop(uint32_t now_ms) {
   // are up and the loop turns), so the bootloader stops reverting it. From here the confirmation deadline decides.
   if (!_valid_marked && now_ms >= VALID_AFTER_MS) {
     _valid_marked = true;
-    if (runningState() == RS_PENDING) markProven();
+    // A loader board's trial lasts until the confirm: its markValid() is the confirm (UpdSlot.h), never the start-up checks.
+    if (runningState() == RS_PENDING && !slotIsLoaderBoard()) markProven();
   }
 #ifdef UPD_DOWNLOAD
   // A download that ended (finished, failed, cancelled, superseded) gives its connection back once its worker is idle.
@@ -1168,7 +1169,7 @@ void UpdateService::loop(uint32_t now_ms) {
   Dep::sha256Finish(_readback, got);
   if (!Dep::constTimeEqual(got, _image_sha, 32)) { failJob("digest-mismatch"); return; }
   if (!slotFinish()) { failJob("bad-image"); return; }   // the platform's own check of the image format
-  if (slotIsStageBoard()) { stagedEnd(); return; }
+  if (slotIsStageBoard() && !slotIsLoaderBoard()) { stagedEnd(); return; }   // a loader board applies it: activated
   activate();
 }
 
@@ -1325,7 +1326,7 @@ void UpdateService::settleRecord() {
   Job* j = nullptr;
   if (t && t->find(r.job, &j) == JobTable::FOUND && !jobTerminal(j->state)) return;   // still awaiting confirmation
   if (!r.confirmed && slotRunning() == r.new_id) return;   // an image never confirmed runs: never settled
-  recordClear();
+  if (recordClear()) slotSettle();   // then the loader record, on a loader board (with the floor hold if never confirmed)
 }
 
 UpdateService::Back UpdateService::backToPrevious(const Record* r) {
@@ -1385,11 +1386,24 @@ void UpdateService::confirmFromRecord(Job& j) {
 // confirmed, so an image the bootloader rolls back never does) or runs unconfirmed because the previous one kept failing.
 void UpdateService::bootReconcile() {
   reconcile();
+  if (slotIsLoaderBoard()) {   // a loader record left over with no record of the service's: it is over, so it is ended
+    Record r;
+    if (!recordLoad(&r)) slotSettle();
+  }
 #ifdef UPD_LORA
   Job* o = openUpdateJob();
   if (o && o->state == JOB_PAUSED && jobLoraGet(*o, nullptr)) snprintf(_orphan, sizeof(_orphan), "%s", o->id);
 #endif
   if (runningState() != RS_PENDING && !_stranded) floorAtBoot();
+}
+
+// The update job is a bootloader-dfu one: on a DFU board, unless a loader board holds the record of an image it applies
+// itself (an app job always saves the record before its reboot; a bootloader-dfu job never does).
+static bool dfuJobs() {
+  if (!slotIsDfuBoard()) return false;
+  if (!slotIsLoaderBoard()) return true;
+  Record r;
+  return !recordLoad(&r) && runningState() != RS_PENDING;   // an image on the loader's trial came by the apply
 }
 
 // The version a bootloader-dfu job expects the next boot to run, from its result ({"dfu":{"version":...}}); "" if none.
@@ -1429,7 +1443,7 @@ void UpdateService::dfuReconcile() {
 }
 
 void UpdateService::reconcile() {
-  if (slotIsDfuBoard()) { dfuReconcile(); return; }
+  if (dfuJobs()) { dfuReconcile(); return; }
   JobTable* t = table();
   Record r;
   const bool have = recordLoad(&r);
@@ -1537,7 +1551,7 @@ bool UpdateService::jobRevert(Job& j) {
     finish(j, JOB_FAILED, "\"error\":\"interrupted\"");
     return true;
   }
-  if (slotIsDfuBoard()) {   // no slot to return to (section 7, step 6): the image stays, and the job says so
+  if (dfuJobs()) {   // no slot to return to (section 7, step 6): the image stays, and the job says so
     char want[sizeof(_version)];
     dfuVersionOf(j, want, sizeof(want));
     const bool installed = want[0] && strcmp(want, runningVersion()) == 0;
@@ -1554,7 +1568,7 @@ bool UpdateService::jobRevert(Job& j) {
 bool UpdateService::jobConfirm(Job& j) {
   // Only once the new image runs and shows it is the one installed: reachability alone never confirms (section 7, step 4).
   if (!_attested || strcmp(_attested_job, j.id) != 0) return false;
-  if (slotIsDfuBoard()) {   // the version is the attestation here, and there is no record or rollback window
+  if (dfuJobs()) {   // the version is the attestation here, and there is no record or rollback window
     JobTable* t = table();
     char m[Job::RESULT_CAP];
     const size_t n = resultObject(m, sizeof(m), nullptr, false, nullptr, nullptr);

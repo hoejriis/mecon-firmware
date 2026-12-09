@@ -28,7 +28,7 @@ mutate upd_image_format_unchecked $U '  if (!slotFinish()) { failJob("bad-image"
 mutate upd_offer_rate_unlimited $U '  if (!paused && _offered_once && (uint32_t)(now_ms - _last_offer_ms) < OFFER_GAP_MS) { c.error = "rate"; return ST_BUSY; }   // 2' '' "$UI::test_offers_that_preflight_refuses"
 mutate upd_stall_ignored $U '    if ((uint32_t)(now_ms - _last_chunk_ms) >= STALL_MS) failJob("stalled");' '' "$UI::test_a_transfer_with_no_chunk_for_ten_minutes_fails"
 mutate upd_any_reboot_reverts $U '  t->awaitConfirm(j, _within_s, false, BOOT_ABNORMAL);' '  t->awaitConfirm(j, _within_s, false, BOOT_SECOND);' "$UI::test_a_normal_reboot_does_not_revert"
-mutate upd_never_marked_valid $U '    if (runningState() == RS_PENDING) markProven();
+mutate upd_never_marked_valid $U '    if (runningState() == RS_PENDING && !slotIsLoaderBoard()) markProven();
   }' '  }' "$UI::test_an_abnormal_reset_reverts_at_once"
 mutate upd_confirm_leaves_the_rollback_window $U '  markProven();   // a reset must not take a confirmed image back' '' "$UI::test_a_pushed_image_installs_attests_and_is_confirmed"
 mutate upd_rollback_not_noticed $U '    if (run && run == r.prev_id) {   // the bootloader returned to the previous slot (a reset before it was marked valid)' '    if (false) {' "$UI::test_a_reset_before_the_image_is_marked_valid_rolls_back"
