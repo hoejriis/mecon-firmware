@@ -1,5 +1,6 @@
 // The nRF52 stage writer (src/helpers/updates/UpdStage.h): whole-page programming, each page erased when the write
-// reaches it, the ragged end padded with 0xFF, a resume at a page boundary keeping the pages before it, a power cut at
+// reaches it, the ragged end padded with 0xFF, a resume at a page boundary or inside a programmed page (read back and
+// programmed again whole) keeping the image's bytes before it, a power cut at
 // every erase and program, and an abandon that erases the first page at once and the rest a page at a time.
 #include <gtest/gtest.h>
 #include <string.h>
@@ -165,24 +166,80 @@ TEST(UpdStage, ResumesAtAPageBoundaryKeepingThePagesBefore) {
   }
 }
 
-TEST(UpdStage, RefusesAResumeOffABoundaryOrPastTheImage) {
+TEST(UpdStage, ResumesInsideAProgrammedPageByReadingItBack) {
+  // A raw LoRa transfer keeps its resume point at a frame (115 bytes), at or below programmed(): inside a page.
+  auto img = image(7 * PS + 13);
+  for (uint32_t at = 1; at < 5 * PS; at += 115) {
+    Flash f(10);
+    uint8_t buf[PS];
+    {
+      StageWriter w(f, 1, 8, buf);
+      ASSERT_TRUE(w.open((uint32_t)img.size()));
+      ASSERT_TRUE(w.write(0, img.data(), 5 * PS + 7));   // five pages programmed, then a reboot
+      ASSERT_GE(w.programmed(), at);
+    }
+    memset(buf, 0x5A, sizeof(buf));                     // a new boot: the RAM page is gone
+    StageWriter again(f, 1, 8, buf);
+    ASSERT_TRUE(again.resume((uint32_t)img.size(), at)) << at;
+    EXPECT_EQ(at, again.written());
+    EXPECT_EQ(at - at % PS, again.programmed());
+    std::vector<uint8_t> got(at % PS + 1);
+    if (at % PS) ASSERT_TRUE(again.read(at - at % PS, got.data(), at % PS));   // the page's first bytes, read back into RAM
+    EXPECT_EQ(0, memcmp(got.data(), img.data() + at - at % PS, at % PS));
+    const int erases_before = f.erases;
+    ASSERT_TRUE(writeAll(again, img, at, 0));
+    ASSERT_TRUE(again.finish());
+    expectStaged(f, 1, img);
+    EXPECT_EQ(8 - (int)(at / PS), f.erases - erases_before);   // the page holding `at` is erased and programmed again, whole
+  }
+}
+
+TEST(UpdStage, AResumeInsideAPageThatCannotBeReadBackFails) {
   Flash f(8);
   uint8_t buf[PS];
   StageWriter w(f, 0, 4, buf);
-  EXPECT_FALSE(w.resume(3 * PS, PS + 1));   // inside a page: its first bytes were in RAM and are lost
+  f.dead = true;
+  EXPECT_FALSE(w.resume(3 * PS, PS + 1));
+  EXPECT_FALSE(w.write(PS + 1, buf, 1));   // not open
+  f.dead = false;
+  EXPECT_TRUE(w.resume(3 * PS, PS + 1));
+}
+
+TEST(UpdStage, AbandonAfterAResumeInsideAPageErasesThatPageToo) {
+  Flash f(8);
+  uint8_t buf[PS];
+  auto img = image(4 * PS);
+  {
+    StageWriter w(f, 0, 4, buf);
+    ASSERT_TRUE(w.open((uint32_t)img.size()));
+    ASSERT_TRUE(w.write(0, img.data(), 3 * PS));
+  }
+  StageWriter w(f, 0, 4, buf);
+  ASSERT_TRUE(w.resume((uint32_t)img.size(), 2 * PS + 5));
+  const int erases = f.erases;
+  w.abandon();
+  while (w.eraseStep()) {}
+  EXPECT_EQ(erases + 3, f.erases);   // pages 0, 1 and 2, the one the resume read back
+  for (size_t i = 0; i < 3 * PS; i++) ASSERT_EQ(0xFF, f.b[i]);
+}
+
+TEST(UpdStage, RefusesAResumePastTheImage) {
+  Flash f(8);
+  uint8_t buf[PS];
+  StageWriter w(f, 0, 4, buf);
   EXPECT_FALSE(w.resume(3 * PS, 3 * PS));   // nothing left to write
   EXPECT_FALSE(w.resume(5 * PS, 0));        // more than the stage holds
   EXPECT_FALSE(w.resume(0, 0));
   EXPECT_TRUE(w.resume(3 * PS, 2 * PS));
 }
 
-// A power cut at every erase and program: the write stops and reports it; after the power returns, a resume at any page
-// boundary up to the pages it had programmed, or a new open, stages the image exactly.
+// A power cut at every erase and program: the write stops and reports it; after the power returns, a resume at what it
+// had programmed or inside its last programmed page, or a new open, stages the image exactly.
 TEST(UpdStage, APowerCutAtEveryOperationLeavesAResumableStage) {
   auto img = image(6 * PS + 100);
   const int total_ops = 2 * 7;
   for (int cut = 0; cut < total_ops; cut++) {
-    for (int restart = 0; restart < 2; restart++) {
+    for (int restart = 0; restart < 3; restart++) {
       Flash f(9);
       uint8_t buf[PS];
       uint32_t kept;
@@ -200,7 +257,8 @@ TEST(UpdStage, APowerCutAtEveryOperationLeavesAResumableStage) {
       // Every page before `kept` is the image's, whole.
       ASSERT_EQ(0, memcmp(f.b.data() + PS, img.data(), kept));
       StageWriter w(f, 1, 8, buf);
-      const uint32_t from = restart ? 0 : kept;
+      // restart 0: at what was programmed; 1: from the start; 2: inside the last programmed page, as a raw transfer's frame
+      const uint32_t from = restart == 1 ? 0 : restart == 2 && kept > 37 ? kept - 37 : kept;
       if (from == 0) ASSERT_TRUE(w.open((uint32_t)img.size()));
       else ASSERT_TRUE(w.resume((uint32_t)img.size(), from));
       ASSERT_TRUE(writeAll(w, img, from, 0));
