@@ -149,14 +149,20 @@ bool slotSetBoot(uint32_t id) {
   return writeOta(o);
 }
 
+static bool marker(const char* suffix) {
+  FILE* f = fopen((base() + suffix).c_str(), "r");
+  if (f) fclose(f);
+  return f != nullptr;
+}
+
 bool slotIsDfuBoard() {
-  static int known = -1;
-  if (known < 0) {
-    FILE* f = fopen((base() + ".dfu-board").c_str(), "r");
-    known = f != nullptr;
-    if (f) fclose(f);
-  }
-  return known == 1;
+  static const bool known = marker(".dfu-board");   // read once a boot
+  return known;
+}
+
+bool slotIsStageBoard() {
+  static const bool known = marker(".stage-board");
+  return known;
 }
 
 void slotEnterDfu() {
@@ -392,6 +398,7 @@ bool markValid() { return esp_ota_mark_app_valid_cancel_rollback() == ESP_OK; }
 
 bool slotIsDfuBoard() { return false; }
 void slotEnterDfu() {}
+bool slotIsStageBoard() { return false; }
 
 const char* runningVersion() { return mecon::versionFull(); }
 
@@ -429,6 +436,7 @@ void slotEnterDfu() { enterSerialDfu(); }   // GPREGRET 0x4e, SoftDevice off, re
 bool slotIsDfuBoard() { return false; }
 void slotEnterDfu() {}
 #endif
+bool slotIsStageBoard() { return false; }   // the Wio's QSPI stage is wired in a later step (LORA_UPDATES.md section 8)
 }  // namespace Upd
 
 #endif

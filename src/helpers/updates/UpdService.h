@@ -278,6 +278,7 @@ private:
   void endTransfer(bool erase);
   void failJob(const char* error, const char* extra = nullptr);
   void activate();
+  void stagedEnd();
   int writeRunning(char* out, size_t cap, bool previous, const char* prev_version, const uint8_t* prev_sha) const;
   size_t resultObject(char* out, size_t cap, const char* members, bool previous, const char* prev_version,
                       const uint8_t* prev_sha) const;

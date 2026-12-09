@@ -67,6 +67,11 @@ const char* runningVersion();
 bool slotIsDfuBoard();
 void slotEnterDfu();
 
+// A target whose written slot is a stage (LORA_UPDATES.md section 8, the nRF52 apply loader): the image is written and
+// verified against the manifest's digest there, and nothing activates it, since the step that applies it is not built.
+// The job then ends `applied`, step `staged`. The simulated board plays one when "<dir>.stage-board" exists.
+bool slotIsStageBoard();
+
 enum RunState : uint8_t { RS_VALID, RS_PENDING, RS_UNKNOWN };
 RunState runningState();   // pending: booted from an install and not yet marked valid (the bootloader's rollback window)
 bool markValid();          // ends the rollback window
