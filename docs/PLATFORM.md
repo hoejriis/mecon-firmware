@@ -68,7 +68,7 @@ On the nRF52 builds, the security floor and the provisioned marker each live in 
 
 | Builds | Linker script | Image region | Floor page | Marker page |
 |---|---|---|---|---|
-| Wio Tracker L1 Repeater, Room server | `boards/nrf52840_s140_v7_floor_eb.ld` | 0x27000–0xEB000 | 0xEB000 | 0xEC000 |
+| Wio Tracker L1 Repeater, Room server (main, above the apply loader at 0x27000–0x2C000) | `boards/nrf52840_s140_v7_loader_main.ld` | 0x2C000–0xEA000 (0xEA000 is the loader's record page) | 0xEB000 | 0xEC000 |
 | Wio Tracker L1 Companion (USB, BLE) | `boards/nrf52840_s140_v7_extrafs.ld` | 0x27000–0xD4000 | 0xEB000 | 0xEC000 |
 | SenseCAP T1000-E, every role | `boards/nrf52840_s140_v7_extrafs_marker.ld` | 0x27000–0xD2000 | 0xD2000 | 0xD3000 |
 

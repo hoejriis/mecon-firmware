@@ -227,7 +227,7 @@ claimed board by board, in [hardware evidence](../HARDWARE_VERIFIED.md), only wh
 | Kind of board | Where the image goes | Apply | Revert | Bench boards |
 |---|---|---|---|---|
 | ESP32 with two app slots | the inactive app slot | UPDATES section 7, unchanged | UPDATES section 7, unchanged | Heltec V3, V4 |
-| nRF52840 with external QSPI flash | staged in QSPI and verified there (a stage board, below); the Repeater and Room server only | not in a release yet: the loader (section 12) and the apply build only for the bench | none yet | Wio Tracker L1 |
+| nRF52840 with external QSPI flash | staged in QSPI and verified there (a stage board, below); the Repeater and Room server only | by the loader (section 12), after it backs up the running image in QSPI *(From the first release after this change.)* | the loader restores the backup (UPDATES section 7) | Wio Tracker L1 |
 | nRF52840 without enough external flash | not enabled | — | — | SenseCAP T1000-E |
 
 A build compiles the path in only where it is enabled (`UPD_LORA`, `src/helpers/updates/UpdFeatures.h`): an ESP32 build, the
@@ -372,11 +372,12 @@ A Backend implements the manager side of sections 3 to 7 against the same fixtur
 
 ### The nRF52 apply loader
 
-> **Status: designed, and its logic built and tested on the host (`src/helpers/updates/UpdLoader.h`), with the QSPI stage
-> writer (`src/helpers/updates/UpdStage.h`) and the job's `staged` end (section 8). The loader program (`src/loader/nrf52`)
-> and a Wio Repeater linked above it, with the running image's side of the apply, build in two bench environments, not in
-> any release. The loader has started main on a Wio test board; an apply has not yet run on one.** Section 8's table and
-> the release builds are unchanged until it ships.
+> **Status: built, its logic tested on the host (`src/helpers/updates/UpdLoader.h`) and in the simulator, with the QSPI
+> stage writer (`src/helpers/updates/UpdStage.h`). The loader program (`src/loader/nrf52`, env `WioTrackerL1_loader`) and
+> the Wio Repeater and Room server linked above it, with the running image's side of the apply, are the release builds of
+> those two roles *(From the first release after this change.)* Their release `.zip` and `.uf2` carry the loader and main joined; main alone is
+> the stage image (UPDATES section 3.1). On a Wio test board, bench builds applied, confirmed and reverted an image (below,
+> "On a board"); a power cut during an apply has not been run on one.**
 
 **Decided by the maintainer (2026-12-03):**
 - **The SenseCAP T1000-E** has no LoRa updates, in any role: it has no external flash, and too little internal room for a
@@ -624,10 +625,15 @@ on trial, and after 3 unconfirmed boots; and a cancel before the reboot, after w
 backed up. **On the host:** the slot mapping, the arm over the stage's own bytes, the deadline, the cancel, the confirm,
 the running hash, and the floor rising only after the confirm, with a hold released by the next confirm.
 **On a board:** the loader, installed with main by serial DFU on a Wio test board, started main on two boots, with the
-identity kept and main's interrupts forwarded.
-**Not yet shown:** an apply on a board (with power cuts at each reboot), what the loader does on a halt on a board, a
-release build carrying the descriptor and trailer, the loader's own reading of them on a board, and a serial DFU and a UF2
-leaving the record page as the bootloader's source says. A torn write of the floor page, a hold
+identity kept and main's interrupts forwarded. Bench builds of the Repeater above the loader (the public test key, private
+radio defaults), each image pushed over the USB console: an apply ran on trial about 70 s after its 44 s push, attested
+its own SHA-256, stayed through a reboot on trial, was confirmed, and stayed through 3 more reboots; a second image left
+unconfirmed with a 30 s window was reverted, the old image back with the same SHA-256, and a late confirm was refused
+`not-awaiting`; applied again with no confirm, it started 3 times and the 4th start ran the old image, `rolled-back`
+([hardware evidence](../HARDWARE_VERIFIED.md)).
+**Not yet shown:** a power cut during an apply on a board, what the loader does on a halt on a board, a release build
+itself on a board, the loader's recognition of a USB install on a board, and a serial DFU and a UF2 leaving the record page
+as the bootloader's source says. A torn write of the floor page, a hold
 or release included, leaves the page unreadable with no way back in the firmware: every install is refused from then on,
 as for a torn floor slot today. Whether a torn word or a torn erase reads the same every time is a bench measurement still to
 make: the design assumes that a page which reads erased once stays erased.
