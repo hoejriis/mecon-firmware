@@ -107,9 +107,14 @@ bool floorRaise(uint32_t v) {
 
 #elif defined(NRF52_PLATFORM) && defined(MECON_FLOOR_PAGE)
 // One flash page named by the env (MECON_FLOOR_PAGE): in the bootloader's preserved app-data region, below the
-// provisioned marker's page, and in no file system of that build. Written through the core's flash cache, as the marker.
+// provisioned marker's page, and in no file system of that build. Written word by word (src/helpers/NrfFlashWords.h), so a
+// raise only clears bits and an erase is only the slot log's own compaction.
 #include <flash/flash_nrf5x.h>
 #include "UpdFloorPage.h"
+#include "helpers/NrfFlashWords.h"
+#ifndef NRF_FLASH_WRAP
+#error "the floor page is written through NrfFlashWords, which needs nrf52_base's NRF_FLASH_WRAP and its --wrap flags"
+#endif
 
 extern "C" uint32_t __etext, __data_start__, __data_end__;
 
@@ -117,18 +122,9 @@ namespace Upd {
 
 namespace {
 
-class NrfFloorPage : public Dep::FlashPage {
+class NrfFloorPage : public NrfFlash::WordPage {
 public:
-  size_t size() const override { return FLASH_NRF52_PAGE_SIZE; }
-  bool read(uint32_t off, void* buf, size_t n) override {
-    return flash_nrf5x_read(buf, (uint32_t)MECON_FLOOR_PAGE + off, n) == (int)n;
-  }
-  bool write(uint32_t off, const void* buf, size_t n) override {
-    if (flash_nrf5x_write((uint32_t)MECON_FLOOR_PAGE + off, buf, n) != (int)n) return false;
-    flash_nrf5x_flush();   // programmed now; the read-back is what proves it
-    return true;
-  }
-  bool erase() override { return flash_nrf5x_erase((uint32_t)MECON_FLOOR_PAGE); }
+  NrfFloorPage() : NrfFlash::WordPage((uint32_t)MECON_FLOOR_PAGE) {}
 };
 
 // Page-aligned and above the whole firmware image: an image grown into the page would make it code.

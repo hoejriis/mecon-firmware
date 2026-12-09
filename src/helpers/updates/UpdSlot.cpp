@@ -563,7 +563,7 @@ uint32_t slotCapacity() { return g_stage.capacity(); }
 }  // namespace Upd
 #include <flash/flash_nrf5x.h>
 #include "UpdLoaderBoard.h"
-#include <nrf_sdm.h>
+#include "helpers/NrfFlashWords.h"
 #include "loader/nrf52/LdrFlash.h"
 #include "loader/nrf52/LdrLayout.h"
 namespace Upd {
@@ -580,26 +580,10 @@ public:
   bool erasePage(uint32_t) override { return false; }
   bool programPage(uint32_t, const void*) override { return false; }
 };
-// A page of internal flash programmed word by word through the NVMC, as the loader writes it (LdrFlash.h): a write only
-// clears bits, which the record's and the floor page's power-cut handling rest on. The core's flash_nrf5x_write cannot
-// serve here: its flush erases the whole page and programs it again, so a power cut between the two leaves the page
-// erased, which the record reads as nothing armed. The NVMC is only the running image's while the SoftDevice is disabled,
-// as on the Repeater and Room server (no BLE); with it enabled, a write or an erase is refused, and the apply with it.
-class NvmcPage : public LdrNrf::FlashPage {
-public:
-  explicit NvmcPage(uint32_t addr) : LdrNrf::FlashPage(addr) {}
-  bool write(uint32_t off, const void* buf, size_t n) override { return nvmcFree() && LdrNrf::FlashPage::write(off, buf, n); }
-  bool erase() override { return nvmcFree() && LdrNrf::FlashPage::erase(); }
-
-private:
-  static bool nvmcFree() {
-    uint8_t sd = 0;
-    sd_softdevice_is_enabled(&sd);
-    return !sd;
-  }
-};
-NvmcPage g_record(LdrNrf::RECORD_PAGE);
-NvmcPage g_floor_page((uint32_t)MECON_FLOOR_PAGE);
+// The record and the floor page, written word by word (src/helpers/NrfFlashWords.h), as the loader writes them
+// (LdrFlash.h): a write only clears bits, which their power-cut handling rests on.
+NrfFlash::WordPage g_record(LdrNrf::RECORD_PAGE);
+NrfFlash::WordPage g_floor_page((uint32_t)MECON_FLOOR_PAGE);
 Ldr::Window g_stage_w(g_qspi, LdrNrf::STAGE_FIRST, LdrNrf::WINDOW_PAGES);
 Ldr::Window g_backup_w(g_qspi, LdrNrf::BACKUP_FIRST, LdrNrf::WINDOW_PAGES);
 MainRegion g_main;

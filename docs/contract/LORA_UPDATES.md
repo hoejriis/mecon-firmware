@@ -588,10 +588,11 @@ update service's two-slot flow (UPDATES section 7) runs over the record:
 - **The running image's hash** is the SHA-256 of main's self-described image, trailer included. The hold's tag is taken
   from it.
 - **The job record** is kept in the internal file system, since the QSPI chip holds the stage and the backup.
-- **Flash writes.** The record and the floor page are programmed word by word through the NVMC, as the loader writes them,
-  so a write only clears bits. The core's cached flash write cannot be used here: it erases the whole page and programs it
-  again. The NVMC is free only while the SoftDevice is disabled, as on the Repeater and Room server; with it enabled, a
-  write is refused, and so is the apply.
+- **Flash writes.** The record and the floor page are programmed word by word, as the loader writes them, so a write
+  only clears bits (`src/helpers/NrfFlashWords.h`, which also writes the floor and marker pages of every other nRF52
+  build): through the NVMC with the SoftDevice disabled, as on the Repeater and Room server, and through the SoftDevice's
+  flash calls while it is enabled. The core's cached flash write is not used: it erases the whole page and programs it
+  again.
 
 **Shown on the host:** a power cut before, during and after every write and erase of an apply, and two cuts in one
 apply, each followed by resets until the board is steady, ends with the new image confirmed when it confirms, the old

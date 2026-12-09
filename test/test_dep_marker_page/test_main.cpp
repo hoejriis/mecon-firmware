@@ -1,6 +1,7 @@
 // The provisioned marker's flash page (src/helpers/deployment/DepMarkerPage.h): the slot log, its fail-closed reading,
 // and every fault a flash page can show (torn writes, failed erases, another firmware's data over the page).
 #include <gtest/gtest.h>
+#include <algorithm>
 #include <string.h>
 #include <vector>
 #include "helpers/deployment/DepMarkerPage.h"
@@ -58,6 +59,31 @@ TEST(MarkerPage, TheSameStateTwiceUsesNoSlot) {
   ASSERT_TRUE(markerPageWrite(p, true));
   ASSERT_TRUE(markerPageWrite(p, true));
   EXPECT_EQ(1, p.writes);
+}
+
+// Issue #775: on the board every write is programmed word by word (src/helpers/NrfFlashWords.h), never by erasing the
+// page and programming it again. So a marker change must only write words that are still erased, within one slot, and
+// change no other word; nothing erases the page but a compaction of a full log.
+TEST(MarkerPage, AChangeProgramsOnlyErasedWordsOfOneSlotAndNeverErases) {
+  RamPage p;
+  for (int i = 0; i < 200; i++) {
+    const std::vector<uint8_t> before = p.b;
+    ASSERT_TRUE(markerPageWrite(p, i % 2 == 0)) << i;
+    size_t first = p.b.size(), last = 0;
+    bool any = false;
+    for (size_t o = 0; o < p.b.size(); o += 4) {
+      if (memcmp(&before[o], &p.b[o], 4) == 0) continue;
+      const uint32_t erased = 0xFFFFFFFFu;
+      ASSERT_EQ(0, memcmp(&before[o], &erased, 4)) << "change " << i << " rewrote a programmed word at " << o;
+      first = std::min(first, o);
+      last = o;
+      any = true;
+    }
+    ASSERT_TRUE(any) << i;
+    EXPECT_LE(last + 4 - first, (size_t)MARKER_SLOT) << "change " << i << ": one slot";
+  }
+  EXPECT_EQ(0, p.erases);
+  EXPECT_EQ(200, p.writes);
 }
 
 TEST(MarkerPage, AFullPageIsErasedOnceEvery256Changes) {
