@@ -100,7 +100,7 @@ heltec_v4_companion_radio_standalone    1860608     141312
 heltec_v4_companion_radio_usb            717824      41984
 heltec_v4_companion_radio_wifi          1445888     118784
 heltec_v4_repeater                      1614848      84992
-heltec_v4_room_server                   1597440      88064
+heltec_v4_room_server                   1598464      88064
 t1000e_companion_radio_ble               655360     168960
 t1000e_companion_radio_usb               648192     164864
 t1000e_repeater                          585728      44032
