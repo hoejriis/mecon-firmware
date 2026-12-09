@@ -348,6 +348,7 @@ bool markValid() {
 #include <esp_image_format.h>
 #include <esp_ota_ops.h>
 #include <esp_partition.h>
+#include <mbedtls/sha256.h>
 
 // The Arduino core marks a freshly installed image valid at once unless this says otherwise (esp32-hal-misc.c). The
 // update service marks it valid itself, once its start-up checks pass (UPDATES.md section 6, stage 1).
@@ -506,16 +507,19 @@ bool runningHash(uint8_t out[32]) {
   const esp_partition_pos_t pos = {run->address, run->size};
   esp_image_metadata_t md;
   if (esp_image_get_metadata(&pos, &md) != ESP_OK || md.image_len == 0 || md.image_len > run->size) return false;
-  Dep::Sha256Ctx c;
-  Dep::sha256Init(&c);
-  static uint8_t buf[1024];
-  for (uint32_t at = 0; at < md.image_len; at += sizeof(buf)) {
+  // mbedtls uses the chip's SHA engine: the whole image (about 1.8 MB) hashes in a fraction of the 2.4 s the software
+  // SHA-256 took at every boot. Same digest, so the release index's sha256 still matches.
+  mbedtls_sha256_context c;
+  mbedtls_sha256_init(&c);
+  bool ok = mbedtls_sha256_starts(&c, 0) == 0;
+  static uint8_t buf[4096];
+  for (uint32_t at = 0; ok && at < md.image_len; at += sizeof(buf)) {
     const uint32_t n = md.image_len - at < sizeof(buf) ? md.image_len - at : sizeof(buf);
-    if (esp_partition_read(run, at, buf, n) != ESP_OK) return false;
-    Dep::sha256Update(&c, buf, n);
+    ok = esp_partition_read(run, at, buf, n) == ESP_OK && mbedtls_sha256_update(&c, buf, n) == 0;
   }
-  Dep::sha256Finish(&c, out);
-  return true;
+  ok = ok && mbedtls_sha256_finish(&c, out) == 0;
+  mbedtls_sha256_free(&c);
+  return ok;
 }
 
 RunState runningState() {
