@@ -122,6 +122,16 @@ struct MqttProfiles {
     if (q.kind == MqttProfile::Discovery) return q.site[0] != 0 && (validAnchor(q.anchor) || q.hasCa());
     return false;
   }
+  // Never zero (docs/MQTT.md, "Never zero"): true when profile i, changed so that it is a discovery profile or not
+  // (`disc_after`), of site `site_after`, with an anchor or without (`anchored_after`), would leave the site it serves now
+  // with no configured discovery profile, which is to say no anchored one. Only a configured discovery profile counts.
+  bool strandsSite(uint8_t i, bool disc_after, const char* site_after, bool anchored_after) const {
+    if (i >= COUNT || p[i].kind != MqttProfile::Discovery || !configured(i)) return false;
+    if (disc_after && anchored_after && strcmp(site_after, p[i].site) == 0) return false;
+    for (uint8_t j = 0; j < COUNT; j++)
+      if (j != i && p[j].kind == MqttProfile::Discovery && configured(j) && strcmp(p[j].site, p[i].site) == 0) return false;
+    return true;
+  }
   uint8_t configuredCount() const {
     uint8_t n = 0;
     for (uint8_t i = 0; i < COUNT; i++) n += configured(i) ? 1 : 0;
@@ -162,8 +172,9 @@ struct MqttProfileChange {
 };
 
 // Handles `set mqtt.profile <n> type|host|port|tls|transport|path|anchor|site|user|pwd|priority|manage <value>`,
-// `set mqtt.profile <n> clear`, `get mqtt.profile <n>`, `get mqtt.profile <n> path` and `get mqtt.profiles [from]`.
+// `set mqtt.profile <n> clear`, `get mqtt.profile <n>`, `get mqtt.profile <n> path|anchor` and `get mqtt.profiles [from]`.
 // Returns false when `command` is none of these. `core` is optional; with it the listing carries each profile's last
-// failure. `posture` is the current security posture. `reply_cap` includes the NUL.
+// failure. `posture` is the current security posture. `reply_cap` includes the NUL. `cable`: the caller is the cable;
+// any other caller may not leave a site with no anchored discovery profile (MqttProfiles::strandsSite).
 bool mqttProfileCommand(MqttProfiles& profiles, const MqttCore* core, uint8_t posture, const char* command,
-                        char* reply, size_t reply_cap, MqttProfileChange& change);
+                        char* reply, size_t reply_cap, MqttProfileChange& change, bool cable);

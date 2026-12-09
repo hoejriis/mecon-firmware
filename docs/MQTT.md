@@ -86,6 +86,30 @@ A manager sets the anchor in one request with `mqtt.profile.anchor`: a fingerpri
 
 **Piece size.** Send pieces of **768 base64 characters**. A signed `ca_add` of that size, with a 31-character request id and a 10-digit job number, is about 1,340 bytes in its envelope, inside the 1,551 bytes of a request over a broker; the operation itself accepts up to 1,024 characters, which only the larger limits of a cable carry. The longest CA (1,920 characters) is three pieces, and the console's 48-character lines are not needed. The same limits apply as for a whole `ca`: at most 1,920 characters in all.
 
+### Never zero, and reading the anchor
+
+_(On main, not yet in a release.)_ A site's trust set is its discovery profiles, each with one anchor. A rotation adds a second anchored profile for the site, checks that the device holds it, and then removes the old one.
+
+**Never zero.** A caller other than the cable may not leave a site with no anchored discovery profile. These changes are refused when they would take away a site's last one:
+- `set mqtt.profile <n> clear`;
+- `anchor clear`, and `ca clear` of a CA anchor;
+- `type static`;
+- `site <another>`.
+
+The CLI answers `ERR: profile <n> is the last anchored discovery profile of site <id>; add another first`. Over the device interface, `net.profile.clear` and `mqtt.profile.anchor` refuse with `refused` / `last-anchor`, and a `config.apply` of such a key reports the key `failed`. Re-anchoring the profile (a new fingerprint or CA) is not a removal, so it is allowed.
+
+Only configured discovery profiles count, which is to say those with a site and an anchor. A profile serving no site yet, a static profile and other sites do not count. The rule applies to the change, one line at a time, so a `config.apply` that swaps two profiles' sites is refused at the first line that would empty a site.
+
+The cable may make any of these changes. That is the local recovery path, as for `in-use`.
+
+**Reading the anchor.** `get mqtt.profile <n> anchor` answers with:
+- `fingerprint <64 hex>`;
+- `ca <64 hex>`: the SHA-256 of the CA's DER, the hash `ca_begin` states;
+- `unset`;
+- `ca unreadable` for a stored CA that does not decode.
+
+The answer to `mqtt.profile.anchor` carries the same hash as `sha256` whenever an anchor is held. So a manager can confirm that every device holds the new anchor before it removes the old one.
+
 **Rules that do not change.** The buffer is the one `ca begin` uses (1.9 KB of heap, allocated only while staging, and one certificate for one profile at a time); it is freed by `ca end`, by a new begin, after 10 minutes without a begin or an add, and at reboot. `in-use` applies to every step: only the cable may stage or end a CA for the profile its own session runs on. The staging is not saved to the prefs: only `ca end` changes the profile.
 
 ### WebSocket
@@ -139,9 +163,10 @@ All of them run on a trusted local transport; the TCP companion port refuses the
 | `set mqtt.profile <n> user <name>` / `pwd <secret>` | with no value, cleared; write-only |
 | `set mqtt.profile <n> priority <0-255>` | higher is tried first |
 | `set mqtt.profile <n> manage on\|off` | lets this broker manage the device over MQTT even in Hardened ([Command-line engine](CLI.md)); only a local caller sets it, off by default, shown in the listing only when on |
-| `set mqtt.profile <n> clear` | removes the profile and its credentials |
+| `set mqtt.profile <n> clear` | removes the profile and its credentials; a caller other than the cable may not remove a site's last anchored discovery profile ([never zero](#never-zero-and-reading-the-anchor)) |
 | `get mqtt.profile <n>` | `<n>: static <host>:<port> tls=on\|off [transport=ws] anchor=fingerprint\|ca\|unset prio=<p> user=set\|unset pwd=set\|unset last=<reason>`, or the discovery form |
 | `get mqtt.profile <n> path` | the WebSocket path, `/mqtt` when none is set |
+| `get mqtt.profile <n> anchor` | `fingerprint <64 hex>`, `ca <64 hex>` (the SHA-256 of the CA's DER) or `unset` ([above](#never-zero-and-reading-the-anchor); on main, not yet in a release) |
 | `get mqtt.profiles [from]` | every configured profile, paged with `... next:<n>` |
 | `get mqtt.status` | `connected profile=<n> broker=<ip>:<port> tls=verified\|unverified\|plain up=<s>`, or the state: `idle`, `connecting`, `backoff`, `no-link`, `off`, with ` browsing` while a browse runs |
 | `set mqtt.enabled 0\|1`, `get mqtt.enabled` | stop or resume without losing the profiles |

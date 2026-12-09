@@ -1219,7 +1219,12 @@ void MyMesh::handleCommand(uint32_t sender_timestamp, char *command, char *reply
   }
 
 #ifdef ENABLE_WIFI_INTERFACE
-  if (netCommand(_prefs, savePrefsNow, this, command, reply)) return;
+  {
+    // The cable: a console line (timestamp 0) that is neither a signed request's nor one over the broker.
+    const bool cable = sender_timestamp == 0 &&
+        Cli::principalOf(Cli::withServerCaller(Cli::Context(Cli::T_USB, Cli::A_CABLE, _prefs.posture))) == Cli::P_CABLE;
+    if (netCommand(_prefs, savePrefsNow, this, command, reply, cable)) return;
+  }
 #endif
 
   // handle ACL related commands

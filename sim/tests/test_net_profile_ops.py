@@ -45,7 +45,7 @@ def test_the_cable_sets_and_clears_both_anchors(nodes, tmp_path):
         assert c.cli(cmd).startswith(">"), cmd
     fp = "ab" * 32
     r = i.request("mqtt.profile.anchor", {"profile": 1, "fingerprint": fp})
-    assert r["status"] == "ok" and r["result"] == {"profile": 1, "anchor": "fingerprint"}, r
+    assert r["status"] == "ok" and r["result"] == {"profile": 1, "anchor": "fingerprint", "sha256": fp}, r
     assert "anchor=" in c.cli("get mqtt.profile 1") and "anchor=unset" not in c.cli("get mqtt.profile 1")
     cert, _ = mqtt_broker.make_ca(str(tmp_path), "npca")
     b64 = mqtt_broker.ca_b64(cert)
@@ -181,7 +181,7 @@ def test_a_ca_installed_in_pieces_over_the_broker_is_trusted_and_a_stranger_is_r
             r = signed({"profile": 1, "ca_add": {"offset": at, "data": data}})
             assert r["status"] == "ok", r
         r = signed({"profile": 1, "ca_end": True})
-        assert r["status"] == "ok" and r["result"] == {"profile": 1, "anchor": "ca"}, r
+        assert r["status"] == "ok" and r["result"] == {"profile": 1, "anchor": "ca", "sha256": sha}, r
         assert "anchor=ca" in d.c.cli("get mqtt.profile 1"), d.c.cli("get mqtt.profile 1")
 
         # profile 2: the same CA, after an end whose hash does not match the text is refused and changes nothing
@@ -215,3 +215,64 @@ def test_a_ca_installed_in_pieces_over_the_broker_is_trusted_and_a_stranger_is_r
     finally:
         for x in made:
             x.stop()
+
+
+def _anchored_discovery(c, i, site, fp, prio=10):
+    for cmd in ("set mqtt.profile %d type discovery" % i, "set mqtt.profile %d site %s" % (i, site),
+                "set mqtt.profile %d anchor %s" % (i, fp), "set mqtt.profile %d priority %d" % (i, prio)):
+        assert c.cli(cmd).startswith(">"), cmd
+
+
+@pytest.mark.timescale(10)
+def test_a_signed_manager_may_not_leave_a_site_with_no_anchored_discovery_profile(nodes, tmp_path, broker):
+    """Never zero (docs/MQTT.md): rotation keeps two anchored profiles for a site and removes the old one; the last one
+    stays. Over a signed request on the broker, with the session on another profile, so in-use is not what refuses."""
+    b = broker()
+    d, dev = mqtt_boot(nodes, tmp_path, "npz", b)
+    _anchored_discovery(d.c, 2, "home", "ab" * 32)
+    _anchored_discovery(d.c, 3, "home", "cd" * 32)
+    assert d.provision()["status"] == "ok"
+    signed = lambda op, args: b.iface_request(dev, wrap(d.node_key, op, args, job=next_job(d)), timeout=10)  # noqa: E731
+    r = signed("net.profile.clear", {"kind": "mqtt", "profile": 2})
+    assert r["status"] == "ok", "a second anchored profile of the site may go: %s" % r
+    assert "(not set)" in d.c.cli("get mqtt.profile 2")
+    r = signed("net.profile.clear", {"kind": "mqtt", "profile": 3})
+    assert r["status"] == "refused" and r["error"] == "last-anchor", r
+    r = signed("mqtt.profile.anchor", {"profile": 3, "clear": True})
+    assert r["status"] == "refused" and r["error"] == "last-anchor", r
+    assert d.c.cli("get mqtt.profile 3 anchor") == "> fingerprint " + "cd" * 32, "the anchor is untouched"
+    # A new anchor on it is not a removal: the site stays anchored.
+    r = signed("mqtt.profile.anchor", {"profile": 3, "fingerprint": "ef" * 32})
+    assert r["status"] == "ok" and r["result"] == {"profile": 3, "anchor": "fingerprint", "sha256": "ef" * 32}, r
+    assert d.c.cli("get mqtt.status").startswith("> connected"), "the session was never touched"
+
+
+@pytest.mark.timescale(10)
+def test_the_anchor_read_shows_the_hash_ca_begin_stated(nodes, tmp_path, broker):
+    """A manager confirms which CA a device holds before it removes the old one: the read gives the SHA-256 of the DER,
+    the hash its own ca_begin stated."""
+    mqtt_broker.require_tools()
+    b = broker()
+    d, dev = mqtt_boot(nodes, tmp_path, "npr", b)
+    _anchored_discovery(d.c, 4, "home", "ab" * 32)
+    assert d.provision()["status"] == "ok"
+    signed = lambda args: b.iface_request(dev, wrap(d.node_key, "mqtt.profile.anchor", args, job=next_job(d)), timeout=10)  # noqa: E731
+    text = mqtt_broker.ca_b64(mqtt_broker.make_ca(str(tmp_path), "nrca")[0])
+    der = base64.b64decode(text)
+    sha = hashlib.sha256(der).hexdigest()
+    assert signed({"profile": 4, "ca_begin": {"size": len(der), "sha256": sha}})["status"] == "ok"
+    for at in range(0, len(text), 512):
+        assert signed({"profile": 4, "ca_add": {"offset": at, "data": text[at:at + 512]}})["status"] == "ok"
+    r = signed({"profile": 4, "ca_end": True})
+    assert r["status"] == "ok" and r["result"] == {"profile": 4, "anchor": "ca", "sha256": sha}, r
+    assert d.c.cli("get mqtt.profile 4 anchor") == "> ca " + sha
+    assert "anchor=ca" in d.c.cli("get mqtt.profile 4")
+
+
+def test_the_cable_may_remove_the_last_anchored_discovery_profile(nodes):
+    """Local recovery: the cable is the one caller the never-zero rule does not bind."""
+    c, i = standalone(nodes, "npk")
+    _anchored_discovery(c, 1, "home", "ab" * 32)
+    r = i.request("net.profile.clear", {"kind": "mqtt", "profile": 1})
+    assert r["status"] == "ok", r
+    assert "(not set)" in c.cli("get mqtt.profile 1")

@@ -231,8 +231,27 @@ static int formatProfile(const MqttProfiles& pr, const MqttCore* core, uint8_t i
                   (unsigned)q.effectivePort(), q.tls ? "on" : "off", ws, anchor, (unsigned)q.prio, user, pwd, manage, last);
 }
 
+// The reply to `get mqtt.profile <n> anchor`: the anchor's kind and its SHA-256, so a manager can confirm which anchor a
+// device holds before it removes another (a fingerprint is one already; for a CA, the hash of its DER, as `ca begin`
+// states it).
+static void formatAnchor(const MqttProfile& q, char* reply, size_t cap) {
+  if (q.hasCa()) {
+    uint8_t der[MqttProfile::CA_B64_MAX / 4 * 3 + 3];
+    const int n = mqttCaDecode(q.ca, der, sizeof(der));
+    if (n <= 0) { snprintf(reply, cap, "> ca unreadable"); return; }
+    uint8_t h[32];
+    mesh::Utils::sha256(h, sizeof(h), der, n);
+    int at = snprintf(reply, cap, "> ca ");
+    for (int k = 0; k < 32 && at + 3 <= (int)cap; k++) at += snprintf(reply + at, cap - at, "%02x", h[k]);
+  } else if (q.anchor[0]) {
+    snprintf(reply, cap, "> fingerprint %s", q.anchor);
+  } else {
+    snprintf(reply, cap, "> unset");
+  }
+}
+
 bool mqttProfileCommand(MqttProfiles& pr, const MqttCore* core, uint8_t posture, const char* command, char* reply,
-                        size_t cap, MqttProfileChange& change) {
+                        size_t cap, MqttProfileChange& change, bool cable) {
   change = MqttProfileChange();
   const char* p;
 
@@ -249,12 +268,23 @@ bool mqttProfileCommand(MqttProfiles& pr, const MqttCore* core, uint8_t posture,
       change.changed = true; change.index = idx; change.credentials = credentials;
       snprintf(reply, cap, "> profile %u %s", (unsigned)idx, msg);
     };
+    // Never zero: a caller other than the cable may not leave the site a profile serves with no anchored discovery
+    // profile, by clearing it or its anchor, making it static or moving it to another site. The cable may (local recovery).
+    auto strands = [&](bool disc_after, const char* site_after, bool anchored_after) {
+      if (cable || !pr.strandsSite(idx, disc_after, site_after, anchored_after)) return false;
+      snprintf(reply, cap, "ERR: profile %u is the last anchored discovery profile of site %s; add another first", (unsigned)idx, q.site);
+      return true;
+    };
     if (strcmp(p, "clear") == 0) {
+      if (strands(false, "", false)) return true;
       pr.clear(idx);
       done(true, "cleared");
     } else if (memcmp(p, "type ", 5) == 0) {
       const char* v = p + 5;
-      if (strcmp(v, "static") == 0) { q.kind = MqttProfile::Static; done(true, "is a static profile"); }
+      if (strcmp(v, "static") == 0) {
+        if (strands(false, "", false)) return true;
+        q.kind = MqttProfile::Static; done(true, "is a static profile");
+      }
       else if (strcmp(v, "discovery") == 0) { q.kind = MqttProfile::Discovery; done(true, "is a discovery profile"); }
       else snprintf(reply, cap, "ERR: type is static or discovery");
     } else if (memcmp(p, "host ", 5) == 0) {
@@ -291,7 +321,10 @@ bool mqttProfileCommand(MqttProfiles& pr, const MqttCore* core, uint8_t posture,
       else { setText(q.path, sizeof(q.path), strcmp(v, "/mqtt") == 0 ? "" : v); done(true, "path updated"); }
     } else if (memcmp(p, "anchor ", 7) == 0) {
       const char* v = p + 7;
-      if (strcmp(v, "clear") == 0) { q.anchor[0] = 0; pr.clearCa(idx); done(true, "anchor cleared"); }
+      if (strcmp(v, "clear") == 0) {
+        if (strands(true, q.site, false)) return true;
+        q.anchor[0] = 0; pr.clearCa(idx); done(true, "anchor cleared");
+      }
       else if (!setAnchor(q.anchor, v)) snprintf(reply, cap, "ERR: anchor is the SHA-256 fingerprint of the broker certificate, 64 hex digits (or clear); a CA certificate is set with ca begin|add|end");
       else { pr.clearCa(idx); done(true, "anchor updated"); }
     } else if (memcmp(p, "ca ", 3) == 0) {
@@ -369,6 +402,7 @@ bool mqttProfileCommand(MqttProfiles& pr, const MqttCore* core, uint8_t posture,
         else if (r == MqttProfiles::CA_NOMEM) snprintf(reply, cap, "ERR: out of memory; the profile is unchanged");
         else snprintf(reply, cap, "ERR: ca is not one complete base64 DER certificate; the profile is unchanged");
       } else if (strcmp(v, "clear") == 0) {
+        if (q.hasCa() && strands(true, q.site, false)) return true;   // a CA clear leaves no anchor (a CA replaced the fingerprint)
         pr.clearCa(idx);
         if (pr.stage_ && pr.stage_idx_ == idx) pr.dropStage();
         done(true, "CA certificate cleared");
@@ -376,6 +410,7 @@ bool mqttProfileCommand(MqttProfiles& pr, const MqttCore* core, uint8_t posture,
     } else if (memcmp(p, "site ", 5) == 0) {
       const char* v = p + 5;
       if (!*v || !nameChars(v) || strlen(v) >= MqttProfile::SITE_BUF) snprintf(reply, cap, "ERR: site ID is 1-23 characters: letters, digits, . - _");
+      else if (strands(true, v, true)) return true;
       else { setText(q.site, sizeof(q.site), v); done(true, "site ID updated"); }
     } else if (strcmp(p, "name") == 0 || memcmp(p, "name ", 5) == 0) {
       const char* v = p[4] ? p + 5 : "";
@@ -424,6 +459,7 @@ bool mqttProfileCommand(MqttProfiles& pr, const MqttCore* core, uint8_t posture,
     }
     if (strcmp(p, " path") == 0) { snprintf(reply, cap, "> %s", pr.p[idx].wsPath()); return true; }
     if (strcmp(p, " name") == 0) { snprintf(reply, cap, "> %s", pr.p[idx].name); return true; }   // not in the line: see formatProfile
+    if (strcmp(p, " anchor") == 0) { formatAnchor(pr.p[idx], reply, cap); return true; }
     if (pr.p[idx].kind == MqttProfile::Unset) { snprintf(reply, cap, "> %u: (not set)", (unsigned)idx); return true; }
     int n = snprintf(reply, cap, "> ");
     formatProfile(pr, core, idx, reply + n, cap - n);

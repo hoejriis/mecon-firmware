@@ -129,7 +129,7 @@ mutate mqtt_discovery_ca_not_a_usable_anchor $MQ_PROF_H "(validAnchor(q.anchor) 
 mutate mqtt_discovery_ca_not_a_usable_anchor_sim $MQ_PROF_H "(validAnchor(q.anchor) || q.hasCa())" "validAnchor(q.anchor)" $MQ_SIM::test_a_discovery_ca_anchor_checks_the_chain_and_a_rogue_ca_is_refused
 mutate mqtt_ca_does_not_replace_the_fingerprint $MQ_PROF_C "  p[i].anchor[0] = 0;    // a profile has one anchor: the CA replaces a leaf fingerprint" "" unit:test_mqtt_prefs
 mutate mqtt_fingerprint_does_not_replace_the_ca $MQ_PROF_C "      else { pr.clearCa(idx); done(true, \"anchor updated\"); }" "      else { done(true, \"anchor updated\"); }" unit:test_mqtt_prefs
-mutate mqtt_anchor_clear_keeps_the_ca $MQ_PROF_C "{ q.anchor[0] = 0; pr.clearCa(idx); done(true, \"anchor cleared\"); }" "{ q.anchor[0] = 0; done(true, \"anchor cleared\"); }" unit:test_mqtt_prefs
+mutate mqtt_anchor_clear_keeps_the_ca $MQ_PROF_C "q.anchor[0] = 0; pr.clearCa(idx); done(true, \"anchor cleared\");" "q.anchor[0] = 0; done(true, \"anchor cleared\");" unit:test_mqtt_prefs
 mutate mqtt_truncated_ca_accepted $MQ_PROF_C "  if (hdr + len != n) return -1;" "" unit:test_mqtt_prefs
 mutate mqtt_truncated_ca_accepted_sim $MQ_PROF_C "  if (hdr + len != n) return -1;" "" $MQ_SIM::test_a_damaged_ca_is_refused_at_ca_end_and_the_profile_keeps_its_anchor
 mutate mqtt_ca_add_saves_the_prefs $MQ_PROF_C "        pr.stage_len_ = (uint16_t)(pr.stage_len_ + n);

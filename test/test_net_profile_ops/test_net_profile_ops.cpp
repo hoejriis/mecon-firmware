@@ -58,18 +58,19 @@ bool runCli(void* u, const char* line, char* reply, size_t cap);
 bool authAll(void*, const OpEntry&, const Request&) { return true; }
 
 Status opAnchor(OpContext& c);
-const OpEntry OPS[] = {{"mqtt.profile.anchor", opAnchor, PRIV_WRITE, true}};
+Status opClear(OpContext& c);
+const OpEntry OPS[] = {{"mqtt.profile.anchor", opAnchor, PRIV_WRITE, true}, {"net.profile.clear", opClear, PRIV_WRITE, true}};
 
 struct Rig {
   MqttProfiles profiles;
   bool cable = false;
   uint8_t in_use = NET_NONE;
-  Dispatcher d{OPS, 1, authAll, nullptr, this};
+  Dispatcher d{OPS, 2, authAll, nullptr, this};
   ResultCache cache;
   int n = 0;
   Rig() { g_mock_millis = 1000; }
-  std::string call(const std::string& args) {
-    std::string m = "{\"v\":1,\"id\":\"t" + std::to_string(++n) + "\",\"op\":\"mqtt.profile.anchor\",\"args\":" + args + "}";
+  std::string call(const std::string& args, const char* op = "mqtt.profile.anchor") {
+    std::string m = "{\"v\":1,\"id\":\"t" + std::to_string(++n) + "\",\"op\":\"" + op + "\",\"args\":" + args + "}";
     std::vector<char> out(2048);
     int len = d.handle(m.data(), m.size(), out.data(), out.size(), &cache);
     return len < 0 ? "<overflow>" : std::string(out.data(), len);
@@ -92,7 +93,7 @@ struct Rig {
   std::string cli(const char* line) {
     char reply[160];
     MqttProfileChange ch;
-    mqttProfileCommand(profiles, nullptr, Posture::NORMAL, line, reply, sizeof(reply), ch);
+    mqttProfileCommand(profiles, nullptr, Posture::NORMAL, line, reply, sizeof(reply), ch, true);   // the test's own set-up: the cable
     return reply;
   }
 };
@@ -100,13 +101,19 @@ struct Rig {
 bool runCli(void* u, const char* line, char* reply, size_t cap) {
   Rig* r = static_cast<Rig*>(u);
   MqttProfileChange ch;
-  return mqttProfileCommand(r->profiles, nullptr, Posture::NORMAL, line, reply, cap, ch);
+  return mqttProfileCommand(r->profiles, nullptr, Posture::NORMAL, line, reply, cap, ch, r->cable);
 }
 
 Status opAnchor(OpContext& c) {
   Rig* r = static_cast<Rig*>(c.user);
   NetProfileHost h{runCli, r, r->cable, 0, MqttProfiles::COUNT, NET_NONE, r->in_use};
   return opMqttAnchor(c, h);
+}
+
+Status opClear(OpContext& c) {
+  Rig* r = static_cast<Rig*>(c.user);
+  NetProfileHost h{runCli, r, r->cable, 0, MqttProfiles::COUNT, NET_NONE, r->in_use};
+  return opNetProfileClear(c, h);
 }
 
 bool has(const std::string& s, const std::string& part) { return s.find(part) != std::string::npos; }
@@ -335,6 +342,52 @@ TEST(AnchorPieces, TheWholeCertificateFormAndTheConsoleStillWork) {
   EXPECT_EQ("> profile 1 ca: send ca add <base64>, then ca end", r.cli("set mqtt.profile 1 ca begin"));
   EXPECT_EQ("> ca 4 chars", r.cli("set mqtt.profile 1 ca add AAAA"));
   EXPECT_EQ(0u, r.cli("set mqtt.profile 1 ca end").find("ERR: ca is not one complete")) << "no size or hash promised, none checked";
+}
+
+// ---- Never zero over the device interface: a signed manager may not leave a site with no anchored discovery profile
+
+static const char* FP = "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff";
+
+static void anchoredDiscovery(Rig& r, unsigned idx, const char* site) {
+  r.cli(("set mqtt.profile " + std::to_string(idx) + " type discovery").c_str());
+  r.cli(("set mqtt.profile " + std::to_string(idx) + " site " + site).c_str());
+  r.cli(("set mqtt.profile " + std::to_string(idx) + " anchor " + FP).c_str());
+}
+
+TEST(NeverZero, TheLastAnchoredDiscoveryProfileOfASiteCannotBeClearedRemotely) {
+  Rig r;
+  anchoredDiscovery(r, 1, "home");
+  std::string a = r.call("{\"kind\":\"mqtt\",\"profile\":1}", "net.profile.clear");
+  EXPECT_TRUE(has(a, "\"status\":\"refused\"") && has(a, "last-anchor")) << a;
+  EXPECT_EQ(MqttProfile::Discovery, r.profiles.p[1].kind);
+  a = r.call("{\"profile\":1,\"clear\":true}");
+  EXPECT_TRUE(has(a, "\"status\":\"refused\"") && has(a, "last-anchor")) << a;
+  EXPECT_STREQ(FP, r.profiles.p[1].anchor);
+  r.cable = true;
+  EXPECT_TRUE(Rig::ok(r.call("{\"profile\":1,\"clear\":true}"))) << "the cable may";
+  EXPECT_EQ(0, r.profiles.p[1].anchor[0]);
+}
+
+TEST(NeverZero, ASecondAnchoredProfileCanBeCleared) {
+  Rig r;
+  anchoredDiscovery(r, 1, "home");
+  anchoredDiscovery(r, 2, "home");
+  EXPECT_TRUE(Rig::ok(r.call("{\"kind\":\"mqtt\",\"profile\":1}", "net.profile.clear")));
+  EXPECT_EQ(MqttProfile::Unset, r.profiles.p[1].kind);
+  const std::string a = r.call("{\"kind\":\"mqtt\",\"profile\":2}", "net.profile.clear");
+  EXPECT_TRUE(has(a, "last-anchor")) << "now it is the last: " << a;
+}
+
+TEST(AnchorRead, TheAnswerNamesTheSha256OfTheAnchorHeld) {
+  Rig r;
+  const std::vector<uint8_t> der = fakeDer(300);
+  std::string a = r.send(1, der);
+  EXPECT_TRUE(has(a, "\"anchor\":\"ca\"") && has(a, "\"sha256\":\"" + shaHex(der) + "\"")) << a;
+  EXPECT_EQ("> ca " + shaHex(der), r.cli("get mqtt.profile 1 anchor")) << "the hash ca_begin stated";
+  a = r.call(std::string("{\"profile\":1,\"fingerprint\":\"") + FP + "\"}");
+  EXPECT_TRUE(has(a, "\"anchor\":\"fingerprint\"") && has(a, "\"sha256\":\"" + std::string(FP) + "\"")) << a;
+  a = r.call("{\"profile\":1,\"clear\":true}");
+  EXPECT_TRUE(has(a, "\"anchor\":\"unset\"") && !has(a, "sha256")) << a;
 }
 
 int main(int argc, char** argv) {

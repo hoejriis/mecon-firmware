@@ -2,14 +2,15 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/hoejriis/mecon-firmware/docs/contract/schema/mqtt.profile.anchor.result.json",
   "title": "Result of mqtt.profile.anchor",
-  "description": "The broker profile and the trust anchor it now holds: a certificate fingerprint, a CA certificate, or none (unset, the CLI's word). The pieces of a CA sent in several requests (ca_begin, ca_add) answer with the number of base64 characters staged so far and change no anchor; ca_end answers with the anchor. A caller other than the cable may not change the anchor of the profile its own session runs on (refused, in-use).",
+  "description": "The broker profile and the trust anchor it now holds: a certificate fingerprint, a CA certificate, or none (unset, the CLI's word). The pieces of a CA sent in several requests (ca_begin, ca_add) answer with the number of base64 characters staged so far and change no anchor; ca_end answers with the anchor. A caller other than the cable may not change the anchor of the profile its own session runs on (refused, in-use), nor clear the anchor of the last anchored discovery profile of a site (refused, last-anchor).",
   "type": "object",
   "additionalProperties": false,
   "required": ["profile"],
   "properties": {
     "profile": {"type": "integer", "minimum": 0, "maximum": 5},
     "anchor": {"enum": ["fingerprint", "ca", "unset"]},
-    "staged": {"type": "integer", "minimum": 0, "maximum": 1920, "description": "ca_begin and ca_add: base64 characters of the CA held in the staging buffer"}
+    "staged": {"type": "integer", "minimum": 0, "maximum": 1920, "description": "ca_begin and ca_add: base64 characters of the CA held in the staging buffer"},
+    "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$", "description": "With an anchor held: its identity, the fingerprint itself or the SHA-256 of the CA's DER (the hash ca_begin states). Absent for unset."}
   },
   "oneOf": [
     {"required": ["anchor"]},
