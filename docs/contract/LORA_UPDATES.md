@@ -253,7 +253,11 @@ resume after a reboot are as on any board (section 7). The reference manager ret
 - **A reboot keeps whole pages.** The page being collected is in RAM, so a raw transfer keeps as its resume point the frame
   that holds the first byte past the pages programmed, and sends the frames from there again; the stage reads that page's
   first bytes back and programs it again, whole. A deflate transfer resumes at a 64 KB piece, which is always whole pages.
-- **Shown on the simulated board only.** The QSPI driver and the stage on a real Wio are not yet tested on hardware.
+- **Shown so far.** The job's `staged` end and a resume after a reboot, on the simulated board. On a Wio Tracker L1 Repeater
+  (a bench build's `stage test`, which writes a known stream through the same slot calls in 115-byte pieces, takes it up
+  again halfway inside a page, and hashes the stage read back): 10,000 B, 703,803 B and the whole 1,048,576 B staged with the
+  same hash, the largest written in 11.5 s; one byte more is refused. Not yet shown: a transfer over LoRa, or a push over
+  USB, into a real board's stage.
 
 ## 9. Radio and airtime
 
