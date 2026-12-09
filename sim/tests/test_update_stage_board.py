@@ -63,11 +63,11 @@ def test_a_reboot_of_a_stage_board_mid_transfer_resumes_from_the_last_whole_page
     img = image(9000)   # 79 frames
     n, d, g = stage_pair(nodes, ether, "sb", 85)
     clock = Clock()
-    m, gw, _ = manager(d, g, img, "sb", block=16, now=clock)
+    m, gw, _ = manager(d, g, img, "sb", block=8, now=clock)
 
     def log(s):
-        if s.startswith("block at 32 "):
-            clock.skip(10 ** 5)   # stop after three blocks: 48 frames
+        if s.startswith("block at 40 "):
+            clock.skip(10 ** 5)   # stop after six blocks of 8: 48 frames
     m.log = log
     m.start()
     job = m.job
