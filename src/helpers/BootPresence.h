@@ -17,11 +17,13 @@
 namespace BootPresence {
 
 #if defined(ESP32)
-static const int MAX_NAMES = 160;
-static const int NAME_LEN = 32;
+// Each name is kept as a 32-bit hash of its last path part. A board with a few hundred contacts holds well over a
+// hundred files (contact buckets, advert blobs), and a table that fills turns the listing off for the whole boot, so
+// every leftover check is looked up again. Two names with the same hash only make a lookup happen: the safe direction.
+static const int MAX_NAMES = 1024;
 
 struct State {
-  char (*names)[NAME_LEN] = nullptr;
+  uint32_t* hashes = nullptr;
   int count = 0;
   bool active = false;
 };
@@ -36,32 +38,36 @@ inline const char* baseName(const char* path) {
   return slash ? slash + 1 : path;
 }
 
+inline uint32_t hashOf(const char* path) {   // FNV-1a of the last path part
+  uint32_t h = 2166136261u;
+  for (const char* p = baseName(path); *p; p++) h = (h ^ (uint8_t)*p) * 16777619u;
+  return h;
+}
+
 // Records a name; false when the table is full (the listing is then not trusted).
 inline bool note(const char* path) {
   State& s = state();
-  if (!s.names) return false;
-  const char* b = baseName(path);
-  for (int i = 0; i < s.count; i++) if (strncmp(s.names[i], b, NAME_LEN - 1) == 0) return true;
+  if (!s.hashes) return false;
+  const uint32_t h = hashOf(path);
+  for (int i = 0; i < s.count; i++) if (s.hashes[i] == h) return true;
   if (s.count >= MAX_NAMES) { s.active = false; return false; }
-  strncpy(s.names[s.count], b, NAME_LEN - 1);
-  s.names[s.count][NAME_LEN - 1] = 0;
-  s.count++;
+  s.hashes[s.count++] = h;
   return true;
 }
 
 inline bool mayExist(const char* path) {
   State& s = state();
   if (!s.active) return true;
-  const char* b = baseName(path);
-  for (int i = 0; i < s.count; i++) if (strncmp(s.names[i], b, NAME_LEN - 1) == 0) return true;
+  const uint32_t h = hashOf(path);
+  for (int i = 0; i < s.count; i++) if (s.hashes[i] == h) return true;
   return false;
 }
 
 inline void end() {
   State& s = state();
   s.active = false;
-  delete[] s.names;
-  s.names = nullptr;
+  delete[] s.hashes;
+  s.hashes = nullptr;
   s.count = 0;
 }
 
@@ -71,8 +77,8 @@ template <typename FS_T>
 inline void begin(FS_T& fs) {
   end();
   State& s = state();
-  s.names = new (std::nothrow) char[MAX_NAMES][NAME_LEN];
-  if (!s.names) return;
+  s.hashes = new (std::nothrow) uint32_t[MAX_NAMES];
+  if (!s.hashes) return;
   auto root = fs.open("/", "r");
   if (!root || !root.isDirectory()) { end(); return; }
   bool complete = true;

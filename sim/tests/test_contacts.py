@@ -496,6 +496,28 @@ def test_boot_looks_up_no_file_that_is_not_there(nodes, tmp_path):
     assert count == 20, "every contact is still loaded"
 
 
+def test_a_boot_with_hundreds_of_files_still_looks_up_no_file_that_is_not_there(nodes, tmp_path):
+    # Measured on a Heltec V3 Companion with a few hundred contacts: over 160 files (contact buckets, advert blobs). The
+    # listing then filled its table, turned itself off, and the boot looked up every .tmp/.new leftover again: about
+    # 100 lookups of missing names at about 0.1 s each. The listing now holds 1,024 names.
+    node, calls = _counted(nodes, tmp_path, "manyfiles")
+    node.start()
+    c, _ = _calls_after_boot(node, calls)
+    node.stop()
+    spare = os.path.join(node.dir, "spare")
+    os.makedirs(spare, exist_ok=True)
+    for i in range(400):
+        with open(os.path.join(spare, "f%04d" % i), "w") as f:
+            f.write("x")
+    open(calls, "w").close()
+    before = len(node_log(node).splitlines())
+    node.start()
+    c, again = _calls_after_boot(node, calls)
+    assert _files_present(node) >= 1 and len(os.listdir(spare)) == 400
+    assert again["missing"] == 0, "a boot with 400 more files looked up missing files: %r" % [
+        l for l in node_log(node).splitlines()[before:] if l.startswith("SIMFS missing")]
+
+
 def test_a_contact_save_looks_up_no_file_that_is_not_there(nodes, tmp_path):
     # Measured on a Heltec V3 with 230+ contacts: each new bucket's save held the loop 5.4 s. Saving a bucket looked
     # up names that were not there (the bucket itself when new, its .tmp and .new leftovers, and the old file to
