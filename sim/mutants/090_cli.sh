@@ -174,11 +174,20 @@ mutate boot_repeater_mesh_unmarked examples/simple_repeater/main.cpp 'mecon::boo
 mutate boot_presence_never_listed examples/companion_radio/main.cpp '  BootPresence::begin(SPIFFS);   // one listing' '  // BootPresence::begin(SPIFFS);   // one listing' $CT_SIM::test_boot_looks_up_no_file_that_is_not_there
 mutate boot_presence_recover_ignores_listing src/helpers/AtomicFile.h '  if (BootPresence::mayExist(tmp) && fs->exists(tmp)) fs->remove(tmp);   // never verified' '  if (fs->exists(tmp)) fs->remove(tmp);   // never verified' $CT_SIM::test_boot_looks_up_no_file_that_is_not_there
 mutate boot_presence_says_absent_for_everything src/helpers/BootPresence.h '  if (!s.active) return true;
-  const uint32_t h = hashOf(path);' '  if (!s.active) return true;
+  for (int i' '  if (!s.active) return true;
   return false;
-  const uint32_t h = hashOf(path);' $CT_SIM::test_a_swap_left_by_a_power_cut_in_a_high_bucket_is_recovered_at_boot
+  for (int i' $CT_SIM::test_a_swap_left_by_a_power_cut_in_a_high_bucket_is_recovered_at_boot
 # the listing holds no more names than the old table did: a store of a few hundred files turns it off, and every leftover is looked up
 mutate boot_presence_old_capacity src/helpers/BootPresence.h 'static const int MAX_NAMES = 1024;' 'static const int MAX_NAMES = 160;' $CT_SIM::test_a_boot_with_hundreds_of_files_still_looks_up_no_file_that_is_not_there
+
+# a discard at boot looks up the snapshot names the listing already says are absent
+mutate boot_presence_discard_ignores_listing src/helpers/AtomicFile.h '  if (BootPresence::mayExist(path) && fs->exists(path)) fs->remove(path);' '  if (fs->exists(path)) fs->remove(path);' $CT_SIM::test_a_standalone_boot_looks_up_no_file_that_is_not_there
+
+# the listing ends in setup again: the bond clear, the standing report and the management binding are looked up
+mutate boot_presence_ends_in_setup examples/companion_radio/main.cpp '  the_mesh.begin();
+  // The listing ends after the first loop pass' '  the_mesh.begin();
+  BootPresence::end();
+  // The listing ends after the first loop pass' $CT_SIM::test_a_standalone_boot_looks_up_no_file_that_is_not_there
 
 # the CLI reference page is checked against the registry and the MECON handlers
 mutate cli_reference_registry_row_misspelt docs/CLI_REFERENCE.md '| `neighbors` | List nearby repeaters heard.' '| `neighbours` | List nearby repeaters heard.' sim/tests/test_cli_reference_sync.py
