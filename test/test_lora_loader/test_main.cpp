@@ -298,6 +298,7 @@ static std::vector<uint8_t> describedImage(size_t total, uint32_t seed) {
   const uint32_t d[2] = {IMG_MAGIC, len};
   memcpy(v.data() + IMG_DESC_OFF, d, sizeof(d));
   uint8_t t[IMG_TRAILER_LEN];
+  memset(t, 0xFF, sizeof(t));   // the trailer's last 4 bytes are 0xFF (bin/mecon_image.py)
   Dep::sha256(v.data(), len, t);
   const uint32_t tm = IMG_END_MAGIC;
   memcpy(t + 32, &tm, 4);
