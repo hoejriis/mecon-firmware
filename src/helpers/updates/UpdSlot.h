@@ -5,6 +5,8 @@
 //                          reaches it), activated with esp_ota_set_boot_partition. The bootloader's app rollback is the
 //                          first stage of the rollback: an image boots pending-verify and is marked valid once its
 //                          start-up checks pass (markValid); a reset before that returns to the previous slot.
+//   nRF52 + UPD_STAGE_QSPI the stage in the Wio Tracker L1's QSPI flash (UpdQspi.h), written by the stage writer (UpdStage.h)
+//                          and never activated: a stage board (slotIsStageBoard). The Repeater and Room server only.
 //   simulated boards       files beside the data directory: <dir>.ota0 and <dir>.ota1 hold the two slots' images and
 //                          <dir>.otadata the running slot, the slot the next boot runs and the pending-verify flag. The
 //                          start of a node is its bootloader: slotBoot() switches slots and rolls back as ESP32 does.
@@ -37,6 +39,9 @@ inline uint32_t slotFirstErase(uint32_t offset, uint32_t sector) { return (offse
 // The write is complete: the platform checks the image's own format (esp_ota_end, or esp_image_verify for a resumed write).
 // False: it is not a bootable image.
 bool slotFinish();
+// The bytes of the write in progress that a reboot keeps, which a resume may start at or below: on a stage (an nRF52 with
+// UPD_STAGE_QSPI), the whole pages programmed so far, as the page collecting is in RAM; elsewhere every byte written.
+uint32_t slotKept();
 // Abandons a write and erases the first sector, so the slot holds no bootable image; eraseStep() erases the rest one
 // sector per call and returns false once nothing is left. Erasing never runs in one go: it would hold the loop.
 void slotAbandon();
@@ -69,7 +74,8 @@ void slotEnterDfu();
 
 // A target whose written slot is a stage (LORA_UPDATES.md section 8, the nRF52 apply loader): the image is written and
 // verified against the manifest's digest there, and nothing activates it, since the step that applies it is not built.
-// The job then ends `applied`, step `staged`. The simulated board plays one when "<dir>.stage-board" exists.
+// The job then ends `applied`, step `staged`. The nRF52 with UPD_STAGE_QSPI is one; the simulated board plays one when
+// "<dir>.stage-board" exists, and then keeps a resume at a whole 4 KB page (slotKept), as the QSPI stage does.
 bool slotIsStageBoard();
 
 enum RunState : uint8_t { RS_VALID, RS_PENDING, RS_UNKNOWN };

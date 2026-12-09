@@ -3,6 +3,7 @@
 #include <helpers/HeapFloor.h>
 #include <helpers/HeapWatch.h>
 #include <helpers/BatterySleepRun.h>
+#include <helpers/updates/UpdStageBench.h>
 #include <helpers/AuditLog.h>
 #include <helpers/BootTimes.h>
 #include <helpers/BootPresence.h>
@@ -438,6 +439,9 @@ void loop() {
     bool done = false;
 #if defined(MECON_BATTERY_TEST_OFFSET) && defined(BATTERY_SLEEP)
     done = BatterySleep::testLine(command, reply, sizeof(reply));   // the bench offset: this cable's lines only
+#endif
+#if defined(UPD_STAGE_QSPI) && defined(MECON_STAGE_BENCH)
+    if (!done) done = Upd::stageBenchLine(command, reply, sizeof(reply));   // a bench build only: this cable's lines
 #endif
 #ifdef ETHERNET_ENABLED
     if (!done && !ethernet_handle_command(command, reply)) {

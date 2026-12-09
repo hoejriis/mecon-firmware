@@ -227,11 +227,12 @@ claimed board by board, in [hardware evidence](../HARDWARE_VERIFIED.md), only wh
 | Kind of board | Where the image goes | Apply | Revert | Bench boards |
 |---|---|---|---|---|
 | ESP32 with two app slots | the inactive app slot | UPDATES section 7, unchanged | UPDATES section 7, unchanged | Heltec V3, V4 |
-| nRF52840 with external QSPI flash | staged in QSPI, then copied into the application by a step to be designed | to be designed (section 12) | none: the bootloader keeps one image | Wio Tracker L1 |
+| nRF52840 with external QSPI flash | staged in QSPI and verified there (a stage board, below); the Repeater and Room server only | not yet: the loader (section 12) is not built | none yet | Wio Tracker L1 |
 | nRF52840 without enough external flash | not enabled | — | — | SenseCAP T1000-E |
 
-A build compiles the path in only where it is enabled (`UPD_LORA`, `src/helpers/updates/UpdFeatures.h`): an ESP32 build and the
-simulator. Any other build, the nRF52 envs included, carries none of it: no `update.manifest.part` (it answers `unknown-op`, and
+A build compiles the path in only where it is enabled (`UPD_LORA`, `src/helpers/updates/UpdFeatures.h`): an ESP32 build, the
+Wio Tracker L1 Repeater and Room server (with their QSPI stage, `UPD_STAGE_QSPI`), and the simulator. Any other build, the other
+nRF52 envs included, carries none of it: no `update.manifest.part` (it answers `unknown-op`, and
 `hello` does not list it), no bulk codec, no transfer, and an offer with `source.lora` answers `refused`, `unsupported-source`.
 
 A staged nRF52 image is verified against the manifest's digest in QSPI before anything is copied. Writes to QSPI keep
@@ -243,7 +244,20 @@ verifies against the manifest's digest ends the job `applied`, with the result
 reboot: `running` names the image it ran before, `hello` carries no `update`, there is nothing to confirm, and the stage
 keeps the image. A digest mismatch fails the job, `digest-mismatch`, as on every board. The transfer, its pauses and a
 resume after a reboot are as on any board (section 7). The reference manager returns such a job as it is, without a
-`job.confirm`. The simulated board plays a stage board when `<dir>.stage-board` exists; no firmware build is one yet.
+`job.confirm`.
+
+- **Where.** The Wio Tracker L1 Repeater and Room server are stage boards: the stage is the first MB of the board's 2 MB QSPI
+  flash (the second is the loader's backup), written in whole 4 KB pages, each erased just before it is programmed. They take
+  a kind `app` manifest (the application image) by LoRa or by a USB push, beside the `bootloader-dfu` package their bootloader
+  installs over USB, and list `update.lora.deflate`. The simulated board plays one when `<dir>.stage-board` exists.
+- **A reboot keeps whole pages.** The page being collected is in RAM, so a raw transfer keeps as its resume point the frame
+  that holds the first byte past the pages programmed, and sends the frames from there again; the stage reads that page's
+  first bytes back and programs it again, whole. A deflate transfer resumes at a 64 KB piece, which is always whole pages.
+- **Shown so far.** The job's `staged` end and a resume after a reboot, on the simulated board. On a Wio Tracker L1 Repeater
+  (a bench build's `stage test`, which writes a known stream through the same slot calls in 115-byte pieces, takes it up
+  again halfway inside a page, and hashes the stage read back): 10,000 B, 703,803 B and the whole 1,048,576 B staged with the
+  same hash, the largest written in 11.5 s; one byte more is refused. Not yet shown: a transfer over LoRa, or a push over
+  USB, into a real board's stage.
 
 ## 9. Radio and airtime
 
