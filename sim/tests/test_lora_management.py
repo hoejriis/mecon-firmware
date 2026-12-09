@@ -284,7 +284,15 @@ def test_only_the_addressed_node_answers_on_the_channel(ether, nodes):
     assert other.i.request("channel.put", {"slot": 0, "name": "ops", "secret": KEY.hex()})["status"] == "ok"
     assert other.i.request("mgmt.channel.bind", {"slot": 0})["status"] == "ok"
     assert other.provision()["status"] == "ok"
-    r = m.send(d.node_key, wrap(d.node_key, "config.apply", apply_name("JustOne"), job=1), slot=CH)
+    msg = wrap(d.node_key, "config.apply", apply_name("JustOne"), job=1)
+    r = m.send(d.node_key, msg, slot=CH)
+    if r is None:
+        # The request goes in parts, back to back, and `co` repeats each part it hears. Its repeat can start in the same
+        # instant as the manager's next part (51 us apart in one CI run, too soon for listen-before-talk to see it): both
+        # collide at `cn`, and `co`, transmitting, misses that part too, so `cn` never has the whole request and never
+        # answers. A manager fills the gap with a retry under the same number (the test above), once the channel is quiet.
+        assert ether.wait_quiet(), "the channel never went quiet"
+        r = m.send(d.node_key, msg, slot=CH, xid=m.last_xid)
     assert r and r["status"] == "ok", r
     time.sleep(2)
     assert "JustOne" in d.name() and "JustOne" not in other.name()
