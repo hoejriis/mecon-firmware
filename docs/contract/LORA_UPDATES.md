@@ -227,7 +227,7 @@ claimed board by board, in [hardware evidence](../HARDWARE_VERIFIED.md), only wh
 | Kind of board | Where the image goes | Apply | Revert | Bench boards |
 |---|---|---|---|---|
 | ESP32 with two app slots | the inactive app slot | UPDATES section 7, unchanged | UPDATES section 7, unchanged | Heltec V3, V4 |
-| nRF52840 with external QSPI flash | staged in QSPI and verified there (a stage board, below); the Repeater and Room server only | not yet: the loader (section 12) is not built | none yet | Wio Tracker L1 |
+| nRF52840 with external QSPI flash | staged in QSPI and verified there (a stage board, below); the Repeater and Room server only | not in a release yet: the loader (section 12) and the apply build only for the bench | none yet | Wio Tracker L1 |
 | nRF52840 without enough external flash | not enabled | — | — | SenseCAP T1000-E |
 
 A build compiles the path in only where it is enabled (`UPD_LORA`, `src/helpers/updates/UpdFeatures.h`): an ESP32 build, the
@@ -374,8 +374,9 @@ A Backend implements the manager side of sections 3 to 7 against the same fixtur
 
 > **Status: designed, and its logic built and tested on the host (`src/helpers/updates/UpdLoader.h`), with the QSPI stage
 > writer (`src/helpers/updates/UpdStage.h`) and the job's `staged` end (section 8). The loader program (`src/loader/nrf52`)
-> and a Wio Repeater linked above it build in two bench environments, not in any release; nothing here has run on a board
-> yet.** Section 8's table and the release builds are unchanged until it ships.
+> and a Wio Repeater linked above it, with the running image's side of the apply, build in two bench environments, not in
+> any release. The loader has started main on a Wio test board; an apply has not yet run on one.** Section 8's table and
+> the release builds are unchanged until it ships.
 
 **Decided by the maintainer (2026-12-03):**
 - **The SenseCAP T1000-E** has no LoRa updates, in any role: it has no external flash, and too little internal room for a
@@ -568,6 +569,29 @@ The running image ends a halted apply like any other.
   and main's `.hex`, the gap between them 0xFF. It refuses a loader past 0x2C000, a main elsewhere or into the record page,
   and a main that is not self-described. The DFU package and the UF2 are made from the joined `.hex`.
 
+**The running image on a loader board** (`UPD_LOADER`, `src/helpers/updates/UpdLoaderBoard.h`; the bench Repeater only). The
+update service's two-slot flow (UPDATES section 7) runs over the record:
+- **The slots.** Slot 1 is the image main held before the apply, slot 2 the staged image. Slot 2 runs while the record reads
+  on trial or confirmed, read once each boot; slot 1 otherwise.
+- **Activation.** The image is written to the stage and verified against the manifest's digest, and must be self-described
+  at exactly its length. The record is then armed over the SHA-256 read back from the stage, and the device reboots into
+  the loader, which backs main up, programs the image, verifies it and starts it on trial.
+- **The trial** lasts until `job.confirm`, which confirms the record and releases any floor hold. The start-up checks never
+  stand in for a confirm here: the loader's own bound is 3 unconfirmed boots.
+- **A revert.** The deadline, or an abnormal reset on trial, marks the record's deadline and reboots: the loader restores
+  the backup. A cancel before the activation's reboot ends the arm instead, and the loader starts main untouched.
+- **Ending.** Once the job is over and its image proven, the running image ends the record (the clear, with the floor hold
+  when the apply never confirmed). A new transfer ends a record that is over first, and writes the stage only over an
+  erased record.
+- **The floor** rises only through the record: after the confirm, or for an image installed by USB.
+- **The running image's hash** is the SHA-256 of main's self-described image, trailer included. The hold's tag is taken
+  from it.
+- **The job record** is kept in the internal file system, since the QSPI chip holds the stage and the backup.
+- **Flash writes.** The record and the floor page are programmed word by word through the NVMC, as the loader writes them,
+  so a write only clears bits. The core's cached flash write cannot be used here: it erases the whole page and programs it
+  again. The NVMC is free only while the SoftDevice is disabled, as on the Repeater and Room server; with it enabled, a
+  write is refused, and so is the apply.
+
 **Shown on the host:** a power cut before, during and after every write and erase of an apply, and two cuts in one
 apply, each followed by resets until the board is steady, ends with the new image confirmed when it confirms, the old
 image byte-identical when it never confirms, and main untouched when the stage is bad or the record is corrupt. The same
@@ -593,9 +617,17 @@ is not taken for one. A power cut before, during or after every write and erase 
 each kind, two cuts, and a torn erase of the record in each pattern never write main, never leave the board in DFU, and
 end with the record erased (or left holding the floor where a cut tore the floor page). The apply sweeps, run again with
 both images self-described, end as before, a revert part way that already holds the old image whole included.
-**Not yet shown:** a QSPI stage writer, the loader as a program (including what it does on a halt), the relinked layout,
-a release build carrying the descriptor and trailer, the loader's own reading of them on a board, a serial DFU and a UF2 leaving the record page as the bootloader's
-source says, the running image hashing itself for the hold's tag, and any of it on a board. A torn write of the floor page, a hold
+**Shown in the simulator,** with a simulated board whose flash is files at the Wio's sizes and whose every start runs the
+loader's logic before main: an image pushed, verified, armed, applied by the loader, run on trial and confirmed, and kept
+through later boots; a second apply after a confirmed one; a revert to the backup at the deadline, after an abnormal reset
+on trial, and after 3 unconfirmed boots; and a cancel before the reboot, after which main is untouched and nothing was
+backed up. **On the host:** the slot mapping, the arm over the stage's own bytes, the deadline, the cancel, the confirm,
+the running hash, and the floor rising only after the confirm, with a hold released by the next confirm.
+**On a board:** the loader, installed with main by serial DFU on a Wio test board, started main on two boots, with the
+identity kept and main's interrupts forwarded.
+**Not yet shown:** an apply on a board (with power cuts at each reboot), what the loader does on a halt on a board, a
+release build carrying the descriptor and trailer, the loader's own reading of them on a board, and a serial DFU and a UF2
+leaving the record page as the bootloader's source says. A torn write of the floor page, a hold
 or release included, leaves the page unreadable with no way back in the firmware: every install is refused from then on,
 as for a torn floor slot today. Whether a torn word or a torn erase reads the same every time is a bench measurement still to
 make: the design assumes that a page which reads erased once stays erased.

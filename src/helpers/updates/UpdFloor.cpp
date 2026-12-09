@@ -1,4 +1,5 @@
 #include "UpdFloor.h"
+#include "UpdSlot.h"
 
 #if defined(SIM_FREE_HEAP)   // the simulated board: sim_base sets it, no firmware build does
 #include "sim_config.h"
@@ -16,6 +17,7 @@ static std::string floorPath() {
 
 bool floorRead(uint32_t* out) {
   *out = 0;
+  if (slotIsLoaderBoard()) return slotLoaderFloorRead(out);   // a floor page, with the loader's holds
   FILE* f = fopen(floorPath().c_str(), "rb");
   if (!f) return errno == ENOENT;   // nothing stored; any other failure is unreadable
   unsigned long v = 0;
@@ -29,6 +31,7 @@ bool floorRead(uint32_t* out) {
 bool floorSupported() { return true; }
 
 bool floorRaise(uint32_t v) {
+  if (slotIsLoaderBoard()) return slotLoaderFloorRaise(v);
   uint32_t cur;
   if (!floorRead(&cur)) return false;
   if (cur >= v) return true;
@@ -141,12 +144,14 @@ bool floorSupported() { return pageUsable(); }
 bool floorRead(uint32_t* out) {
   *out = 0;
   if (!pageUsable()) return false;   // no store: unreadable, so no install passes
+  if (slotIsLoaderBoard()) return slotLoaderFloorRead(out);
   NrfFloorPage p;
   return floorPageRead(p, out);
 }
 
 bool floorRaise(uint32_t v) {
   if (!pageUsable()) return false;
+  if (slotIsLoaderBoard()) return slotLoaderFloorRaise(v);   // only through the loader record
   NrfFloorPage p;
   return floorPageRaise(p, v);
 }
