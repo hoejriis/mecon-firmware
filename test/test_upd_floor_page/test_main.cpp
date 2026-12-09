@@ -1,6 +1,7 @@
 // The security floor's flash page on the nRF52 (src/helpers/updates/UpdFloorPage.h): the slot log, its fail-closed
 // reading, and the faults a flash page can show.
 #include <gtest/gtest.h>
+#include <algorithm>
 #include <string.h>
 #include <vector>
 #include "helpers/updates/UpdFloorPage.h"
@@ -62,6 +63,30 @@ TEST(FloorPage, ARaiseStoresTheFloorAndOnlyARaiseWrites) {
   ASSERT_TRUE(floorPageRaise(p, 0x00090200));
   EXPECT_EQ(0x00090200u, floorOf(p));
   EXPECT_EQ(2, p.writes);
+}
+
+// Issue #775: on the board every write is programmed word by word (src/helpers/NrfFlashWords.h), never by erasing the
+// page and programming it again. So the log itself must only ever write words that are still erased, and change no
+// other word: a raise below a full page touches exactly one erased slot, and nothing erases the page but a compaction.
+TEST(FloorPage, ARaiseProgramsOnlyErasedWordsOfOneSlotAndNeverErases) {
+  RamPage p;
+  for (uint32_t v = 1; v <= 200; v++) {
+    const std::vector<uint8_t> before = p.b;
+    ASSERT_TRUE(floorPageRaise(p, v)) << v;
+    size_t changed = 0, first = p.b.size(), last = 0;
+    for (size_t i = 0; i < p.b.size(); i += 4) {
+      if (memcmp(&before[i], &p.b[i], 4) == 0) continue;
+      const uint32_t erased = 0xFFFFFFFFu;
+      ASSERT_EQ(0, memcmp(&before[i], &erased, 4)) << "raise " << v << " rewrote a programmed word at " << i;
+      changed += 4;
+      first = std::min(first, i);
+      last = i;
+    }
+    EXPECT_LE(last + 4 - first, 16u) << "raise " << v << ": one 16-byte slot";
+    EXPECT_GT(changed, 0u) << v;
+  }
+  EXPECT_EQ(0, p.erases);
+  EXPECT_EQ(200, p.writes);
 }
 
 TEST(FloorPage, AFullPageIsErasedAndTheFloorKept) {

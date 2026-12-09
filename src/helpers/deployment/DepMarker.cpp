@@ -95,10 +95,15 @@ bool markerClear() {
 
 #elif defined(NRF52_PLATFORM) && defined(MECON_MARKER_PAGE)
 // One flash page outside every file system, named by the env (MECON_MARKER_PAGE): it must lie in the bootloader's
-// preserved app-data region and in no file system of that build (docs/contract/AUTHORITY.md section 4). Written
-// through the core's flash cache, which uses the SoftDevice's flash calls while BLE runs and is shared with InternalFS.
+// preserved app-data region and in no file system of that build (docs/contract/AUTHORITY.md section 4). Written word by
+// word (src/helpers/NrfFlashWords.h), so a write only clears bits, and the SoftDevice's flash calls are shared with
+// InternalFS under one lock while BLE runs.
 #include "DepMarkerPage.h"
 #include <flash/flash_nrf5x.h>
+#include "helpers/NrfFlashWords.h"
+#ifndef NRF_FLASH_WRAP
+#error "the marker page is written through NrfFlashWords, which needs nrf52_base's NRF_FLASH_WRAP and its --wrap flags"
+#endif
 
 extern "C" uint32_t __etext, __data_start__, __data_end__;
 
@@ -106,18 +111,9 @@ namespace Dep {
 
 namespace {
 
-class NrfMarkerPage : public FlashPage {
+class NrfMarkerPage : public NrfFlash::WordPage {
 public:
-  size_t size() const override { return FLASH_NRF52_PAGE_SIZE; }
-  bool read(uint32_t off, void* buf, size_t n) override {
-    return flash_nrf5x_read(buf, (uint32_t)MECON_MARKER_PAGE + off, n) == (int)n;
-  }
-  bool write(uint32_t off, const void* buf, size_t n) override {
-    if (flash_nrf5x_write((uint32_t)MECON_MARKER_PAGE + off, buf, n) != (int)n) return false;
-    flash_nrf5x_flush();   // programmed now; the read-back is what proves it
-    return true;
-  }
-  bool erase() override { return flash_nrf5x_erase((uint32_t)MECON_MARKER_PAGE); }
+  NrfMarkerPage() : NrfFlash::WordPage((uint32_t)MECON_MARKER_PAGE) {}
 };
 
 // The page must be page-aligned and above the whole firmware image (code and the .data image after it); an image that
