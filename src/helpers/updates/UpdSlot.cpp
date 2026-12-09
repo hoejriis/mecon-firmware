@@ -512,7 +512,7 @@ bool runningHash(uint8_t out[32]) {
   mbedtls_sha256_context c;
   mbedtls_sha256_init(&c);
   bool ok = mbedtls_sha256_starts(&c, 0) == 0;
-  static uint8_t buf[4096];
+  static uint8_t buf[1024];
   for (uint32_t at = 0; ok && at < md.image_len; at += sizeof(buf)) {
     const uint32_t n = md.image_len - at < sizeof(buf) ? md.image_len - at : sizeof(buf);
     ok = esp_partition_read(run, at, buf, n) == ESP_OK && mbedtls_sha256_update(&c, buf, n) == 0;
