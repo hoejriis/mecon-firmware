@@ -10,9 +10,10 @@
 //   - Erased when reached. A page is erased just before it is programmed, never up front, so an abandoned or cut write
 //     leaves the rest of the stage as it was, and a write holds the loop for one page at a time.
 //   - What a cut keeps. The pages programmed before the cut are whole; the page being collected was in RAM and is lost.
-//     resume() takes up a write at a page boundary only, the start of a page the writer will erase before it programs it,
-//     so the bytes kept are exactly the whole pages before `offset`. A LoRa transfer resumes at the start of a 64 KB piece
-//     (UpdInflate.h), a whole number of pages.
+//     resume() takes up a write at any offset at or below what was programmed: the page holding it is read back into RAM
+//     up to `offset` and programmed again, whole, once it fills. A deflate LoRa transfer resumes at the start of a 64 KB
+//     piece (UpdInflate.h), a whole number of pages; a raw one at a frame, which a stage board keeps at or below
+//     programmed() (UpdService.cpp, loraKeep).
 //   - Whether the bytes are right is decided elsewhere: the service hashes the stage against the manifest's digest
 //     (read()), and the loader hashes it again against its record before it copies anything.
 #include <stddef.h>
@@ -43,18 +44,22 @@ public:
     return true;
   }
 
-  // Takes up a cut write of an image of `size` bytes at `offset`, keeping the whole pages before it. `offset` must be a
-  // page boundary inside the image: the page at `offset` may hold anything (it is erased before it is programmed), a page
-  // before it is the image's.
+  // Takes up a cut write of an image of `size` bytes at `offset`, keeping the image's bytes before it. The pages wholly
+  // before `offset` are kept as they are. When `offset` is inside a page, that page must be one this write programmed whole
+  // before the cut (the caller keeps a resume point at or below programmed()): its bytes before `offset` are read back into
+  // the page buffer, and the page is erased and programmed again, whole, once the buffer fills. A page that starts at
+  // `offset` may hold anything; it is erased before it is programmed.
   bool resume(uint32_t size, uint32_t offset) {
     _open = false;
     const uint32_t ps = (uint32_t)_r.pageSize();
-    if (size == 0 || size > capacity() || ps == 0 || offset >= size || offset % ps != 0) return false;
+    if (size == 0 || size > capacity() || ps == 0 || offset >= size) return false;
+    const uint32_t start = offset - offset % ps;
+    if (offset != start && !_r.read(_base * ps + start, _buf, offset - start)) return false;
     _size = size;
-    _done = offset;
-    _fill = 0;
+    _done = start;
+    _fill = offset - start;
     _open = true;
-    _hi = offset / ps;
+    _hi = start / ps + (offset != start ? 1 : 0);   // the page holding `offset` was programmed: abandon() erases it too
     return true;
   }
 
