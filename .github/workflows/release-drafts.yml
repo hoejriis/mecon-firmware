@@ -1,0 +1,66 @@
+name: Release drafts
+
+# The signed release (signed-release.yml) ends with a draft pre-release, so its notes are written before anyone sees it.
+# GitHub answers 404 by tag for a draft, so a manager that looks a release up by tag cannot see it, and an update that should
+# be offered is not. Twice a release stayed a draft for days after its notes were done. This check runs every two hours and
+# raises the main alarm (main-alarm.yml) when a release has been a draft for more than 6 h, naming each tag
+# (tools/draft_releases.py). The draft is created by the signed run's last step, so its age is the time since that run
+# succeeded. Publishing it (UPDATES.md section 3.1; docs/VERSIONING_AND_RELEASES.md) ends the alarm's cause; whoever does
+# so closes the tracking Issue.
+
+on:
+  schedule:
+    - cron: '17 */2 * * *'
+  workflow_dispatch:
+    inputs:
+      limit_h:
+        description: Hours a draft may stay a draft (default 6); 0 names every draft, to test the alarm
+        required: false
+        type: string
+        default: '6'
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write   # GitHub lists draft releases only to a token with push access; this job only reads them
+    outputs:
+      stale: ${{ steps.drafts.outputs.stale }}
+      message: ${{ steps.drafts.outputs.message }}
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      LIMIT_H: ${{ inputs.limit_h || '6' }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Drafts older than the limit
+        id: drafts
+        run: |
+          set -euo pipefail
+          [[ "$LIMIT_H" =~ ^[0-9]+$ ]] || { echo "limit_h must be a whole number of hours"; exit 1; }
+          gh api --paginate "repos/$GH_REPO/releases" --jq '.[] | {tag_name, draft, created_at}' > releases.jsonl
+          echo "$(grep -c . releases.jsonl || true) releases read"
+          if found=$(python3 tools/draft_releases.py --limit-h "$LIMIT_H" < releases.jsonl); then
+            echo "no draft older than ${LIMIT_H} h"
+            echo "stale=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "$found"
+            list=$(echo "$found" | paste -sd ';' - | sed 's/;/; /g')
+            echo "stale=true" >> "$GITHUB_OUTPUT"
+            echo "message=A release has stayed a draft for more than ${LIMIT_H} h after its signed run: ${list}. GitHub answers 404 by tag for a draft, so no manager can find it. Write its notes and publish it (gh release edit <tag> --draft=false --prerelease), then check gh api repos/${GH_REPO}/releases/tags/<tag> reads draft false." >> "$GITHUB_OUTPUT"
+          fi
+
+  alarm:
+    needs: check
+    if: needs.check.outputs.stale == 'true'
+    uses: ./.github/workflows/main-alarm.yml
+    permissions:   # at least what main-alarm.yml declares (contents: read): a called workflow cannot hold more than its caller
+      contents: read
+      issues: write
+      actions: read
+    with:
+      title: A release is still a draft
+      message: ${{ needs.check.outputs.message }}
