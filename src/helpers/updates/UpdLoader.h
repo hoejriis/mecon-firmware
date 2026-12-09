@@ -2,7 +2,7 @@
 // The logic of the nRF52 apply loader (docs/contract/LORA_UPDATES.md section 12): a small permanent program at the base
 // of the application region that copies a staged image into the main region, keeps a backup of the running image, boots
 // the new image on trial and copies the backup back when it is never confirmed. Header-only and platform-free: the
-// native tests drive it through simulated regions and a simulated record page. Not yet in any build.
+// native tests drive it through simulated regions and a simulated record page. The program around it is src/loader/nrf52.
 //
 // Three regions, each a whole number of equal erase pages:
 //   - the stage: the new image, written and verified by the running image before it arms (external flash);
