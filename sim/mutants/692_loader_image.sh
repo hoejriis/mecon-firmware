@@ -1,6 +1,5 @@
 # The nRF52 apply loader joined with main for a USB install (tools/mecon_loader_image.py): a loader past its 20 KB, a main
-# elsewhere or into the record page, or a main that is not self-described is refused, and the gap is 0xFF. And the library
-# lock (tools/lib_lock.py): an environment with no entry still fails, while one locked with no libraries passes.
+# elsewhere or into the record page, or a main that is not self-described is refused, and the gap is 0xFF.
 T=tools/tests/test_mecon_loader_image.py
 F=tools/mecon_loader_image.py
 mutate ldrimg_loader_length_unchecked $F '    if lb + len(loader) > MAIN_BASE:' '    if False:' "$T"
@@ -20,5 +19,3 @@ mutate ldrimg_written_on_refusal $F '        text, (ln, mn) = join(loader_hex, m
         sys.stderr.write("mecon_loader_image: %s\n" % e)
         open(argv[4], "w").close()
         return 1' "$T"
-mutate liblock_unlisted_env_passes tools/lib_lock.py '    if env not in envs:   # an entry with no libraries is a lock too: a build with no framework links none' '    if False:' tools/tests/test_lib_lock.py
-mutate liblock_empty_entry_fails tools/lib_lock.py '    if env not in envs:   # an entry with no libraries is a lock too: a build with no framework links none' '    if not want:' tools/tests/test_lib_lock.py

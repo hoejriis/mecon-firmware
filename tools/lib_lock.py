@@ -100,8 +100,7 @@ def install(env):
 
 
 def check(env):
-    envs = load()["envs"]
-    want = {l["name"]: l for l in envs.get(env, [])}
+    want = {l["name"]: l for l in load()["envs"].get(env, [])}
     have = installed(env)
     problems = []
     for name in sorted(set(want) | set(have)):
@@ -113,7 +112,7 @@ def check(env):
         elif w != h:
             problems.append("%s: locked %s, built with %s" % (name, w.get("version") or w.get("uri"),
                                                             h.get("version") or h.get("uri")))
-    if env not in envs:   # an entry with no libraries is a lock too: a build with no framework links none
+    if not want:
         problems.insert(0, "%s has no entry in %s" % (env, os.path.relpath(LOCK, ROOT)))
     if problems:
         print("%s does not match its library lock:\n  %s" % (env, "\n  ".join(problems)))

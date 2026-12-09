@@ -1437,7 +1437,13 @@
     "version": "2.6.1"
    }
   ],
-  "WioTrackerL1_loader": [],
+  "WioTrackerL1_loader": [
+   {
+    "name": "Unity",
+    "owner": "throwtheswitch",
+    "version": "2.6.1"
+   }
+  ],
   "WioTrackerL1_repeater": [
    {
     "name": "Adafruit AHTX0",
