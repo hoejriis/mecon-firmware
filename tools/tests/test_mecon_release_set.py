@@ -156,10 +156,11 @@ def make_uf2(data, base=BASE, family=rs.UF2_FAMILY_NRF52840, gap_at=None, pad=b"
 
 
 def make_zip(app=APP):
+    # A fixed timestamp: the same content is the same bytes, whichever second it is made in.
     b = io.BytesIO()
     with zipfile.ZipFile(b, "w") as z:
-        z.writestr("firmware.bin", app)
-        z.writestr("firmware.dat", b"init packet")
+        for name, data in (("firmware.bin", app), ("firmware.dat", b"init packet")):
+            z.writestr(zipfile.ZipInfo(name, date_time=(2026, 1, 1, 0, 0, 0)), data)
     return b.getvalue()
 
 
