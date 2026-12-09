@@ -15,6 +15,7 @@ import mqtt_broker  # noqa: E402
 from test_deployment_authority import TLS_PORT, broker, mqtt_boot, wrap  # noqa: E402,F401
 from test_device_interface import RTC, client  # noqa: E402
 from test_device_ops import next_job  # noqa: E402
+from test_companion_mqtt import brokers  # noqa: E402,F401  (a fixture)
 
 
 def standalone(nodes, name):
@@ -276,3 +277,30 @@ def test_the_cable_may_remove_the_last_anchored_discovery_profile(nodes):
     r = i.request("net.profile.clear", {"kind": "mqtt", "profile": 1})
     assert r["status"] == "ok", r
     assert "(not set)" in c.cli("get mqtt.profile 1")
+
+
+@pytest.mark.timescale(10)
+def test_a_repeater_keeps_a_sites_last_anchored_profile_from_the_broker_and_lets_its_cable_remove_it(nodes, tmp_path, brokers):
+    """Never zero (docs/MQTT.md) on a Repeater, whose console is the cable: a signed manager over the broker may remove a
+    second anchored discovery profile of a site and not the last; the USB console may, once the board is not enrolled."""
+    from test_server_mqtt import boot as srv_boot, dev_of, tls_broker, up, verified
+    b = tls_broker(brokers)
+    s = srv_boot(nodes, tmp_path, "repeater_wifi", "npw", verified(b))
+    up(s)
+    dev = dev_of(s)
+    for i, fp in ((2, "ab" * 32), (3, "cd" * 32)):
+        for cmd in ("set mqtt.profile %d type discovery" % i, "set mqtt.profile %d site home" % i,
+                    "set mqtt.profile %d anchor %s" % (i, fp), "set mqtt.profile %d priority 10" % i):
+            assert s.cli.command(cmd).startswith(">"), cmd
+    assert s.provision()["status"] == "ok"
+    signed = lambda op, args, job: b.iface_request(dev, wrap(s.node_key, op, args, job=job), timeout=10)  # noqa: E731
+    r = signed("net.profile.clear", {"kind": "mqtt", "profile": 2}, 11)
+    assert r["status"] == "ok", "a second anchored profile of the site may go: %s" % r
+    r = signed("net.profile.clear", {"kind": "mqtt", "profile": 3}, 12)
+    assert r["status"] == "refused" and r["error"] == "last-anchor", r
+    assert s.cli.command("get mqtt.profile 3 anchor") == "> fingerprint " + "cd" * 32, "the anchor is untouched"
+    # Off the Deployment, the cable removes the site's last one.
+    assert s.send(wrap(s.node_key, "deployment.reset", job=13))["status"] == "ok"
+    reply = s.cli.command("set mqtt.profile 3 clear")
+    assert reply.startswith(">") or reply.startswith("OK"), reply
+    assert "(not set)" in s.cli.command("get mqtt.profile 3"), s.cli.command("get mqtt.profile 3")

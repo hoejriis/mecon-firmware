@@ -22,3 +22,9 @@ mutate never_zero_refusal_unnamed $G '    if (strstr(reply, "last anchored disco
 mutate never_zero_companion_everyone_is_the_cable $C '                 Cli::principalOf(_cli_ctx) == Cli::P_CABLE)) return true;' '                 true)) return true;' "$S::test_a_signed_manager_may_not_leave_a_site_with_no_anchored_discovery_profile"
 mutate anchor_answer_without_sha256 $G '  if (sp && strlen(sp + 1) == 64) { w.key("sha256"); w.str(sp + 1); }' '' "$S::test_the_anchor_read_shows_the_hash_ca_begin_stated"
 mutate anchor_read_hashes_the_wrong_bytes $F '    mesh::Utils::sha256(h, sizeof(h), der, n);' '    mesh::Utils::sha256(h, sizeof(h), der, n - 1);' "$U"
+# the Repeater: its console is never the cable, so it may not remove a site's last anchored profile either
+mutate never_zero_repeater_console_not_cable examples/simple_repeater/MyMesh.cpp '    const bool cable = sender_timestamp == 0 &&
+        Cli::principalOf(Cli::withServerCaller(Cli::Context(Cli::T_USB, Cli::A_CABLE, _prefs.posture))) == Cli::P_CABLE;' '    const bool cable = false;' sim/tests/test_net_profile_ops.py::test_a_repeater_keeps_a_sites_last_anchored_profile_from_the_broker_and_lets_its_cable_remove_it
+# the Repeater: a line a signed request over the broker runs counts as the cable
+mutate never_zero_repeater_broker_is_cable examples/simple_repeater/MyMesh.cpp '    const bool cable = sender_timestamp == 0 &&
+        Cli::principalOf(Cli::withServerCaller(Cli::Context(Cli::T_USB, Cli::A_CABLE, _prefs.posture))) == Cli::P_CABLE;' '    const bool cable = sender_timestamp == 0;' sim/tests/test_net_profile_ops.py::test_a_repeater_keeps_a_sites_last_anchored_profile_from_the_broker_and_lets_its_cable_remove_it
