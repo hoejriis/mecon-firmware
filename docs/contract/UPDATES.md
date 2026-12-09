@@ -148,6 +148,7 @@ Measured worst cases:
 |---|---|---|---|---|---|---|
 | Heltec V3, V4 (ESP32-S3) | `app` | yes | yes | yes | SHA-256 of the written slot, read back from flash, against the manifest | two stages, below the table |
 | T1000-E, Wio Tracker L1 (nRF52840) | `bootloader-dfu` | no IP on these boards | yes, through the Adafruit bootloader | **not supported** | none on the device: the bootloader receives the bytes itself | none |
+| Wio Tracker L1 Repeater and Room server, as a stage board | `app`, beside `bootloader-dfu` | no | yes, a push into the stage | **not supported** | SHA-256 of the stage, read back from flash; the job then ends `staged`, never activated ([LORA_UPDATES](LORA_UPDATES.md) section 8) | none yet |
 
 - **ESP32 rollback, in two stages.**
   1. **Until the new image's start-up checks pass** (radio, mesh, the interface, within 60 s of boot), it is left pending-verify. The firmware takes them as passed once its loop has run for 20 s after boot, with the radio, the mesh and the interface set up before it; a `job.confirm` also ends the window, so a reset cannot take a confirmed image back. With the bootloader's app rollback (`CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE`), any reset in that window returns to the previous slot. That catches an image that crashes or hangs before it can run.

@@ -93,6 +93,10 @@
 # against the branch base (13becfe4), flash WioTrackerL1_repeater 660,944 to 664,176 B (+3,232), WioTrackerL1_companion_radio_ble
 # 681,544 to 683,960 (+2,416), t1000e_companion_radio_usb 636,544 to 639,312 (+2,768); static RAM +64 B. The seven nRF52 rows it put
 # over were raised to the measured use rounded up to a whole KB; WioTrackerL1_companion_radio_usb had room. The ESP32 builds do not carry it.
+# The Wio Tracker L1 Repeater and Room server as stage boards (Issue #692: UPD_LORA and the QSPI stage, UPD_STAGE_QSPI), measured
+# on a local build against main: Repeater flash 675,804 to 701,544 B (+25,740), RAM 46,516 to 51,392 B (+4,876, the 4 KB stage
+# page among it); Room server flash 650,364 to 675,560 B (+25,196), RAM 50,060 to 54,936 B (+4,876). Each row is the larger of
+# the local figure and the old row plus the increase, rounded up to a whole KB.
 Heltec_v3_companion_radio_ble           1472512     122880
 Heltec_v3_companion_radio_standalone    1872896     141312
 Heltec_v3_companion_radio_usb            731136      41984
@@ -111,8 +115,8 @@ t1000e_repeater                          585728      44032
 t1000e_room_server                       561152      49152
 WioTrackerL1_companion_radio_ble         691200      96256
 WioTrackerL1_companion_radio_usb         705536      91136
-WioTrackerL1_repeater                    675840      47104
-WioTrackerL1_room_server                 650240      51200
+WioTrackerL1_repeater                    702464      52224
+WioTrackerL1_room_server                 675840      56320
 # NimBLE twins (Issue #68, docs/NIMBLE_EVALUATION.md) and the LilyGo T-LoRa Bluedroid build they are compared with.
 LilyGo_TLora_V2_1_1_6_companion_radio_ble           1540096      82944
 # The STM32WLE5 Companion: 229376 B is the board's whole app area (board_upload.maximum_size), so its budget is the

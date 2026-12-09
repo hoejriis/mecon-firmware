@@ -56,30 +56,32 @@ def test_a_stage_board_verifies_the_image_and_ends_staged_without_activating_it(
 
 
 @pytest.mark.timescale(SCALE)
-def test_a_reboot_of_a_stage_board_mid_transfer_resumes_and_ends_staged(ether, nodes):
-    img = image(1200)
+def test_a_reboot_of_a_stage_board_mid_transfer_resumes_from_the_last_whole_page_and_ends_staged(ether, nodes):
+    # A stage keeps only whole 4 KB pages across a reboot (its last page collects in RAM), so a raw transfer keeps its
+    # resume point at the last frame that starts inside them: 48 frames held is 5,520 bytes, one whole page, which is
+    # frame 35 (4,096 // 115). The frames from there are sent again.
+    img = image(9000)   # 79 frames
     n, d, g = stage_pair(nodes, ether, "sb", 85)
     clock = Clock()
-    m, gw, _ = manager(d, g, img, "sb", block=4, now=clock)
+    m, gw, _ = manager(d, g, img, "sb", block=16, now=clock)
 
     def log(s):
-        if s.startswith("block at 4 "):
-            clock.skip(10 ** 5)   # stop after two blocks
+        if s.startswith("block at 32 "):
+            clock.skip(10 ** 5)   # stop after three blocks: 48 frames
     m.log = log
     m.start()
     job = m.job
-    assert m.run() == "paused"
+    assert m.run() == "paused" and m.next == 48, m.next
     clock.extra = 0.0
     n.restart()   # the power goes
     d = UDev(n)
     m.control = lom.DirectControl(d.i, d.hello["node_key"], None, prefix="sb2")
     g1 = wait_for(lambda: job_get(d, job)["state"] == "paused" and job_get(d, job), "the paused job after the reboot")
-    kept = g1["next"]
+    assert g1["next"] == 4096 // 115, g1
     time.sleep(1.1)
     res = m.resume()
-    assert (m.job, res["next"]) == (job, kept), res
+    assert (m.job, res["next"]) == (job, 35), res
     before = len(gw.sent)
     assert m.run() == "complete"
-    assert gw.sent[before][0][0] == kept, "frames go on from the number the target kept: %s" % gw.sent[before:]
+    assert gw.sent[before][0][0] == 35, "frames go on from the last whole page: %s" % gw.sent[before:]
     check_staged(n, d, m, img)
-

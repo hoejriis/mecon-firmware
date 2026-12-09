@@ -119,6 +119,9 @@ bool slotFinish() {
   return slotRead(0, &magic, 1) && magic == 0xE9;
 }
 
+// A stage board keeps only whole 4 KB pages across a reboot, as the QSPI stage does (its last page collects in RAM).
+uint32_t slotKept() { return slotIsStageBoard() ? g_written - g_written % 4096 : g_written; }
+
 void slotAbandon() {
   g_open = false;
   FILE* f = fopen(slotPath(inactive()).c_str(), "wb");   // emptied: no bootable image left
@@ -321,6 +324,8 @@ bool slotFinish() {
   return e == ESP_OK;
 }
 
+uint32_t slotKept() { return g_written; }
+
 void slotAbandon() {
   if (g_h) { esp_ota_abort(g_h); g_h = 0; }
 #ifdef UPD_LORA
@@ -405,21 +410,55 @@ const char* runningVersion() { return mecon::versionFull(); }
 }  // namespace Upd
 
 #else
-// No slot here. The nRF52 installs through its bootloader instead (kind bootloader-dfu), which slotEnterDfu() resets into.
+// No slot here, or (the Wio Tracker L1 Repeater and Room server, UPD_STAGE_QSPI) a stage that is never activated. The nRF52
+// installs through its bootloader (kind bootloader-dfu), which slotEnterDfu() resets into.
 #if defined(NRF52_PLATFORM)
 #include <Arduino.h>
 #endif
 
 namespace Upd {
 void slotBoot() {}
+#if defined(NRF52_PLATFORM) && defined(UPD_STAGE_QSPI)
+}  // namespace Upd
+#include "UpdQspi.h"
+#include "UpdStage.h"
+namespace Upd {
+namespace {
+const uint32_t STAGE_PAGES = 256;   // the first MB of the chip; the loader's backup takes the second (LORA_UPDATES.md section 12)
+QspiRegion g_qspi;
+alignas(4) uint8_t g_page[QspiRegion::PAGE];
+StageWriter g_stage(g_qspi, 0, STAGE_PAGES, g_page);
+}  // namespace
+uint32_t slotCapacity() { return g_stage.capacity(); }
+bool slotOpen(uint32_t size) { return g_stage.open(size); }
+bool slotResume(uint32_t size, uint32_t offset) { return g_stage.resume(size, offset); }
+bool slotWrite(uint32_t offset, const uint8_t* p, size_t n) { return g_stage.write(offset, p, n); }
+bool slotRead(uint32_t offset, uint8_t* p, size_t n) { return g_stage.read(offset, p, n); }
+bool slotFinish() {
+  const bool ok = g_stage.finish();   // the ragged last page; the service has already hashed the stage
+  g_qspi.end();
+  return ok;
+}
+uint32_t slotKept() { return g_stage.programmed(); }
+void slotAbandon() { g_stage.abandon(); }
+bool slotEraseStep() {
+  const bool more = g_stage.eraseStep();
+  if (!more) g_qspi.end();
+  return more;
+}
+bool slotIsStageBoard() { return true; }
+#else
 uint32_t slotCapacity() { return 0; }
 bool slotOpen(uint32_t) { return false; }
 bool slotResume(uint32_t, uint32_t) { return false; }
 bool slotWrite(uint32_t, const uint8_t*, size_t) { return false; }
 bool slotRead(uint32_t, uint8_t*, size_t) { return false; }
 bool slotFinish() { return false; }
+uint32_t slotKept() { return 0; }
 void slotAbandon() {}
 bool slotEraseStep() { return false; }
+bool slotIsStageBoard() { return false; }   // no stage on this build
+#endif
 bool slotActivate() { return false; }
 uint32_t slotRunning() { return 0; }
 uint32_t slotBooting() { return 0; }
@@ -436,7 +475,6 @@ void slotEnterDfu() { enterSerialDfu(); }   // GPREGRET 0x4e, SoftDevice off, re
 bool slotIsDfuBoard() { return false; }
 void slotEnterDfu() {}
 #endif
-bool slotIsStageBoard() { return false; }   // the Wio's QSPI stage is wired in a later step (LORA_UPDATES.md section 8)
 }  // namespace Upd
 
 #endif

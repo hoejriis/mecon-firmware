@@ -56,7 +56,8 @@ uint8_t supportedKinds() {
 #elif defined(ESP_PLATFORM)
   return 1u << KIND_APP;
 #elif defined(NRF52_PLATFORM)
-  return 1u << KIND_BOOTLOADER_DFU;
+  // A stage board takes the application image too (kind app): written to its stage and verified, never activated yet.
+  return 1u << KIND_BOOTLOADER_DFU | (slotIsStageBoard() ? 1u << KIND_APP : 0u);
 #else
   return 0;
 #endif
@@ -416,7 +417,7 @@ Status UpdateService::opOffer(OpContext& c, uint32_t now_ms) {
     const LoraSourceVerdict lv = readLoraSource(d, issued, tl, clock_known, now_unix, &ls);
     if (lv == LS_BAD_ARGS) { c.error = "bad-args"; return ST_INVALID; }
     if (lv == LS_UNSUPPORTED) { c.error = "unsupported"; return ST_REFUSED; }   // the fast preset is a later slice
-    if (slotCapacity() == 0 || slotIsDfuBoard()) { c.error = "unsupported-source"; return ST_REFUSED; }   // no inactive slot
+    if (slotCapacity() == 0 || (slotIsDfuBoard() && !slotIsStageBoard())) { c.error = "unsupported-source"; return ST_REFUSED; }   // no inactive slot or stage
   } else if (by_url) {
 #else
   if (by_lora) { c.error = "unsupported-source"; return ST_REFUSED; }   // this build carries no LoRa update path (UpdFeatures.h)
@@ -817,10 +818,16 @@ void UpdateService::sinkSave(void* ctx, uint32_t next) {
   }
 }
 
-// A raw transfer starts again at any frame. A deflate one starts again only at the first frame of a piece: the piece being
+// A raw transfer starts again at any frame the slot keeps across a reboot (slotKept). A deflate one starts again only at
+// the first frame of a piece: the piece being
 // inflated, or the next once its stream has ended (UpdInflate.h). Every image byte before that point is in the slot.
 void UpdateService::loraKeep(JobLora& l) const {
-  if (!_inflate) { l.piece = 0; return; }
+  if (!_inflate) {   // a raw transfer: at or below what a reboot keeps (a stage keeps whole pages only, slotKept)
+    const uint32_t kept = slotKept() / (uint32_t)BULK_DATA;
+    if (l.next > kept) l.next = kept;
+    l.piece = 0;
+    return;
+  }
   l.next = _inflate->restartFrame();
   l.piece = (uint8_t)_inflate->restartPiece();
 }
