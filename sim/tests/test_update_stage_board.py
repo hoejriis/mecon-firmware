@@ -58,20 +58,21 @@ def test_a_stage_board_verifies_the_image_and_ends_staged_without_activating_it(
 @pytest.mark.timescale(SCALE)
 def test_a_reboot_of_a_stage_board_mid_transfer_resumes_from_the_last_whole_page_and_ends_staged(ether, nodes):
     # A stage keeps only whole 4 KB pages across a reboot (its last page collects in RAM), so a raw transfer keeps its
-    # resume point at the last frame that starts inside them: 48 frames held is 5,520 bytes, one whole page, which is
-    # frame 35 (4,096 // 115). The frames from there are sent again.
+    # resume point at the last frame that starts inside them. The board saves where it is every 64 frames: at frame 64
+    # it has 7,360 bytes, one whole page, so it saves frame 35 (4,096 // 115). The power goes at 72 frames, and the
+    # frames from 35 are sent again.
     img = image(9000)   # 79 frames
     n, d, g = stage_pair(nodes, ether, "sb", 85)
     clock = Clock()
     m, gw, _ = manager(d, g, img, "sb", block=8, now=clock)
 
     def log(s):
-        if s.startswith("block at 40 "):
-            clock.skip(10 ** 5)   # stop after six blocks of 8: 48 frames
+        if s.startswith("block at 64 "):
+            clock.skip(10 ** 5)   # stop after nine blocks of 8: 72 frames, past the save at 64
     m.log = log
     m.start()
     job = m.job
-    assert m.run() == "paused" and m.next == 48, m.next
+    assert m.run() == "paused" and m.next == 72, m.next
     clock.extra = 0.0
     n.restart()   # the power goes
     d = UDev(n)
