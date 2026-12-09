@@ -1071,8 +1071,9 @@ void UpdateService::stagedEnd() {
   if (!t || t->find(_job, &j) != JobTable::FOUND || jobTerminal(j->state)) { endTransfer(true); return; }
   char sha[65];
   hexOf(sha, _image_sha, 32);
-  char m[128];
-  snprintf(m, sizeof(m), "\"step\":\"staged\",\"staged\":{\"version\":\"%s\",\"sha256\":\"%s\"}", _version, sha);
+  char m[64 + sizeof(_version) + sizeof(sha)];   // the members are 139 bytes at most (a 24-character version)
+  const int n = snprintf(m, sizeof(m), "\"step\":\"staged\",\"staged\":{\"version\":\"%s\",\"sha256\":\"%s\"}", _version, sha);
+  if (n < 0 || (size_t)n >= sizeof(m)) { failJob("result"); return; }   // never a cut result: it would not parse
   finish(*j, JOB_APPLIED, m);
   endTransfer(false);
   persist();
