@@ -237,6 +237,14 @@ simulator. Any other build, the nRF52 envs included, carries none of it: no `upd
 A staged nRF52 image is verified against the manifest's digest in QSPI before anything is copied. Writes to QSPI keep
 page alignment, including the image's ragged end.
 
+**A stage board, until the apply step is built.** On a target whose written slot is a stage, a transfer whose image
+verifies against the manifest's digest ends the job `applied`, with the result
+`{"step": "staged", "staged": {"version", "sha256"}, "running": {...}}`. Nothing activates the image and the device does not
+reboot: `running` names the image it ran before, `hello` carries no `update`, there is nothing to confirm, and the stage
+keeps the image. A digest mismatch fails the job, `digest-mismatch`, as on every board. The transfer, its pauses and a
+resume after a reboot are as on any board (section 7). The reference manager returns such a job as it is, without a
+`job.confirm`. The simulated board plays a stage board when `<dir>.stage-board` exists; no firmware build is one yet.
+
 ## 9. Radio and airtime
 
 - **Through the duty window.** Every bulk frame and every block answer goes through the sending node's duty window
@@ -350,8 +358,9 @@ A Backend implements the manager side of sections 3 to 7 against the same fixtur
 
 ### The nRF52 apply loader
 
-> **Status: designed, and its logic built and tested on the host only (`src/helpers/updates/UpdLoader.h`); not yet in any
-> build, and nothing here has run on a board.** Section 8's table and the nRF52 builds are unchanged until it ships.
+> **Status: designed, and its logic built and tested on the host only (`src/helpers/updates/UpdLoader.h`), with the QSPI
+> stage writer (`src/helpers/updates/UpdStage.h`) and the job's `staged` end (section 8, on the simulated board); not yet in
+> any build, and nothing here has run on a board.** Section 8's table and the nRF52 builds are unchanged until it ships.
 
 **Decided by the maintainer (2026-12-03):**
 - **The SenseCAP T1000-E** has no LoRa updates, in any role: it has no external flash, and too little internal room for a

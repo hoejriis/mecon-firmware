@@ -1062,6 +1062,23 @@ void UpdateService::activate() {
   if (_host.reboot) _host.reboot(_host.user);
 }
 
+// A stage board (UpdSlot.h): the image is in the stage and matches the manifest's digest. Nothing activates it, so the job
+// ends here, `applied`, step `staged`, naming what was staged; the running image is unchanged and `running` names it.
+// The stage is kept: it is not erased.
+void UpdateService::stagedEnd() {
+  JobTable* t = table();
+  Job* j = nullptr;
+  if (!t || t->find(_job, &j) != JobTable::FOUND || jobTerminal(j->state)) { endTransfer(true); return; }
+  char sha[65];
+  hexOf(sha, _image_sha, 32);
+  char m[128];
+  snprintf(m, sizeof(m), "\"step\":\"staged\",\"staged\":{\"version\":\"%s\",\"sha256\":\"%s\"}", _version, sha);
+  finish(*j, JOB_APPLIED, m);
+  endTransfer(false);
+  persist();
+  if (_host.jobs) _host.jobs->announce(*j);
+}
+
 void UpdateService::loop(uint32_t now_ms) {
   // An offer of a bootloader-dfu image resets into the bootloader once its answer has gone out.
   if (_dfu_pending && (int32_t)(now_ms - _dfu_at) >= 0) {
@@ -1143,6 +1160,7 @@ void UpdateService::loop(uint32_t now_ms) {
   Dep::sha256Finish(_readback, got);
   if (!Dep::constTimeEqual(got, _image_sha, 32)) { failJob("digest-mismatch"); return; }
   if (!slotFinish()) { failJob("bad-image"); return; }   // the platform's own check of the image format
+  if (slotIsStageBoard()) { stagedEnd(); return; }
   activate();
 }
 

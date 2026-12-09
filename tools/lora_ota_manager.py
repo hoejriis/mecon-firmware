@@ -15,7 +15,8 @@ It talks to a Companion over USB (Companion frames, tools/mecon_iface.py), which
 (`rf.request`, `rf.bulk`, `rf.status`, and the `rf` stream). It stages the release manifest in parts, sends a signed
 `update.offer` with `source.lora`, builds bulk frames with tools/mecon_lora_bulk.py, paces blocks by the gateway's
 `bulk_budget_ms`, reads the block answers, sends only missing frames, pauses at the window's end, resumes with a
-same-manifest re-offer, reads progress with a signed `job.get` and confirms. A manifest whose image.encoding is "deflate" is
+same-manifest re-offer, reads progress with a signed `job.get` and confirms; a target whose slot is a stage ends the job
+`applied`, step `staged`, with nothing to confirm (LORA_UPDATES section 8). A manifest whose image.encoding is "deflate" is
 sent as its deflate transfer (section 6): the file given with --transfer, or else the transfer this tool makes from the image,
 which has to come out at the manifest's transfer_size; either way it is inflated and checked against the image first.
 Given a release's deflate manifest as well (--deflate-manifest), it reads the target's hello, every page, and sends the deflate
@@ -538,13 +539,19 @@ class Manager:
         return g
 
     def confirm(self, timeout_s=600.0, poll_s=5.0):
-        """After the last block the target verifies, activates and attests; then job.confirm."""
+        """After the last block the target verifies, activates and attests; then job.confirm. A stage board (LORA_UPDATES
+        section 8) verifies and keeps the image without activating it: its job ends `applied`, step `staged`, which is
+        returned as it is, with nothing to confirm."""
         end = time.time() + timeout_s
         while time.time() < end:
             try:
                 g = self.progress()
             except (TimeoutError, Refused):
                 g = None
+            if g and g.get("state") == "applied" and (g.get("result") or {}).get("step") == "staged":
+                self.log("job %s: staged %s, not activated: the target runs its image as before" % (
+                    self.job, (g["result"].get("staged") or {}).get("version")))
+                return g
             if g and g.get("state") == "awaiting-confirm":
                 r = self.control.request("job.confirm", {"job": self.job})
                 if r["status"] != "ok":
