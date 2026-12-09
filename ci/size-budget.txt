@@ -104,8 +104,12 @@
 # the job record in the internal file system): WioTrackerL1_repeater_loader flash 700,248 to 718,096 B (+17,848), RAM 51,392 to
 # 51,496 B. The row is the measured use rounded up to a whole KB; main's region (778,240 B up to the record page) still has
 # 60,144 B spare.
+# The same change in the shared update service (the loader-board checks, and the no-op slot functions of a build without the
+# loader) took three rows over, measured by the target-boards workflow: Heltec_v3_companion_radio_standalone +204 B to
+# 1,873,100 B, heltec_v4_repeater +12 B to 1,615,884 B, t1000e_companion_radio_ble +140 B to 655,500 B; each row raised to that
+# figure rounded up to a whole KB.
 Heltec_v3_companion_radio_ble           1472512     122880
-Heltec_v3_companion_radio_standalone    1872896     141312
+Heltec_v3_companion_radio_standalone    1873920     141312
 Heltec_v3_companion_radio_usb            731136      41984
 Heltec_v3_companion_radio_wifi          1457152     118784
 Heltec_v3_repeater                      1628160      84992
@@ -114,9 +118,9 @@ heltec_v4_companion_radio_ble           1498112     122880
 heltec_v4_companion_radio_standalone    1861632     141312
 heltec_v4_companion_radio_usb            717824      41984
 heltec_v4_companion_radio_wifi          1445888     118784
-heltec_v4_repeater                      1615872      84992
+heltec_v4_repeater                      1616896      84992
 heltec_v4_room_server                   1598464      88064
-t1000e_companion_radio_ble               655360     168960
+t1000e_companion_radio_ble               656384     168960
 t1000e_companion_radio_usb               649216     164864
 t1000e_repeater                          585728      44032
 t1000e_room_server                       561152      49152
