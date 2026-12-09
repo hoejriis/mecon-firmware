@@ -19,6 +19,7 @@
 static RTC_NOINIT_ATTR BatterySleep::State g_state;
 #ifdef MECON_BATTERY_TEST_OFFSET
 static RTC_NOINIT_ATTR uint32_t g_offset_word;   // the offset in the low half, its complement in the high half
+static RTC_NOINIT_ATTR uint32_t g_arm_word;      // 1 = armed in RAM (`battery test arm`), its complement in the high half
 #endif
 
 namespace BatterySleep {
@@ -38,6 +39,7 @@ Wake wakeCause() {
 }
 
 bool trialPending() { return Upd::runningState() == Upd::RS_PENDING; }
+const char* sleepRefusal() { return "timer-failed"; }   // the timer is the only wake that can fail to arm
 uint16_t readMv() { return offsetReading(board.getBattMilliVolts()); }
 void restoreAdc(uint16_t x1000) {
   if (x1000) board.setAdcMultiplier(x1000 / 1000.0f);
@@ -108,6 +110,14 @@ int16_t& testOffset() {
 void testOffsetCommit() {
   const uint16_t lo = (uint16_t)testOffset();
   g_offset_word = ((uint32_t)(uint16_t)~lo << 16) | lo;
+}
+bool testArm() {
+  const uint16_t lo = (uint16_t)(g_arm_word & 0xFFFF), hi = (uint16_t)(g_arm_word >> 16);
+  return (uint16_t)~lo == hi && lo == 1;
+}
+void testArmSet(bool on) {
+  const uint16_t lo = on ? 1 : 0;
+  g_arm_word = ((uint32_t)(uint16_t)~lo << 16) | lo;
 }
 #endif
 

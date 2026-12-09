@@ -74,6 +74,7 @@ bool trialPending() { return Upd::runningState() == Upd::RS_PENDING; }
 uint16_t readMv() { return offsetReading(board.getBattMilliVolts()); }
 void restoreAdc(uint16_t) {}
 void early() {}
+const char* sleepRefusal() { return "timer-failed"; }   // the timer is the only wake that can fail to arm
 
 bool deepSleep(uint32_t secs, bool) {
   if (!secs || access(path(".timerfail").c_str(), F_OK) == 0) return false;
@@ -105,6 +106,16 @@ void testOffsetCommit() {
   char b[16];
   const int n = snprintf(b, sizeof(b), "%d\n", (int)testOffset());
   writeAtomically(".rtcoff", b, (size_t)n);
+}
+// The arm, beside the offset: a file that stands for RTC memory (kept across a sleep and a restart of the process).
+bool testArm() { return access(path(".rtcarm").c_str(), F_OK) == 0; }
+void testArmSet(bool on) {
+  if (on) {
+    const char t[] = "1\n";
+    writeAtomically(".rtcarm", t, sizeof(t) - 1);
+  } else {
+    remove(path(".rtcarm").c_str());
+  }
 }
 #endif
 

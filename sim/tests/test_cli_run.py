@@ -218,6 +218,21 @@ def test_the_record_masks_every_secret_and_the_reply_does_not_echo_it(nodes):
 # ------------------------------------------------------------------ over a verified broker
 
 @pytest.mark.timescale(10)
+def test_the_bench_lines_are_refused_to_a_signed_line(nodes):
+    """The bench lines (a bench build's battery test offset, arm and systemoff) are the USB cable's only: a signature
+    never runs them, on a Companion or a Repeater (CliRegistry.h, destructive class, cable only)."""
+    d = companion(nodes, "crb", 79)
+    assert d.provision()["status"] == "ok"
+    for job, line in enumerate(["battery test arm 1", "battery test offset 500", "battery test systemoff 1"], 1):
+        r = run(d, line, job)
+        assert r["status"] == "refused" and r["error"] == "not-permitted", (line, r)
+    assert d.c.cli("battery test arm") == "> 0"
+    s = server(nodes, "repeater", "srb", 80)
+    assert s.provision()["status"] == "ok"
+    r = run(s, "battery test arm 1", 1)
+    assert r["status"] == "refused" and r["error"] == "not-permitted", r
+
+
 def test_a_signed_line_over_the_broker_on_a_companion(nodes, tmp_path, broker):
     from test_deployment_authority import mqtt_boot
     b = broker()
@@ -234,6 +249,8 @@ def test_a_signed_line_over_the_broker_on_a_companion(nodes, tmp_path, broker):
     assert d.name() == "> OverMqtt"
     r = run(d, "get prv.key", 5, send)
     assert r["status"] == "refused" and r["error"] == "secret-class", r
+    r = run(d, "battery test arm 1", 6, send)   # a bench line over the broker: the cable's only
+    assert r["status"] == "refused" and r["error"] == "not-permitted", r
     assert lines(d)[0]["caller"] == "mqtt", lines(d)
 
 

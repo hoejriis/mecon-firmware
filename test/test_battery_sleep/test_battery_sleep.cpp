@@ -1,5 +1,6 @@
 // The battery guard's protective sleep (src/helpers/BatterySleep.h) and the busy gate (src/helpers/BusyGate.h): when the
-// loop sleeps, what a wake decides, the block in RTC memory, probation and back-off.
+// loop sleeps, what a wake decides, the block in RTC memory, probation and back-off; and the nRF52 boards' arithmetic
+// (src/helpers/BatterySleepNrf52.h): the comparator's threshold, the retained RAM section and the wake cause.
 #include <gtest/gtest.h>
 #include <algorithm>
 #include <stdint.h>
@@ -7,6 +8,7 @@
 #include <string>
 #include <vector>
 #include "helpers/BatterySleep.h"
+#include "helpers/BatterySleepNrf52.h"
 
 using namespace BatterySleep;
 
@@ -535,4 +537,195 @@ TEST(Probation, AfterTwentyFailedRecoveriesTheIntervalStaysAtItsMaximum) {
 int main(int argc, char** argv) {
   ::testing::InitGoogleTest(&argc, argv);
   return RUN_ALL_TESTS();
+}
+
+// ---------------------------------------------------------------- the nRF52 boards (BatterySleepNrf52.h)
+
+namespace N = BatterySleepNrf52;
+
+TEST(Nrf52, RefselEncodesEachSixteenthAsTheComparatorReadsIt) {
+  // REFSEL 0-6 are 1/8 to 7/8, 8-15 are 1/16, 3/16 ... 15/16 (upstream's configureVoltageWake decodes it the same way)
+  for (uint8_t k = 1; k <= 15; k++) {
+    const uint8_t r = N::refselOf(k);
+    const unsigned sixteenths = r <= 6 ? (unsigned)(r + 1) * 2 : (unsigned)(r - 8) * 2 + 1;
+    EXPECT_EQ(sixteenths, k) << "k=" << (int)k << " refsel=" << (int)r;
+    EXPECT_NE(r, 7) << "7 is the external reference";
+  }
+  EXPECT_EQ(N::refselOf(1), 8);
+  EXPECT_EQ(N::refselOf(8), 3);
+  EXPECT_EQ(N::refselOf(9), 12);
+  EXPECT_EQ(N::refselOf(15), 15);
+}
+
+TEST(Nrf52, TheThresholdIsTheSmallestFractionAtOrAboveTheRecoveryVoltage) {
+  // VDD 3300 mV, divider 2: one sixteenth is 412.5 mV of battery. The default recovery voltage, 3650, needs 9/16.
+  EXPECT_EQ(N::batteryEquivalentMv(3300, 9, 2000), 3713u);
+  N::Ref r = N::chooseRef(3300, 3650, 2000);
+  EXPECT_EQ(r.k, 9);
+  EXPECT_EQ(r.battery_mv, 3713);
+  EXPECT_EQ(N::chooseRef(3300, 3713, 2000).k, 9) << "equal is enough";
+  EXPECT_EQ(N::chooseRef(3300, 3714, 2000).k, 10);
+  EXPECT_EQ(N::chooseRef(3300, 3714, 2000, 11).k, 11) << "from a given fraction up";
+  // every pair: the chosen fraction is at or above the voltage wanted, and the one below it is under it
+  for (uint16_t vdd = N::VDD_MIN_MV; vdd <= N::VDD_MAX_MV; vdd += 50) {
+    for (uint16_t want = 2500; want <= 4300; want += 10) {
+      const N::Ref x = N::chooseRef(vdd, want, 2000);
+      if (!x.k) {
+        EXPECT_LT(N::batteryEquivalentMv(vdd, 15, 2000), want) << vdd << " " << want;
+        continue;
+      }
+      EXPECT_GE(x.battery_mv, want) << vdd << " " << want;
+      EXPECT_EQ(x.battery_mv, N::batteryEquivalentMv(vdd, x.k, 2000));
+      if (x.k > 1) EXPECT_LT(N::batteryEquivalentMv(vdd, x.k - 1, 2000), want) << vdd << " " << want;
+    }
+  }
+}
+
+TEST(Nrf52, NoThresholdWhenVddIsOutOfRangeOrNoFractionReachesTheVoltage) {
+  EXPECT_EQ(N::chooseRef(1699, 3650, 2000).k, 0) << "VDD under the chip's range is a bad reading";
+  EXPECT_EQ(N::chooseRef(3601, 3650, 2000).k, 0) << "and over it";
+  EXPECT_EQ(N::chooseRef(0, 3650, 2000).k, 0);
+  EXPECT_EQ(N::chooseRef(1800, 3500, 2000).k, 0) << "15/16 of 1800 x 2 is 3375";
+  EXPECT_EQ(N::chooseRef(1800, 3500, 2000).battery_mv, 0);
+  EXPECT_EQ(N::chooseRef(3300, 0, 2000).k, 0);
+  EXPECT_EQ(N::chooseRef(3300, 3650, 0).k, 0);
+}
+
+TEST(Nrf52, TheRamSectionOfAnAddress) {
+  auto at = [](uint32_t a) { const N::RamSection r = N::ramSectionOf(a); return std::make_pair((int)r.block, (int)r.section); };
+  EXPECT_EQ(at(0x20000000u), std::make_pair(0, 0));
+  EXPECT_EQ(at(0x20000FFFu), std::make_pair(0, 0));
+  EXPECT_EQ(at(0x20001000u), std::make_pair(0, 1));
+  EXPECT_EQ(at(0x20002000u), std::make_pair(1, 0));
+  EXPECT_EQ(at(0x2000F000u), std::make_pair(7, 1));
+  EXPECT_EQ(at(0x2000FFFFu), std::make_pair(7, 1));
+  EXPECT_EQ(at(0x20010000u), std::make_pair(8, 0));
+  EXPECT_EQ(at(0x20017FFFu), std::make_pair(8, 0));
+  EXPECT_EQ(at(0x20018000u), std::make_pair(8, 1));
+  EXPECT_EQ(at(0x2003FFFFu), std::make_pair(8, 5));
+  EXPECT_EQ(at(0x1FFFFFFFu).first, 9) << "not RAM";
+  EXPECT_EQ(at(0x20040000u).first, 9);
+}
+
+TEST(Nrf52, TheWakeCauseFromResetreas) {
+  EXPECT_EQ(N::wakeOf(N::RR_LPCOMP), W_COMPARATOR);
+  EXPECT_EQ(N::wakeOf(N::RR_LPCOMP | N::RR_VBUS), W_COMPARATOR) << "the comparator first: it is the recheck";
+  EXPECT_EQ(N::wakeOf(N::RR_OFF), W_BUTTON) << "the button is the only GPIO armed for the wake";
+  EXPECT_EQ(N::wakeOf(N::RR_VBUS), W_EXTERNAL);
+  EXPECT_EQ(N::wakeOf(0), W_BROWNOUT) << "a power-on reset; only a block that survived it in RAM makes it matter";
+  EXPECT_EQ(N::wakeOf(N::RR_RESETPIN), W_OTHER);
+  EXPECT_EQ(N::wakeOf(N::RR_DOG), W_OTHER);
+  EXPECT_EQ(N::wakeOf(N::RR_SREQ), W_OTHER);
+  EXPECT_EQ(N::wakeOf(N::RR_LOCKUP), W_OTHER);
+}
+
+TEST(Nrf52, AComparatorWakeBelowRecoverySleepsAgainWithTheThresholdOneStepHigher) {
+  State s = asleepBlock();
+  ASSERT_EQ(recoverMv(s), 3650);
+  Board b;
+  b.bursts({3600});
+  EXPECT_EQ(boot(s, W_COMPARATOR, false, b.io()).outcome, O_SLEPT);
+  EXPECT_EQ(b.sleeps.size(), 1u);
+  EXPECT_EQ(s.phase, PH_ASLEEP);
+  EXPECT_EQ(s.bump_mv, RELAPSE_BUMP_MV);
+  EXPECT_EQ(s.failed, 1);
+  EXPECT_EQ(recoverMv(s), 3700);
+  EXPECT_TRUE(valid(s));
+  for (int i = 0; i < 10; i++) {   // rebound after rebound: the bump is capped
+    Board again;
+    again.bursts({3600});
+    ASSERT_EQ(boot(s, W_COMPARATOR, false, again.io()).outcome, O_SLEPT);
+  }
+  EXPECT_EQ(s.bump_mv, BUMP_MAX_MV);
+  EXPECT_EQ(recoverMv(s), 3850);
+}
+
+TEST(Nrf52, ATimerWakeBelowRecoveryDoesNotRaiseTheThreshold) {
+  State s = asleepBlock();
+  Board b;
+  b.bursts({3600});
+  EXPECT_EQ(boot(s, W_TIMER, false, b.io()).outcome, O_SLEPT);
+  EXPECT_EQ(s.bump_mv, 0) << "the ESP32's timer wakes below recovery by design";
+  EXPECT_EQ(s.failed, 0);
+}
+
+TEST(Nrf52, AComparatorWakeAtRecoveryResumesOnThreeBursts) {
+  State s = asleepBlock();
+  Board b;
+  b.bursts({3700, 3700, 3700});
+  EXPECT_EQ(boot(s, W_COMPARATOR, false, b.io()).outcome, O_CONTINUE);
+  EXPECT_EQ(s.phase, PH_PROBATION);
+  EXPECT_EQ(s.recovery, V_VOLTAGE);
+  EXPECT_EQ(s.bump_mv, 0);
+  EXPECT_EQ(b.sleeps.size(), 0u);
+}
+
+TEST(Nrf52, AComparatorWakeThatCannotBeArmedAgainBootsWithoutTheBump) {
+  State s = asleepBlock();
+  Board b;
+  b.bursts({3600});
+  b.arm_ok = false;   // lpcomp-above: the comparator still reads above the threshold
+  EXPECT_EQ(boot(s, W_COMPARATOR, false, b.io()).outcome, O_CONTINUE);
+  EXPECT_EQ(s.phase, PH_NONE);
+  EXPECT_EQ(s.recovery, V_TIMER_FAILED);
+  EXPECT_EQ(s.bump_mv, 0);
+  EXPECT_TRUE(valid(s));
+}
+
+TEST(Nrf52, AUsbWakeBootsAsExternalPowerReadingNothing) {
+  State s = asleepBlock();
+  Board b;
+  b.bursts({3000});
+  const Boot r = boot(s, W_EXTERNAL, false, b.io());
+  EXPECT_EQ(r.outcome, O_CONTINUE);
+  EXPECT_EQ(r.note, V_NONE);
+  EXPECT_EQ(b.reads, 0u);
+  EXPECT_EQ(s.phase, PH_NONE);
+  EXPECT_EQ(s.recovery, V_EXTERNAL);
+  EXPECT_STREQ(recoveryName(s.recovery), "external-power");
+  EXPECT_TRUE(valid(s));
+}
+
+TEST(Nrf52, ARefusedSleepReportsItsOwnReason) {
+  Feed f;
+  f.on();
+  Controller c;
+  State s;
+  clear(s);
+  for (int i = 0; i < 2; i++) windowTick(f, c, s, 3300);
+  ASSERT_EQ(windowTick(f, c, s, 3300), 900u);
+  c.sleepFailed(s, "lpcomp-above");
+  EXPECT_EQ(eff(c), "blocked:lpcomp-above");
+  EXPECT_NE(s.phase, PH_ASLEEP);
+  EXPECT_EQ(c.tick(f.now + 10, s, f.b, false, 0, nullptr, nullptr), 0u) << "not again in the same window";
+  EXPECT_EQ(eff(c), "blocked:lpcomp-above");
+  EXPECT_EQ(windowTick(f, c, s, 3300), 900u) << "the next window tries again";
+}
+
+TEST(Nrf52, ExternalPowerFromWhatTheBoardSenses) {
+  EXPECT_TRUE(externalPower(true, true, false, false)) << "USB power, where sensed (the Wio)";
+  EXPECT_TRUE(externalPower(false, false, true, true)) << "the external-power pin (the T1000-E)";
+  EXPECT_TRUE(externalPower(true, false, true, true));
+  EXPECT_FALSE(externalPower(true, false, false, false));
+  EXPECT_FALSE(externalPower(false, true, false, true)) << "a reading the board does not sense counts for nothing";
+  EXPECT_FALSE(externalPower(false, false, false, false)) << "the Heltecs sense neither";
+}
+
+TEST(BenchArm, ArmsTheGuardInRamWithTheStoredSettingOffAndDisarmingTurnsItOff) {
+  Feed f;   // the stored setting stays off throughout
+  Controller c;
+  State s;
+  clear(s);
+  EXPECT_EQ(windowTick(f, c, s, 3300), 0u);
+  EXPECT_EQ(eff(c), "off");
+  c.benchArm(true);
+  for (int i = 0; i < 2; i++) EXPECT_EQ(windowTick(f, c, s, 3300), 0u);
+  EXPECT_EQ(windowTick(f, c, s, 3300), 900u) << "armed in RAM: three critical windows, then the sleep";
+  EXPECT_EQ(f.b.settings().enabled, 0) << "the stored setting is not touched";
+  EXPECT_TRUE(valid(s));
+  EXPECT_EQ(s.enabled, 1) << "the block is kept, so a wake decides as an armed guard";
+  c.benchArm(false);
+  EXPECT_EQ(windowTick(f, c, s, 3300), 0u);
+  EXPECT_EQ(eff(c), "off");
+  EXPECT_FALSE(valid(s)) << "disarmed with the setting off: the block is cleared, as turning the guard off does";
 }

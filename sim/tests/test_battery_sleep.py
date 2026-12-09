@@ -291,6 +291,45 @@ def test_the_bench_offset_is_refused_over_a_paired_link(nodes):
     assert d.c.cli("battery test offset") == "> 0"
 
 
+@pytest.mark.timescale(20)
+@pytest.mark.parametrize("kind", KINDS)
+def test_the_bench_arm_is_the_cables_in_ram_only_and_survives_the_sleep(nodes, kind):
+    d = boot(nodes, kind, "bs10", mv=3800)
+    assert line(d)("get battery.guard").startswith("> enabled=off")
+    assert line(d)("battery test arm 2").startswith("Err"), "0 or 1"
+    assert line(d)("battery test arm 1") == "OK - armed in RAM, not saved (bench build)"
+    g = until(d, "armed")
+    assert g["enabled"] is False, "armed in RAM, the stored setting stays off"
+    assert line(d)("get battery.guard").startswith("> enabled=off"), "the stored setting is untouched"
+    assert line(d)("battery test offset 600").startswith("OK")
+    assert asleep(d.n), "armed in RAM, the offset takes it to sleep"
+    set_battery(d.n, 4400)
+    assert wake(d.n) is None
+    d = attach(d.n, kind)
+    assert line(d)("battery test arm") == "> 1", "kept beside the offset through the sleep"
+    assert line(d)("get battery.guard").startswith("> enabled=off"), "and still nothing saved"
+    assert line(d)("battery test arm 0").startswith("OK - disarmed in RAM")
+    assert line(d)("battery test offset 0").startswith("OK")
+    assert guard(d)["effective"] == "off"
+
+
+def test_the_bench_arm_is_refused_over_a_paired_link(nodes):
+    n = node(nodes, "companion_standalone", "bs11")
+    n.start()
+    d = Dev(n)
+    assert d.c.cli("set pin 654321").startswith("> pin is now")
+    d.reboot()
+    b = n.connect_ble(654321)
+    b.app_start()
+    assert not b.cli("battery test arm 1").startswith("OK")
+    # the registry refuses it for this caller before any handler runs (cable only); the Companion's handler checks the
+    # cable again, a second layer
+    assert b.cli("get mecon.cli.check battery test arm 1").endswith("not-permitted")
+    b.close()
+    assert d.c.cli("battery test arm") == "> 0"
+    assert d.c.cli("get mecon.cli.check battery test arm 1").endswith("allowed")
+
+
 def test_no_release_build_defines_the_bench_offset():
     """MECON_BATTERY_TEST_OFFSET is a bench flag: only the simulated boards set it, never a firmware environment, and the
     release workflow passes no extra build flags that could add it."""

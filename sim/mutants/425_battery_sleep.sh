@@ -24,7 +24,7 @@ mutate no_confirmation_windows src/helpers/BatterySleep.h 'static const uint8_t 
 # a timer that cannot be armed taken for a sleep: on a wake, and in the loop
 mutate timer_failure_still_sleeps src/helpers/BatterySleep.h '  if (io.sleep(io.user, s.interval_s)) return true;' '  io.sleep(io.user, s.interval_s);
   return true;' $U
-mutate timer_failure_ignored_in_the_loop src/helpers/BatterySleepRun.h '    if (!deepSleep(secs, true)) controller().sleepFailed(s);' '    (void)deepSleep(secs, true);' $BS::test_a_timer_that_cannot_be_armed_keeps_the_device_up
+mutate timer_failure_ignored_in_the_loop src/helpers/BatterySleepRun.h '    if (!deepSleep(secs, true)) {' '    if ((deepSleep(secs, true), false)) {' $BS::test_a_timer_that_cannot_be_armed_keeps_the_device_up
 # a flash write on every wake: the boot writing a file before the guard decides
 mutate flash_write_per_wake examples/companion_radio/main.cpp '  BatterySleep::bootGuard();
 #endif
