@@ -191,3 +191,28 @@ def test_a_cancel_before_the_reboot_leaves_main_untouched(nodes):
     assert "update" not in d.hello
     with open(path(n, ".ldr-backup"), "rb") as f:   # ending the arm spoils its first page, as every clear does
         assert old not in f.read(), "main was never backed up: the loader never applied"
+
+
+def caps(d):
+    """Every page of hello's capability list."""
+    out, cursor = [], 0
+    while True:
+        r = d.i.request("hello", {"cursor": cursor})["result"]
+        out += r["capabilities"]
+        if "next" not in r:
+            return out
+        cursor = r["next"]
+
+
+def test_hello_lists_stage_apply_only_on_a_loader_board(nodes):
+    """UPDATES.md 3.1: a manager tells a board that applies a stage image by update.stage.apply in hello. A stage board
+    without the loader (a release before it) only stages, and must not list it; nor must a board with no stage."""
+    n, d, _ = loader_board(nodes, "lc", 97)
+    assert "update.stage.apply" in caps(d)
+
+    s = nodes("companion_standalone", "ls", seed=98, rtc=RTC)
+    open(path(s, ".stage-board"), "w").close()
+    assert "update.stage.apply" not in caps(Dev(s.start()))
+
+    p = nodes("companion_standalone", "lp", seed=99, rtc=RTC)
+    assert "update.stage.apply" not in caps(Dev(p.start()))

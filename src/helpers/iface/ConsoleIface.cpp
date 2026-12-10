@@ -13,6 +13,8 @@
 #include <stdlib.h>
 #include <string.h>
 #include "helpers/MeconVersion.h"
+#include <helpers/updates/UpdFeatures.h>
+#include <helpers/updates/UpdSlot.h>
 #include "helpers/BootTrace.h"
 #include "helpers/MemStats.h"
 #include "helpers/Posture.h"
@@ -149,6 +151,7 @@ Status opHello(OpContext& c) {
 #ifdef UPD_LORA_DEFLATE_CAPABILITY
   add(UPD_LORA_DEFLATE_CAPABILITY, true);   // takes a manifest that names a deflate transfer (LORA_UPDATES.md section 6)
 #endif
+  if (Upd::slotIsLoaderBoard()) add(UPD_STAGE_APPLY_CAPABILITY, true);   // applies a stage image (UPDATES.md section 3.1)
   if (m->hasRegions()) for (const char* rcap : REGION_CAPABILITIES) add(rcap);
   if (netProfileOpsBuilt()) for (const char* ncap : NET_CAPABILITIES) add(ncap);
   if (m->host().neighbour) for (const char* ncap : NEIGHBOUR_CAPABILITIES) add(ncap);

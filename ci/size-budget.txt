@@ -115,7 +115,7 @@
 # Word-by-word page writes on the nRF52 (src/helpers/NrfFlashWords.cpp; the floor, marker and loader record pages), 2026-12-09:
 # the five rows CI measured over their budget were raised to the measured use rounded up to a whole KB (+1.8 to 2.1 KB per build).
 Heltec_v3_companion_radio_ble           1477632     122880
-Heltec_v3_companion_radio_standalone    1873920     141312
+Heltec_v3_companion_radio_standalone    1879040     141312
 Heltec_v3_companion_radio_usb            731136      41984
 Heltec_v3_companion_radio_wifi          1462272     118784
 Heltec_v3_repeater                      1633280      84992

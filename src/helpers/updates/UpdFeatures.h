@@ -19,6 +19,12 @@
 #define UPD_LORA_DEFLATE_CAPABILITY "update.lora.deflate"
 #endif
 
+// The capability `hello` lists on a loader board (UpdSlot.h, slotIsLoaderBoard(): the Wio Tracker L1 Repeater and Room server
+// built with UPD_LOADER, or a simulated board playing one): a stage image offered to it is applied by the nRF52 apply loader,
+// not only staged (docs/contract/UPDATES.md section 3.1). Like UPD_LORA_DEFLATE_CAPABILITY it names no operation, so hello
+// lists it on every link.
+#define UPD_STAGE_APPLY_CAPABILITY "update.stage.apply"
+
 // UPD_FLOOR_RECOVER: update.floor.recover (docs/contract/UPDATES.md section 4), the signed recovery of a floor store that
 // cannot be read. Carried by the builds whose store can tear: the nRF52 builds with a floor page (MECON_FLOOR_PAGE), and the
 // simulator, whose floor file stands in for it. Elsewhere the operation does not exist (unknown-op).
