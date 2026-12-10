@@ -13,6 +13,9 @@
 #include <new>
 #include <stdint.h>
 #include <string.h>
+#if defined(ESP32) && defined(ESP_PLATFORM)
+#include <freertos/FreeRTOS.h>
+#endif
 
 namespace BootPresence {
 
@@ -33,6 +36,21 @@ inline State& state() {
   return s;
 }
 
+// The listing lasts into the first loop pass, when the advert-saving task on the other core may save a file: every
+// read and change of the table is under one lock. The table is freed outside it (no heap call in a critical section).
+#if defined(ESP_PLATFORM)
+inline portMUX_TYPE& lock() {
+  static portMUX_TYPE m = portMUX_INITIALIZER_UNLOCKED;
+  return m;
+}
+struct Guard {
+  Guard() { portENTER_CRITICAL(&lock()); }
+  ~Guard() { portEXIT_CRITICAL(&lock()); }
+};
+#else
+struct Guard { Guard() {} };   // the simulated board runs one task
+#endif
+
 inline const char* baseName(const char* path) {
   const char* slash = strrchr(path, '/');
   return slash ? slash + 1 : path;
@@ -46,9 +64,10 @@ inline uint32_t hashOf(const char* path) {   // FNV-1a of the last path part
 
 // Records a name; false when the table is full (the listing is then not trusted).
 inline bool note(const char* path) {
+  const uint32_t h = hashOf(path);
+  Guard g;
   State& s = state();
   if (!s.hashes) return false;
-  const uint32_t h = hashOf(path);
   for (int i = 0; i < s.count; i++) if (s.hashes[i] == h) return true;
   if (s.count >= MAX_NAMES) { s.active = false; return false; }
   s.hashes[s.count++] = h;
@@ -56,19 +75,25 @@ inline bool note(const char* path) {
 }
 
 inline bool mayExist(const char* path) {
+  const uint32_t h = hashOf(path);
+  Guard g;
   State& s = state();
   if (!s.active) return true;
-  const uint32_t h = hashOf(path);
   for (int i = 0; i < s.count; i++) if (s.hashes[i] == h) return true;
   return false;
 }
 
 inline void end() {
-  State& s = state();
-  s.active = false;
-  delete[] s.hashes;
-  s.hashes = nullptr;
-  s.count = 0;
+  uint32_t* gone;
+  {
+    Guard g;
+    State& s = state();
+    s.active = false;
+    gone = s.hashes;
+    s.hashes = nullptr;
+    s.count = 0;
+  }
+  delete[] gone;
 }
 
 // Lists the file system once: the root, and one level below it (LittleFS and the simulated board keep the identity in
@@ -76,9 +101,9 @@ inline void end() {
 template <typename FS_T>
 inline void begin(FS_T& fs) {
   end();
-  State& s = state();
-  s.hashes = new (std::nothrow) uint32_t[MAX_NAMES];
-  if (!s.hashes) return;
+  uint32_t* table = new (std::nothrow) uint32_t[MAX_NAMES];
+  if (!table) return;
+  { Guard g; state().hashes = table; }
   auto root = fs.open("/", "r");
   if (!root || !root.isDirectory()) { end(); return; }
   bool complete = true;
@@ -90,7 +115,8 @@ inline void begin(FS_T& fs) {
     }
   }
   if (!complete) { end(); return; }
-  s.active = true;
+  Guard g;
+  state().active = true;
 }
 
 #else

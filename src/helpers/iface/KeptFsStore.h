@@ -48,6 +48,7 @@ public:
     File f = _fs->open(path, "a", true);
 #endif
     if (!f) return false;
+    BootPresence::note(path);   // a segment created while the boot listing answers is then known to it
     const bool ok = f.write(buf, n) == n;
     f.flush();
     f.close();

@@ -431,9 +431,9 @@ def test_a_damaged_bucket_loses_only_what_is_in_it(nodes):
 # 87-170 s on a Heltec V3 (the simulated file system is a host directory, where the same calls are instant). These
 # tests count the file system calls of a boot: they must follow the files present, never the store's capacity.
 
-def _counted(nodes, tmp_path, name, extra=None):
+def _counted(nodes, tmp_path, name, extra=None, kind="companion"):
     calls = str(tmp_path / (name + ".calls"))
-    return start(nodes, name, extra=["--fs-calls", calls, "--heap-budget", "400000"] + (extra or [])), calls
+    return start(nodes, name, kind=kind, extra=["--fs-calls", calls, "--heap-budget", "400000"] + (extra or [])), calls
 
 
 def _calls_after_boot(node, calls):
@@ -867,3 +867,19 @@ def test_the_lazy_save_waits_while_a_request_is_arriving_in_frames(nodes):
         c._send(f)
     assert i.wait_result(env["id"])["status"] == "ok"
     assert _wait(lambda: os.path.exists(p(node, "/ct0")), 4), "the save never followed once the request was whole"
+
+
+def test_a_standalone_boot_looks_up_no_file_that_is_not_there(nodes, tmp_path):
+    # The boards run the standalone Companion, which also loads the job table and drops the three change snapshots
+    # (configuration, management channel, scope) at every boot. Those discards looked up their missing names on
+    # SPIFFS: about 2 s of a Heltec V3's boot. The boot listing now answers them too.
+    node, calls = _counted(nodes, tmp_path, "nolookup_sa", kind="companion_standalone")
+    node.start()
+    c, first = _calls_after_boot(node, calls)
+    reboot_and_wait(node, c)
+    open(calls, "w").close()
+    before = len(node_log(node).splitlines())
+    node.start()
+    c, again = _calls_after_boot(node, calls)
+    assert again["missing"] == 0, "a steady-state standalone boot looked up missing files: %r" % [
+        l for l in node_log(node).splitlines()[before:] if l.startswith("SIMFS missing")]

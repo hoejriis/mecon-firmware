@@ -15,6 +15,8 @@ Send `hello` first. It reports the interface version, `device_id` and the node k
 | MQTT | `mecon/<device_id>/req`, `resp`, `ev/<stream>` and the retained `status` | Every role on the Heltec boards. Only a TLS-verified broker session counts |
 | LoRa | point to point, or on the device's management channel | Authenticated operations and compact telemetry ([management over LoRa](contract/LORA_MANAGEMENT.md)) |
 
+**After a restart.** A Heltec Companion answers its first `hello` over USB about 8 to 10 s after a reset, measured on a V3 with a few hundred contacts and on a V4; a device with more stored files takes longer. Before that it reads nothing, so a host that restarts a device (a connectivity mode change, an update, `reboot`) should keep asking for at least 30 s before it reports the link dead, and ask every 1 to 2 s: asking several times a second slows the boot itself (on the V3, a request every 0.3 s put the first answer at about 10 s, one every 2 s at about 8 s). Releases up to v0.4.4 took about 21 s on the V3. The measurements are in [hardware verified](HARDWARE_VERIFIED.md).
+
 A bridge, such as a browser app relaying USB or BLE to a Backend, forwards envelopes verbatim. It adds no authority, and the device's signatures survive it.
 
 ## Enrolment and authority

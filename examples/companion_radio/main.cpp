@@ -326,7 +326,8 @@ void setup() {
   store.begin();
   mecon::boot::mark(mecon::boot::STORE, millis());
   the_mesh.begin();
-  BootPresence::end();
+  // The listing ends after the first loop pass, not here: the rest of setup and that pass still check files that are
+  // usually absent (the bond clear, the standing report, the management binding). Every writer notes what it creates.
   mecon::boot::mark(mecon::boot::MESH, millis());
 #else
   #error "need to define filesystem"
@@ -556,6 +557,10 @@ void loop() {
   passBlame().begin(millis());   // which section of the longest pass took its time (helpers/PassBlame.h)
 #endif
   loopCore();
+  {
+    static bool first_pass = true;   // the boot listing answers through setup and this first pass (BootPresence.h)
+    if (first_pass) { first_pass = false; BootPresence::end(); }
+  }
 #ifdef DISPLAY_CLASS
   { TimeScope ts("screen"); ui_task.loop(); }
 #endif

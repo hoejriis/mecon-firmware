@@ -112,9 +112,11 @@ inline void discard(FS_T* fs, const char* path) {
   char tmp[48], nw[48];
   nameWith(tmp, sizeof(tmp), path, ".tmp");
   nameWith(nw, sizeof(nw), path, ".new");
-  if (fs->exists(tmp)) fs->remove(tmp);
-  if (fs->exists(nw)) fs->remove(nw);
-  if (fs->exists(path)) fs->remove(path);
+  // At boot the listing answers for names that are not there: the Companion discards three snapshots every boot, and
+  // each missing name looked up on SPIFFS cost about 0.1 s (about 2 s in all on a Heltec V3).
+  if (BootPresence::mayExist(tmp) && fs->exists(tmp)) fs->remove(tmp);
+  if (BootPresence::mayExist(nw) && fs->exists(nw)) fs->remove(nw);
+  if (BootPresence::mayExist(path) && fs->exists(path)) fs->remove(path);
 }
 
 // writer: bool(Stream&) writes the complete content. Returns true once the new file is in place.

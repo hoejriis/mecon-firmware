@@ -114,18 +114,18 @@
 # region (778,240 B) holds either.
 # Word-by-word page writes on the nRF52 (src/helpers/NrfFlashWords.cpp; the floor, marker and loader record pages), 2026-12-09:
 # the five rows CI measured over their budget were raised to the measured use rounded up to a whole KB (+1.8 to 2.1 KB per build).
-Heltec_v3_companion_radio_ble           1472512     122880
+Heltec_v3_companion_radio_ble           1477632     122880
 Heltec_v3_companion_radio_standalone    1873920     141312
 Heltec_v3_companion_radio_usb            731136      41984
-Heltec_v3_companion_radio_wifi          1457152     118784
+Heltec_v3_companion_radio_wifi          1462272     118784
 Heltec_v3_repeater                      1633280      84992
-Heltec_v3_room_server                   1610752      88064
+Heltec_v3_room_server                   1615872      88064
 heltec_v4_companion_radio_ble           1498112     122880
-heltec_v4_companion_radio_standalone    1861632     141312
-heltec_v4_companion_radio_usb            717824      41984
-heltec_v4_companion_radio_wifi          1445888     118784
+heltec_v4_companion_radio_standalone    1866752     141312
+heltec_v4_companion_radio_usb            722944      41984
+heltec_v4_companion_radio_wifi          1451008     118784
 heltec_v4_repeater                      1616896      84992
-heltec_v4_room_server                   1598464      88064
+heltec_v4_room_server                   1603584      88064
 t1000e_companion_radio_ble               658432     168960
 t1000e_companion_radio_usb               651264     164864
 t1000e_repeater                          587776      44032
@@ -136,7 +136,7 @@ WioTrackerL1_repeater                    718848      52224
 WioTrackerL1_room_server                 692224      56320
 WioTrackerL1_loader                       15360       4096
 # NimBLE twins (Issue #68, docs/NIMBLE_EVALUATION.md) and the LilyGo T-LoRa Bluedroid build they are compared with.
-LilyGo_TLora_V2_1_1_6_companion_radio_ble           1540096      82944
+LilyGo_TLora_V2_1_1_6_companion_radio_ble           1545216      82944
 # The STM32WLE5 Companion: 229376 B is the board's whole app area (board_upload.maximum_size), so its budget is the
 # area itself rather than use + 4 KB. Measured 226272 B on 2026-10-30.
 # Parked, not built for release (MeshCore 1.19.0 makes it 6,868 B larger than the app area), pending the decision on which

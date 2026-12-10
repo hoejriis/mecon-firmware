@@ -46,7 +46,9 @@ static File openWrite(FILESYSTEM* fs, const char* filename) {
 #elif defined(RP2040_PLATFORM)
   return fs->open(filename, "w");
 #else
-  return fs->open(filename, "w", true);
+  File f = fs->open(filename, "w", true);
+  if (f) BootPresence::note(filename);   // the boot listing knows every file written while it answers (BootPresence.h)
+  return f;
 #endif
 }
 
