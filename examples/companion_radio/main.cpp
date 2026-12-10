@@ -579,6 +579,15 @@ void loop() {
 #ifdef ENABLE_WIFI_INTERFACE
   if (wifi_enabled) {
     { TimeScope ts("wifi"); wifiController().loop(); }
+    static bool wifi_reboot_asked = false;   // rebootSoon() restarts its delay on every call: ask once
+    if (!wifi_reboot_asked && wifiController().rebootWanted()) {   // the stack restarts did not bring a join back (#787)
+      wifi_reboot_asked = true;
+#ifdef ENABLE_MECON_IFACE
+      the_mesh.iface().rebootSoon();   // the interface's own reboot: kept reports and dirty contacts are saved first
+#else
+      board.reboot();
+#endif
+    }
 #ifdef ENABLE_MQTT
     { TimeScope ts("mqtt"); mqttController().loop(); }
 #endif

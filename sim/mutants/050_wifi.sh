@@ -47,3 +47,11 @@ mutate wifi_password_in_listing_sim src/helpers/wifi/WifiProfiles.cpp 'pr.hasPwd
 mutate wifi_password_logged src/helpers/wifi/WifiController.cpp '  WIFICTL_LOG("joining profile %u (%s)", (unsigned)i, _profiles->ssid(i));' '  fprintf(stderr, "joining with %s\n", _profiles->pwd(i));' $WIFI_SIM::test_passwords_are_nowhere_but_the_prefs_file
 mutate wifi_tcp_served_without_a_link variants/sim/sim_wifi_if.cpp "return WiFi.status() == WL_CONNECTED ? inner().checkRecvFrame(dest) : 0; }" "return inner().checkRecvFrame(dest); }" $WIFI_SIM::test_the_tcp_companion_server_serves_only_while_the_controller_has_a_link
 mutate wifi_started_in_hardened examples/companion_radio/main.cpp "if (wifi_enabled && wifi_has_profile && !tcp_may_start && !mqtt_may_run) {" "if (false) {" $WIFI_SIM::test_hardened_starts_no_wifi_at_all
+# #787: a join that keeps timing out with the network in view restarts the stack, then asks for a reboot; never away from it
+mutate wifi_join_timeout_never_restarts $WIFI_CORE "a.kind = noteJoinTimeout(now, in_view) ? WifiAction::Restart : WifiAction::Disconnect;" "noteJoinTimeout(now, in_view); a.kind = WifiAction::Disconnect;" unit:test_wifi_core
+mutate wifi_restart_counts_blind_joins $WIFI_CORE "const bool in_view = !_blind && _p[_cur].vis;" "const bool in_view = true;" unit:test_wifi_core
+mutate wifi_stuck_count_survives_absence $WIFI_CORE "  if (!any) clearStuck();" "" unit:test_wifi_core
+mutate wifi_reboot_never_wanted $WIFI_CORE "  if (_restarts > 0 && (uint32_t)(now - _stuck_since) >= _t.reboot_after_ms) _reboot_wanted = true;" "" unit:test_wifi_core
+mutate wifi_reboot_wanted_at_once $WIFI_CORE "  if (_restarts > 0 && (uint32_t)(now - _stuck_since) >= _t.reboot_after_ms) _reboot_wanted = true;" "  if (_restarts > 0) _reboot_wanted = true;" unit:test_wifi_core
+mutate wifi_link_keeps_stuck_count $WIFI_CORE "  _blind = false;
+  clearStuck();" "  _blind = false;" unit:test_wifi_core

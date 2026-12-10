@@ -38,10 +38,18 @@ struct WifiTiming {
   uint32_t stable_ms = 30000;             // a link that lasted this long was a good one
   uint8_t max_quick_drops = 3;            // this many drops before stable_ms put the profile into cooldown
   uint32_t drop_cooldown_ms = 120000;
+  // A join that times out against a network the last scan saw can leave the driver unable to join again until the stack
+  // restarts (#787: after an access point reboot, 2 h of timeouts that one reboot cleared). This many consecutive such
+  // timeouts restart the Wi-Fi stack ...
+  uint8_t restart_after_timeouts = 3;
+  // ... and if joins still time out with the network in view this long after the first of them, with a restart already
+  // done, the core asks for a reboot (rebootWanted()). A scan that sees no configured network ends the count, so a
+  // device away from its networks never asks.
+  uint32_t reboot_after_ms = 1800000;
 };
 
 struct WifiAction {
-  enum Kind : uint8_t { None, Scan, Connect, Disconnect } kind = None;
+  enum Kind : uint8_t { None, Scan, Connect, Disconnect, Restart } kind = None;   // Restart: the Wi-Fi stack off and on
   uint8_t profile = 0;   // for Connect
 };
 
@@ -78,6 +86,8 @@ public:
   uint32_t connectedMs(uint32_t now) const { return _state == WifiState::Connected ? now - _connected_at : 0; }
   bool blindJoin() const { return _blind && _state == WifiState::Connecting; }   // the join in progress is a blind one
   uint32_t connectCount() const { return _connect_count; }   // joins that succeeded since begin()
+  uint8_t stackRestarts() const { return _restarts; }        // Restart actions since the last link (#787)
+  bool rebootWanted() const { return _reboot_wanted; }      // the stack restarts did not help (#787)
   static const char* stateName(WifiState s);
   static const char* failName(WifiFail f);
 
@@ -116,6 +126,10 @@ private:
   WifiAction _pending;
   uint32_t _backoff_ms = 0;
   uint32_t _backoff_until = 0;
+  uint8_t _join_timeouts = 0;       // consecutive join timeouts against a network in view, since the last link or restart
+  uint8_t _restarts = 0;            // stack restarts since the last link
+  uint32_t _stuck_since = 0;        // the first such timeout since the last link (0: none)
+  bool _reboot_wanted = false;
 
   static bool reached(uint32_t now, uint32_t deadline) { return (int32_t)(now - deadline) >= 0; }
   bool cooling(uint8_t i, uint32_t now);
@@ -126,5 +140,7 @@ private:
   void chooseOrBackoff(uint32_t now);
   void enterBackoff(uint32_t now);
   void failProfile(uint32_t now, uint8_t i, WifiFail why);
+  bool noteJoinTimeout(uint32_t now, bool in_view);   // true: restart the stack now
+  void clearStuck() { _join_timeouts = 0; _restarts = 0; _stuck_since = 0; _reboot_wanted = false; }
   void beginScan(uint32_t now) { _state = WifiState::Scanning; _state_since = now; _scan_pending = true; }
 };

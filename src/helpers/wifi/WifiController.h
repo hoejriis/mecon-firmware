@@ -17,6 +17,8 @@ public:
   // Take the profile store (it must outlive the controller) and start: scan, then join the best visible profile.
   void begin(WifiProfiles* profiles, const WifiTiming& timing = WifiTiming());
   void loop();                                              // call from the main loop
+  // The stack restarts did not bring a join back with the network in view (#787): the host should reboot.
+  bool rebootWanted() const { return _started && _core.rebootWanted(); }
   void profileChanged(uint8_t index, bool credentials);     // a profile was edited; applied at once, no reboot
   bool started() const { return _started; }
   bool connected() const { return _started && _core.state() == WifiState::Connected; }
@@ -54,6 +56,7 @@ private:
   volatile bool _ev_disc = false;
   volatile uint8_t _ev_reason = 0;
   void doConnect(uint8_t profile);
+  void restartStack();   // the Wi-Fi stack off and on again, for a join that keeps timing out (#787)
   void scanStart(uint32_t now);           // start a scan, or report it failed to the core
   void scanPoll(uint32_t now);            // finish a running scan: results, failure, or the bound
   void scanAbort();                       // stop a scan that is still running in the driver

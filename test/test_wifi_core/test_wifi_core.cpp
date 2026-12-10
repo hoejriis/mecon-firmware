@@ -29,6 +29,9 @@ struct Rig {
   bool scan_fails = false;    // a scan ends with the platform's "failed" instead of a result
   bool scan_silent = false;   // a scan never reports at all
   bool stale_drop = false;    // each join is preceded by a drop event from an attempt the driver started itself (IDF 5)
+  bool wedged = false;        // the driver never completes a join (#787), until a stack restart ...
+  bool restart_cures = true;  // ... unless the restart does not help either
+  uint32_t restarts = 0;      // Restart actions seen
 
   explicit Rig(uint32_t start = 1000) : core(&prof, WifiTiming()), now(start) {}
 
@@ -52,6 +55,11 @@ struct Rig {
         joining = true; join_end = now + 400; join_ssid = prof.ssid(a.profile);
         join_pwd = prof.pwd(a.profile);
         if (stale_drop) core.onDisconnected(now, WifiDrop::Other);   // reason 203, in the same instant as the join
+        if (wedged) joining = false;   // the join never reports back
+        break;
+      case WifiAction::Restart:
+        restarts++; joining = false; linked = false;
+        if (restart_cures) wedged = false;
         break;
       case WifiAction::Disconnect: joining = false; linked = false; break;
       default: break;
@@ -526,4 +534,72 @@ TEST(WifiCore, ReportsTimeOnTheCurrentNetworkAndTheLastFailurePerProfile) {
 int main(int argc, char** argv) {
   ::testing::InitGoogleTest(&argc, argv);
   return RUN_ALL_TESTS();
+}
+
+// ---- a driver that stops joining (#787: after an access point reboot, joins timed out until the device rebooted)
+
+TEST(WifiCore, AJoinThatKeepsTimingOutWithTheNetworkInViewRestartsTheStack) {
+  Rig r;
+  r.profile(0, "home", 90);
+  r.ap("home");
+  r.start(); r.run(3000);
+  ASSERT_EQ(WifiState::Connected, r.state());
+  r.apDown("home"); r.wedged = true;   // the access point reboots, and the driver is left unable to join
+  r.run(60000);
+  r.apUp("home");
+  r.run(30 * 60000);
+  EXPECT_EQ(1u, r.restarts) << "one restart after three timeouts with the network in view";
+  EXPECT_EQ(WifiState::Connected, r.state()) << "the restarted stack joins";
+  EXPECT_FALSE(r.core.rebootWanted());
+  EXPECT_EQ(0u, r.core.stackRestarts()) << "a link ends the count";
+}
+
+TEST(WifiCore, WhenRestartsDoNotHelpTheCoreAsksForAReboot) {
+  Rig r;
+  r.t.reboot_after_ms = 20 * 60000;
+  r.profile(0, "home", 90);
+  r.ap("home");
+  r.wedged = true; r.restart_cures = false;
+  r.start();
+  r.run(10 * 60000);
+  EXPECT_GE(r.restarts, 1u);
+  EXPECT_FALSE(r.core.rebootWanted()) << "not before reboot_after_ms from the first timeout";
+  r.run(20 * 60000);
+  EXPECT_TRUE(r.core.rebootWanted());
+}
+
+TEST(WifiCore, ANetworkThatIsAwayNeverRestartsOrReboots) {
+  Rig r;
+  r.profile(0, "home", 90);
+  r.ap("home", "", -50, false);   // never in view: a device away from its network
+  r.wedged = true; r.restart_cures = false;
+  r.start();
+  r.run(3 * 3600 * 1000u);
+  EXPECT_EQ(0u, r.restarts);
+  EXPECT_FALSE(r.core.rebootWanted());
+}
+
+TEST(WifiCore, BlindJoinsDoNotCountTowardsARestart) {
+  Rig r;
+  r.profile(0, "home", 90);
+  r.ap("home");
+  r.scan_fails = true;   // every join is a blind one: the timeout says nothing about the stack
+  r.wedged = true; r.restart_cures = false;
+  r.start();
+  r.run(3 * 3600 * 1000u);
+  EXPECT_EQ(0u, r.restarts);
+  EXPECT_FALSE(r.core.rebootWanted());
+}
+
+TEST(WifiCore, TheNetworkGoingAwayEndsTheCount) {
+  Rig r;
+  r.profile(0, "home", 90);
+  r.ap("home");
+  r.wedged = true; r.restart_cures = false;
+  r.start();
+  r.run(5 * 60000);           // some timeouts in view, maybe a restart
+  r.apDown("home");
+  r.run(10 * 60000);          // a scan sees nothing: the count ends
+  EXPECT_EQ(0u, r.core.stackRestarts());
+  EXPECT_FALSE(r.core.rebootWanted());
 }

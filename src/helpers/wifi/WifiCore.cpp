@@ -43,6 +43,7 @@ void WifiCore::begin(uint32_t now) {
   _pending = WifiAction();
   _backoff_ms = 0;
   _connect_count = 0;
+  clearStuck();
   if (_profiles->configuredCount() == 0) {
     _state = WifiState::Idle;
     _state_since = now;
@@ -209,8 +210,9 @@ WifiAction WifiCore::poll(uint32_t now) {
         return poll(now);
       }
       if ((uint32_t)(now - _state_since) >= _t.connect_timeout_ms) {
+        const bool in_view = !_blind && _p[_cur].vis;   // the last scan saw it: the network is there, the join is not
         failProfile(now, _cur, WifiFail::Timeout);
-        a.kind = WifiAction::Disconnect;
+        a.kind = noteJoinTimeout(now, in_view) ? WifiAction::Restart : WifiAction::Disconnect;
         chooseOrBackoff(now);
         return a;
       }
@@ -235,6 +237,19 @@ WifiAction WifiCore::poll(uint32_t now) {
   return a;
 }
 
+bool WifiCore::noteJoinTimeout(uint32_t now, bool in_view) {
+  if (!in_view) return false;
+  if (_stuck_since == 0) _stuck_since = now ? now : 1;
+  bool restart = false;
+  if (++_join_timeouts >= _t.restart_after_timeouts) {
+    _join_timeouts = 0;
+    if (_restarts < 255) _restarts++;
+    restart = true;
+  }
+  if (_restarts > 0 && (uint32_t)(now - _stuck_since) >= _t.reboot_after_ms) _reboot_wanted = true;
+  return restart;
+}
+
 void WifiCore::scanObserve(const char* ssid, int8_t rssi) {
   if (!_scan_running) return;
   for (uint8_t i = 0; i < WifiProfiles::COUNT; i++) {
@@ -257,6 +272,9 @@ void WifiCore::scanDone(uint32_t now) {
       p.vis = false;                   // a miss resets the hold-down clock
     }
   }
+  bool any = false;
+  for (uint8_t i = 0; i < WifiProfiles::COUNT; i++) any = any || (_profiles->configured(i) && _p[i].vis);
+  if (!any) clearStuck();   // none of the networks is here: a timeout says nothing about the stack
   if (_scan_upgrade) {
     _scan_upgrade = false;
     if (_state != WifiState::Connected) return;
@@ -299,6 +317,7 @@ void WifiCore::onConnected(uint32_t now) {
   _backoff_ms = 0;
   _connect_count++;
   _blind = false;
+  clearStuck();
   _p[_cur].auth_fails = 0;
 }
 
