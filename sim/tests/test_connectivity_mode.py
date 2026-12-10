@@ -12,6 +12,7 @@ MQTT) one at a time, USB always. What is simulated and what is not:
 * Time runs 10 times faster than real time. The splash lasts 3 s, a long press in the first 8 s of the UI goes
   to the rescue console (stock), an armed switch times out after 10 s and the restart follows a switch by 1.5 s.
 """
+import json
 import os
 import re
 import time
@@ -592,3 +593,25 @@ def test_no_secret_is_ever_drawn(nodes, tmp_path, brokers):
         assert secret not in shown, secret
         assert files_containing(n, secret) == [os.path.join(n.dir, "prefs.json")], secret
         assert secret not in open(n.ui.frames_path, errors="replace").read(), secret
+
+
+def test_switch_to_ble_tells_the_broker_first(nodes, tmp_path, brokers):
+    """#789: a switch from Wi-Fi to BLE with a session up publishes the retained status with the reason, then a clean
+    DISCONNECT, so the broker never publishes the last will and a Backend reads why the device went."""
+    a = brokers("a", "127.0.0.2")
+    n, c = boot_wifi_mode_with_mqtt(nodes, tmp_path, "lv", lambda c: mqtt_profile(c, 0, "127.0.0.2", 18830))
+    deadline = time.time() + 40
+    while time.time() < deadline and "connected" not in c.cli("get mqtt.status"):
+        time.sleep(0.5)
+    assert json.loads(a.retained_status(5))["online"] is True
+    assert c.cli("set connectivity.mode ble").startswith("OK - connectivity.mode ble")
+    assert n.wait_exit(10) == 75
+    status = a.retained_status(5)
+    assert json.loads(status) == {"online": False, "reason": "connectivity-mode", "mode": "ble"}, status
+    log = a.log()
+    ids = set(re.findall(r"New client connected from \S+ as (mecon-\S+) ", log))
+    assert len(ids) == 1, log                                         # the device's one session
+    me = ids.pop()
+    assert "Client %s disconnected." % me in log, log                # a clean DISCONNECT ...
+    assert "Client %s closed its connection" % me not in log, log    # ... not a dropped connection
+    assert "Client %s has exceeded timeout" % me not in log, log     # (the broker's own readiness probe is not the device)

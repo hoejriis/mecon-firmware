@@ -38,3 +38,13 @@ mutate connmode_every_reply_postpones_the_restart examples/companion_radio/MyMes
 CM_AUTH=sim/tests/test_deployment_authority.py
 mutate connmode_signature_ignored $CM_H "return is_signed || Cli::decide(" "return Cli::decide(" $CM_AUTH
 mutate connmode_signature_not_passed examples/companion_radio/MyMesh.cpp "                                _cli_ctx.auth == Cli::A_SIGNED)) {" "                                false)) {" $CM_AUTH
+# --- #789: a switch to BLE tells the broker before the restart
+CM_LEAVE_SIM=sim/tests/test_connectivity_mode.py::test_switch_to_ble_tells_the_broker_first
+mutate connmode_ble_switch_no_notice examples/companion_radio/main.cpp '      mqttController().leave("connectivity-mode", "ble");' '' $CM_LEAVE_SIM
+mutate connmode_leave_no_status src/helpers/mqtt/MqttController.cpp '  const bool ok = pub(_topic, (const uint8_t*)payload, (unsigned)strlen(payload), true);
+  setEnabled(false);' '  const bool ok = true;
+  setEnabled(false);' $CM_LEAVE_SIM
+mutate connmode_leave_not_retained src/helpers/mqtt/MqttController.cpp '  const bool ok = pub(_topic, (const uint8_t*)payload, (unsigned)strlen(payload), true);
+  setEnabled(false);' '  const bool ok = pub(_topic, (const uint8_t*)payload, (unsigned)strlen(payload), false);
+  setEnabled(false);' $CM_LEAVE_SIM
+mutate connmode_leave_no_disconnect src/helpers/mqtt/MqttController.cpp '  setEnabled(false);   // closeSession(): the DISCONNECT' '  dropTransport();   // closeSession(): the DISCONNECT' $CM_LEAVE_SIM

@@ -116,7 +116,7 @@ Every operation and every key is checked by the CLI privilege engine (`src/helpe
 | `req` | to device | request envelopes |
 | `resp` | from device | result envelopes, QoS 0, not retained |
 | `ev/<stream>` | from device | event envelopes, QoS 0, not retained |
-| `status` | from device | the status snapshot, retained, with a last will `{"online":false}`. `online:true` means requests are accepted: for 1.5 s after subscribing a device ignores requests, because retained ones arrive then, and it publishes this when that ends |
+| `status` | from device | the status snapshot, retained, with a last will `{"online":false}`. `online:true` means requests are accepted: for 1.5 s after subscribing a device ignores requests, because retained ones arrive then, and it publishes this when that ends. A planned departure replaces it with `{"online":false,"reason","mode"}` and closes the session cleanly, so the broker drops the last will: a standalone Companion switching from Wi-Fi to BLE publishes `{"online":false,"reason":"connectivity-mode","mode":"ble"}` before its restart *(on `main`, not yet in a release)*. A Backend reads it as "reachable over BLE (and LoRa)", not as a lost device |
 
 One status topic: a build that speaks this interface publishes `mecon/<device_id>/status` (with its last will) and no longer publishes the earlier `mecon/<node id>/status`, so presence never comes from two last wills. Which topic a device uses follows from its build; `hello` reports the interface version.
 
