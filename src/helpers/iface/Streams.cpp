@@ -415,6 +415,14 @@ void fillReportCounters(ReportData& d, mesh::Dispatcher& disp) {
   d.queue_free = (uint8_t)(free < 0 ? 0 : free > 255 ? 255 : free);
 }
 
+static ReportConnFn s_report_conn = nullptr;
+void setReportConnectivity(ReportConnFn fn) { s_report_conn = fn; }
+bool fillReportConnectivity(ReportData& d) {
+  if (!s_report_conn) return false;
+  s_report_conn(d);
+  return true;
+}
+
 void fillReportLocation(ReportData& d, const LocationFix& f) {
   d.fix = f.fix;
   d.sats = (uint8_t)f.sats;

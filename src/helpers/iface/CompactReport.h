@@ -16,14 +16,22 @@ const uint8_t REPORT_VERSION = 1;
 const size_t REPORT_HEADER = 15;
 const size_t REPORT_SIG = 64;
 const size_t REPORT_COUNTERS_BYTES = 16;   // the counters field
+const size_t REPORT_CONNECTIVITY_BYTES = 3;   // the connectivity field: all five fields still fit REPORT_MAX
 const size_t REPORT_MAX = 132;   // what an anonymous datagram takes after its tag
 
-enum ReportField : uint8_t { RF_HEALTH = 1, RF_RADIO = 2, RF_LOCATION = 4, RF_COUNTERS = 8 };
-const uint8_t RF_ALL = RF_HEALTH | RF_RADIO | RF_LOCATION | RF_COUNTERS;
+enum ReportField : uint8_t { RF_HEALTH = 1, RF_RADIO = 2, RF_LOCATION = 4, RF_COUNTERS = 8, RF_CONNECTIVITY = 16 };
+const uint8_t RF_ALL = RF_HEALTH | RF_RADIO | RF_LOCATION | RF_COUNTERS | RF_CONNECTIVITY;
 const uint8_t RF_PRIVATE = RF_LOCATION;   // what a caller must be allowed to read, and what a channel never carries
 
 const uint16_t REPORT_NONE16 = 0xFFFF;
 const int8_t REPORT_NONE8 = 0x7F;
+
+// The connectivity field (#790): mode, Wi-Fi state, MQTT state and BLE, the connectivity stream's states as codes.
+const uint8_t CONN_MODE_NONE = 0, CONN_MODE_BLE = 1, CONN_MODE_WIFI = 2;   // NONE: a build with no connectivity mode
+const uint8_t CONN_NONE = 0xFF;            // a byte the board has no source for (no Wi-Fi stack, ...)
+const uint8_t CONN_MQTT_NONE = 0x0F;       // the low nibble of the last byte: no MQTT in this build
+const uint8_t CONN_BLE_CONNECTED = 0x10;   // a central holds the BLE link
+const uint8_t CONN_BLE_PRESENT = 0x20;     // the build has BLE: CONN_BLE_CONNECTED means something (0 while the stack is off)
 
 struct ReportData {
   uint32_t uptime_s = 0;
@@ -38,12 +46,14 @@ struct ReportData {
   uint16_t age_s = REPORT_NONE16;
   uint16_t rx_dup = 0, rx_dropped = 0, rx_unparsable = 0, tx_failed = 0, queue_full = 0, cad_retries = 0, duty_holds = 0;   // low 16 bits
   uint8_t queue_depth = 0, queue_free = 0;   // saturating at 255
+  uint8_t conn_mode = CONN_NONE, conn_wifi = CONN_NONE;   // WifiState as its code
+  uint8_t conn_link = CONN_MQTT_NONE;   // low nibble: MqttState as its code (0 Off), or CONN_MQTT_NONE; then the BLE bits
 };
 
 // The size of the fields a report carries, in bit order, without header or signature.
 inline size_t reportFieldsLen(uint8_t fields) {
   return ((fields & RF_HEALTH) ? 8 : 0) + ((fields & RF_RADIO) ? 12 : 0) + ((fields & RF_LOCATION) ? 14 : 0) +
-         ((fields & RF_COUNTERS) ? REPORT_COUNTERS_BYTES : 0);
+         ((fields & RF_COUNTERS) ? REPORT_COUNTERS_BYTES : 0) + ((fields & RF_CONNECTIVITY) ? REPORT_CONNECTIVITY_BYTES : 0);
 }
 
 inline uint8_t* put16(uint8_t* p, uint16_t v) { p[0] = (uint8_t)v; p[1] = (uint8_t)(v >> 8); return p + 2; }
@@ -71,6 +81,7 @@ inline size_t encodeReport(uint8_t* out, size_t cap, uint8_t fields, uint32_t bo
     p = put16(p, d.queue_full); p = put16(p, d.cad_retries); p = put16(p, d.duty_holds);
     *p++ = d.queue_depth; *p++ = d.queue_free;
   }
+  if (fields & RF_CONNECTIVITY) { *p++ = d.conn_mode; *p++ = d.conn_wifi; *p++ = d.conn_link; }
   return (size_t)(p - out);
 }
 

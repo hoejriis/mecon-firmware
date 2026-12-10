@@ -1,10 +1,15 @@
 #!/usr/bin/env python3
 """Decode a compact report (docs/contract/TELEMETRY.md, "Compact reports over LoRa"). decode(bytes) returns the fields, the bytes
-the signature covers and the signature. A field the device did not send is absent; the reserved values read as None. The counters (bit 8) are the low 16 bits of the device's counters, so a difference
+the signature covers and the signature. A field the device did not send is absent; the reserved values read as None. The connectivity field (bit 16) gives the mode, the Wi-Fi and MQTT states and whether a BLE central is connected; a part the
+board has no source for reads None. The counters (bit 8) are the low 16 bits of the device's counters, so a difference
 between two reports is taken modulo 65536."""
 import struct
 
 DOMAIN = b"MECON-UPLINK-v1\x00report\x00"
+# The connectivity field (bit 16): the codes of WifiState and MqttState (src/helpers/wifi/WifiCore.h, src/helpers/mqtt/MqttCore.h),
+# named as the connectivity stream names them.
+WIFI_STATES = ["off", "no-profile", "scanning", "connecting", "connected", "backoff"]
+MQTT_STATES = ["off", "no-link", "idle", "connecting", "connected", "backoff"]
 
 
 def decode(raw):
@@ -36,6 +41,15 @@ def decode(raw):
                            "queue_full": qfull, "cad_busy_retries": cad, "duty_holds": duty,
                            "queue_depth": depth, "queue_free": free}
         p += 16
+    if fields & 16:
+        mode, wifi, link = raw[p], raw[p + 1], raw[p + 2]
+        out["connectivity"] = {
+            "mode": {0: "none", 1: "ble", 2: "wifi"}.get(mode),
+            "wifi": None if wifi == 0xFF else WIFI_STATES[wifi] if wifi < len(WIFI_STATES) else wifi,
+            "mqtt": None if link & 0x0F == 0x0F else MQTT_STATES[link & 0x0F] if link & 0x0F < len(MQTT_STATES) else link & 0x0F,
+            "ble_connected": bool(link & 0x10) if link & 0x20 else None,
+        }
+        p += 3
     if len(raw) != p + 64:
         raise ValueError("length does not match its fields")
     return out, DOMAIN + raw[:p], raw[p:]

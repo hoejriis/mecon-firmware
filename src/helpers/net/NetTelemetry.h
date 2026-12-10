@@ -5,6 +5,7 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <helpers/iface/IfaceJson.h>
+#include <helpers/iface/CompactReport.h>
 #include <helpers/wifi/WifiController.h>
 #ifdef ENABLE_MQTT
   #include <helpers/mqtt/MqttController.h>
@@ -58,6 +59,26 @@ inline uint32_t netConnSignature() {
   sig |= ((uint32_t)ms.state << 16) | ((uint32_t)ms.profile << 24);
 #endif
   return sig;
+}
+
+// The links' bytes of the compact report's connectivity field (#790): Wi-Fi and MQTT states as codes. The mode and BLE are
+// the role's own; a Repeater or Room server has neither, so this is the whole field there.
+inline void fillNetReport(ReportData& d) {
+  WifiController::Snapshot ws;
+  wifiController().snapshot(&ws);
+  d.conn_wifi = (uint8_t)ws.state;
+#ifdef ENABLE_MQTT
+  MqttController::Snapshot ms;
+  mqttController().snapshot(&ms);
+  d.conn_link = (uint8_t)((d.conn_link & 0xF0) | ((ms.active ? (uint8_t)ms.state : (uint8_t)MqttState::Off) & 0x0F));
+#endif
+}
+
+// A Repeater or Room server: no connectivity mode, no BLE.
+inline void fillServerReport(ReportData& d) {
+  d.conn_mode = CONN_MODE_NONE;
+  d.conn_link = CONN_MQTT_NONE;
+  fillNetReport(d);
 }
 
 }  // namespace Iface

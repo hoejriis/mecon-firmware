@@ -178,6 +178,23 @@ static int ifaceUsbHostLink() {
 }
 
 // The connectivity stream (docs/contract/TELEMETRY.md): the links main.cpp owns, as plain values.
+// The compact report's connectivity field (#790): the same links as the stream below, as codes.
+static void ifaceConnReport(Iface::ReportData& d) {
+#ifdef ENABLE_CONNMODE
+  d.conn_mode = the_mesh.getConnectivityMode() == ConnMode::WIFI ? Iface::CONN_MODE_WIFI : Iface::CONN_MODE_BLE;
+#else
+  d.conn_mode = Iface::CONN_MODE_NONE;
+#endif
+  d.conn_link = Iface::CONN_MQTT_NONE;
+#ifdef ENABLE_WIFI_INTERFACE
+  Iface::fillNetReport(d);
+#endif
+#if defined(BLE_PIN_CODE)
+  d.conn_link |= Iface::CONN_BLE_PRESENT;
+  if (interface_manager.isInterfaceConnected(InterfaceType::Bluetooth)) d.conn_link |= Iface::CONN_BLE_CONNECTED;
+#endif
+}
+
 static void ifaceConnWrite(Iface::JsonWriter& w) {
 #ifdef ENABLE_CONNMODE
   w.key("mode"); w.str(the_mesh.getConnectivityMode() == ConnMode::WIFI ? "wifi" : "ble");
@@ -504,6 +521,7 @@ void setup() {
 
 #ifdef ENABLE_MECON_IFACE
   the_mesh.iface().setConnectivity(ifaceConnWrite, ifaceConnSignature);   // reported even while Wi-Fi is off
+  Iface::setReportConnectivity(ifaceConnReport);
 #if defined(BLE_PIN_CODE)
   the_mesh.iface().setBleBonds([]() { return bluetooth_interface.bondCount(); });
 #endif

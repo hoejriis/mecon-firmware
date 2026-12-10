@@ -233,6 +233,11 @@ struct ReportData;
 void fillReportCommon(ReportData& d, mesh::MainBoard& b, uint32_t uptime_s);
 void fillReportRadio(ReportData& d, mesh::Dispatcher& disp, mesh::Radio& r, const RadioCounts& counts);
 void fillReportCounters(ReportData& d, mesh::Dispatcher& disp);   // the radio stream's diagnostic counters, as 16 bits
+// The connectivity field (#790): the role's main registers what fills it, from the links it owns. None registered: the
+// field is not produced here (unsupported-field), never sent as made-up values.
+typedef void (*ReportConnFn)(ReportData& d);
+void setReportConnectivity(ReportConnFn fn);
+bool fillReportConnectivity(ReportData& d);   // false when no main registered a source
 void fillReportLocation(ReportData& d, const LocationFix& f);
 
 // Inventory entries (TELEMETRY.md, class private): a snapshot of the Companion's contacts and channels in pages, each
