@@ -609,5 +609,9 @@ def test_switch_to_ble_tells_the_broker_first(nodes, tmp_path, brokers):
     status = a.retained_status(5)
     assert json.loads(status) == {"online": False, "reason": "connectivity-mode", "mode": "ble"}, status
     log = a.log()
-    assert re.search(r"Client \S+ disconnected\.", log), log       # a clean DISCONNECT, not a dropped connection
-    assert "closed its connection" not in log and "exceeded timeout" not in log, log
+    ids = set(re.findall(r"New client connected from \S+ as (mecon-\S+) ", log))
+    assert len(ids) == 1, log                                         # the device's one session
+    me = ids.pop()
+    assert "Client %s disconnected." % me in log, log                # a clean DISCONNECT ...
+    assert "Client %s closed its connection" % me not in log, log    # ... not a dropped connection
+    assert "Client %s has exceeded timeout" % me not in log, log     # (the broker's own readiness probe is not the device)
