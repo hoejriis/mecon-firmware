@@ -28,6 +28,7 @@ Reading a release on a Heltec V3 or V4 includes `tools/mecon_latency_hw.py <port
 | Feature | Result | Date, build |
 |---|---|---|
 | Boot to `the_mesh.begin()` | 1.58 s empty store (steady), 2.87 s first boot after erase, 2.14 s with 352 contacts (`get mecon.boot`) | 2026-10-21, 93fc3200 |
+| Time to the first `hello` over USB after a reset (standalone Companion, enrolled, a few hundred contacts, no GPS; reset through RTS, a `hello` repeated on the same open port, the app written alone so the stored data was the same for every build) | a `hello` every 2 s: the v0.4.4 release app 20.6, 21.0 and 20.9 s; this build 7.6 and 7.7 s. A `hello` every 0.3 s: v0.4.4 24.35, 24.85 and 24.85 s; this build 10.12, 9.52 and 9.52 s. Along the way, each change alone over the build before it (0.3 s poll): the hashed running image 16.1-16.4 to 13.7-14.1 s; the snapshot discards and the first loop pass answered by the boot listing 16.1-16.4 to 12.0-12.2 s. The board went back to the v0.4.4 release app, its running sha256 checked | 2026-12-10, 00aec237 |
 | Adaptive contacts | 350 contacts added over USB, all loaded at every boot, `damaged 0 werr 0`; no add holds the loop over 1 s | 2026-10-22, adf36c80 |
 | Heap, BLE pairing (internal RAM) | low-water 97,072 B, largest block 90,100 B | 2026-10-22, adf36c80 |
 | Heap, Wi-Fi + MQTT pinned-TLS session | free 63,700 B, largest 51,188 B, low-water 53,276 B; session stable over 120 s | 2026-10-22, adf36c80 |
@@ -98,6 +99,7 @@ Reading a release on a Heltec V3 or V4 includes `tools/mecon_latency_hw.py <port
 | Feature | Result | Date, build |
 |---|---|---|
 | Heap (internal RAM; PSRAM reported apart) | BLE idle largest 131,060 B; BLE pairing low-water 137,592 B; Wi-Fi joined largest 155,636 B; Wi-Fi + pinned-TLS MQTT largest 106,484 B | 2026-10-21, ce77034d |
+| Time to the first `hello` over USB after a reset (standalone Companion built with a private radio preset, on a test board otherwise running the Repeater, so few stored files; reset through RTS, a `hello` every 0.3 s on the same open port) | v0.4.4 source: 16.77, 16.77 and 16.47 s; this build: 8.65 s, 3 of 3. The Repeater app was written back from a backup equal to the v0.4.1 release image, flash verified, and answered as the Repeater on v0.4.1 | 2026-12-10, 00aec237 |
 | Wi-Fi standalone mode | joins in about 14 s from reset; reception continues in Wi-Fi mode (18 packets in 10 min, 0 receive errors) | 2026-10-21, ba722b41 |
 | MQTT TLS | pinned fingerprint `tls=verified`; CA anchor: a renewed certificate under the same CA is accepted, another CA's is refused | 2026-10-21, ce77034d |
 | KISS modem duty floor | at the 1 % floor: first frame held 28.5 s after boot, then 0.92 % of airtime over 185 s | 2026-10-21, dd5c9c44 |
