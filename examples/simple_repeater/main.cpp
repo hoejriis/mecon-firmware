@@ -460,7 +460,14 @@ void loop() {
 #ifdef ENABLE_MECON_IFACE
   the_iface.loop(millis(), Serial);
 #ifdef ENABLE_WIFI_INTERFACE
-  if (net_started) ServerNet::loop();
+  if (net_started) {
+    ServerNet::loop();
+    static bool wifi_reboot_asked = false;   // rebootSoon() restarts its delay on every call: ask once
+    if (!wifi_reboot_asked && wifiController().rebootWanted()) {   // the stack restarts did not bring a join back (#787)
+      wifi_reboot_asked = true;
+      the_iface.rebootSoon();   // the interface's own reboot: kept reports are written first
+    }
+  }
 #endif
 #endif
   board.loop();   // let the board feed its watchdog, run periodic housekeeping

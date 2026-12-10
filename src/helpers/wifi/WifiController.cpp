@@ -226,9 +226,26 @@ void WifiController::loop() {
     case WifiAction::Disconnect:
       WiFi.disconnect(false);
       break;
+    case WifiAction::Restart:
+      WIFICTL_LOG("join timed out with the network in view: restarting the Wi-Fi stack (%u)", (unsigned)_core.stackRestarts());
+      if (_scanning) scanAbort();
+      restartStack();
+      break;
     default:
       break;
   }
+}
+
+// After an access point rebooted, joins timed out for two hours until the device rebooted (#787): something in the driver
+// or the network stack outlives a disconnect. Turning the stack off and on again starts the driver afresh, as a boot does.
+void WifiController::restartStack() {
+  WiFi.disconnect(false);
+  WiFi.mode(WIFI_OFF);
+  WiFi.mode(WIFI_STA);
+#if defined(ESP32)
+  WiFi.setAutoReconnect(false);
+  WiFi.persistent(false);
+#endif
 }
 
 void WifiController::formatIp(char* out, size_t cap) {
