@@ -64,8 +64,8 @@ def test_the_table_is_read():
 @pytest.mark.parametrize("kind,role", ROLES.items())
 def test_every_operation_a_device_has_has_a_row_for_its_role(nodes, kind, role):
     rows = matrix()
-    # update.lora.deflate says what the build takes (LORA_UPDATES.md section 6); it names no operation
-    ops = [c for c in hello(nodes, kind) if not c.startswith("stream.") and "." in c and c != "update.lora.deflate" or c == "hello"]
+    # update.lora.deflate and update.stage.apply say what the build takes (LORA_UPDATES.md 6, UPDATES.md 3.1); no operation
+    ops = [c for c in hello(nodes, kind) if not c.startswith("stream.") and "." in c and c not in ("update.lora.deflate", "update.stage.apply") or c == "hello"]
     assert len(ops) > 10, ops
     missing = [op for op in ops if role not in (row_for(rows, op) or ())]
     assert not missing, "in hello on %s but with no row for role %s in OPERATIONS.md 5.1: %s" % (kind, role, missing)

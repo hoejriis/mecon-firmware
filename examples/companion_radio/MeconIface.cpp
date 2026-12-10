@@ -25,6 +25,8 @@
 #include <helpers/iface/Streams.h>
 #include <helpers/iface/Observe.h>
 #include <helpers/updates/UpdB64.h>
+#include <helpers/updates/UpdFeatures.h>
+#include <helpers/updates/UpdSlot.h>
 #include <new>
 #include <stdio.h>
 #include <stdlib.h>
@@ -510,6 +512,7 @@ Status opHello(OpContext& c) {
 #ifdef UPD_LORA_DEFLATE_CAPABILITY
   add(UPD_LORA_DEFLATE_CAPABILITY, true);   // takes a manifest that names a deflate transfer (LORA_UPDATES.md section 6)
 #endif
+  if (Upd::slotIsLoaderBoard()) add(UPD_STAGE_APPLY_CAPABILITY, true);   // applies a stage image (UPDATES.md section 3.1)
   w.endArray();
   if (next >= 0) { w.key("next"); w.num(next); }
   return ST_OK;
