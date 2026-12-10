@@ -471,7 +471,7 @@ is held, across resets, for the image left running:
   raise appends the release. A USB install of the very image held keeps the hold, as that image was still never confirmed.
 - **Torn.** A hold or release torn by a power cut is a slot that does not check, so the page reads fail-closed as it did
   before: no install passes, and the floor is held, never released.
-- **Dropped by a recovery** *(on main, not yet in a release)*. A page that cannot be read, a torn hold or release among
+- **Dropped by a recovery** *(since v0.4.1)*. A page that cannot be read, a torn hold or release among
   the causes, stays that way until a member's signed `update.floor.recover` (UPDATES section 4, "Recovery"). That erases
   the page and writes one floor slot, so any hold on it is gone, and the result's `holds_dropped` says whether one was on
   (the last hold or release that still verifies was a hold, or a torn slot carried the hold magic). The floor then rises
@@ -518,8 +518,7 @@ UF2:
 - a serial DFU package carries only the application, and the bootloader erases only the pages the image covers;
 - the bootloader writes a UF2's application blocks only below those pages and ignores a block addressed to them.
 
-So the loader tells a USB install by main itself. A release image for the nRF52 loader layout describes itself *(on `main`,
-not yet in a release)*:
+So the loader tells a USB install by main itself. A release image for the nRF52 loader layout describes itself *(since v0.4.1)*:
 - at offset 0x200 of main, after the framework's 512-byte vector table (16 core vectors, 48 interrupts, 64 reserved), a
   descriptor {magic, length}. The link places it there and fails if it lands anywhere else;
 - at that length (the image padded to 4 bytes with 0xFF), a 48-byte trailer {SHA-256 of the bytes before it, magic, the
