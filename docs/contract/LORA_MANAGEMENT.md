@@ -42,7 +42,7 @@ Every role carries both paths. A Repeater or Room server holds a single manageme
   same signed request would be allowed over MQTT, USB or BLE, with the same class, the same per-line check for an
   operation that maps to a CLI line, and the same audit of a refusal.
 - **Opt in, per operation.** One list names what goes point to point and a shorter one what goes on the channel
-  ([managed operations](OPERATIONS.md) section 5.4). A new operation stays off LoRa until someone adds it. The four update operations of [LoRa updates](LORA_UPDATES.md) (`update.manifest`, `update.manifest.part`, `update.offer`, `update.status`) are on the point-to-point list in builds that have that path, and never on the channel's. So is `update.floor.recover` (on main, not yet in a release; [UPDATES](UPDATES.md) section 5), a signed request like the offer, in the builds that carry both it and that path: the simulated boards today, since no nRF52 build has the LoRa update path. An operation
+  ([managed operations](OPERATIONS.md) section 5.4). A new operation stays off LoRa until someone adds it. The four update operations of [LoRa updates](LORA_UPDATES.md) (`update.manifest`, `update.manifest.part`, `update.offer`, `update.status`) are on the point-to-point list in builds that have that path, and never on the channel's. So is `update.floor.recover` (since v0.4.1; [UPDATES](UPDATES.md) section 5), a signed request like the offer, in the builds that carry both it and that path: the simulated boards today, since no nRF52 build has the LoRa update path. An operation
   not listed for a path answers `unknown-op` there, and `hello` on that link leaves it out. `update.lora.deflate`, which
   names what a build takes rather than an operation ([LoRa updates](LORA_UPDATES.md) section 6), is listed on every link.
 - **Never over LoRa:** a write-only setting such as a password, refused by key (`not-over-lora`), and every `secret`-class operation, on either path, since key material never goes on the air,
@@ -129,7 +129,7 @@ encrypted on both paths. A node is addressed by its node public key, as native M
   (section 7). On the channel nothing is answered: only the manager can know that its message is incomplete. It
   re-sends the whole message under the same `xid`, and the frames the device already holds count.
 - **A repeated frame is ignored**, so a frame heard twice (a flood, a retry) costs nothing.
-- **A repeated reply is another packet** *(on main, not yet in a release)*. Encryption is deterministic, so a second
+- **A repeated reply is another packet** *(since v0.4.1)*. Encryption is deterministic, so a second
   answer under the same `xid` to the same peer can repeat a frame byte for byte (a stored answer may differ only in its
   tail), and every radio that carried the first copy, the manager's own included, would drop that frame as already
   seen. So every answer under the `xid` of the last one sent to that peer counts as a repeat, whatever it says, and

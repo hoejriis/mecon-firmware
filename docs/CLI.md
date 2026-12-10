@@ -34,7 +34,7 @@ A remote caller never inherits a local caller's privileges: a LoRa or MQTT calle
 | `posture` | `set posture ...`, `get audit`, `set connectivity.mode`, `set mqtt.profile <n> manage ...` |
 | `destructive` | `erase`, `poweroff`, `shutdown`, `start ota`, and on a Companion the cable-only `clock back`; the Companion frame `CMD_FACTORY_RESET` (a powered-off device needs someone on site, so no remote caller, a managing broker included, may) |
 | `reboot` | `reboot` (exactly; `reboot now` is a `write`) |
-| `update` | no command line: the device-interface operations `update.offer` and, signed only, `update.floor.recover` (on main, not yet in a release), and `job.confirm` and `job.cancel` of an update job ([signed updates](contract/UPDATES.md) section 5). `update.chunk` is authorised by its job's transfer token instead |
+| `update` | no command line: the device-interface operations `update.offer` and, signed only, `update.floor.recover` (since v0.4.1), and `job.confirm` and `job.cancel` of an update job ([signed updates](contract/UPDATES.md) section 5). `update.chunk` is authorised by its job's transfer token instead |
 
 The Companion frames that are not command lines are gated by the same table: `CMD_RUN_CLI_COMMAND` counts as `read` (may this caller reach the CLI at all), `CMD_SET_DEVICE_PIN` as `write`. So does every other frame that manages the device:
 
