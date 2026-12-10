@@ -116,6 +116,15 @@ void MqttController::closeSession() {
   dropTransport();
 }
 
+bool MqttController::leave(const char* reason, const char* mode) {
+  if (!sessionUp()) return false;
+  char payload[96];
+  snprintf(payload, sizeof(payload), "{\"online\":false,\"reason\":\"%s\",\"mode\":\"%s\"}", reason, mode);
+  const bool ok = pub(_topic, (const uint8_t*)payload, (unsigned)strlen(payload), true);
+  setEnabled(false);   // closeSession(): the DISCONNECT follows the publish on the same connection, then the core stops
+  return ok;
+}
+
 void MqttController::publishStatus() {
   char payload[96];
   uint8_t cur = _core.current();

@@ -53,6 +53,10 @@ public:
   // The broker tiers from the Deployment record (MqttCore::setTiers), pushed by the device interface when it changes.
   void setBrokerTiers(const uint8_t* tiers, uint8_t n) { _core.setTiers(tiers, n); }
   bool sessionUp() const { return _started && _core.state() == MqttState::Connected; }
+  // A planned departure (#789): with a session up, publishes the retained status {"online":false,"reason","mode"},
+  // then closes with a clean DISCONNECT (so the broker drops the last will) and stays off until the restart. False
+  // with no session: nothing is sent.
+  bool leave(const char* reason, const char* mode);
   // The broker of the session that is up, as a screen names it: the profile's host, or the address it reached when the
   // profile names none (a broker found on the LAN). False, and "" in out, while no session is up.
   bool connectedBroker(char* out, size_t cap) const;

@@ -590,6 +590,15 @@ void loop() {
     }
 #ifdef ENABLE_MQTT
     { TimeScope ts("mqtt"); mqttController().loop(); }
+#ifdef ENABLE_CONNMODE
+    // A switch to BLE restarts in 1.5 s: tell the broker first, so the Backend records why the device went (#789).
+    static bool mode_notice_sent = false;
+    if (!mode_notice_sent && the_mesh.connectivityRestartPending() &&
+        the_mesh.getNodePrefs()->connectivity_mode == ConnMode::BLE) {
+      mode_notice_sent = true;
+      mqttController().leave("connectivity-mode", "ble");
+    }
+#endif
 #endif
   }
 #endif
