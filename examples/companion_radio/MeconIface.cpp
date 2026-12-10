@@ -2091,7 +2091,9 @@ void MeconIface::rfLost(const char* from, uint32_t xid, size_t size, uint32_t se
 
 uint8_t MeconIface::reportProduced(void*) {
   LocationFix f;
-  return RF_HEALTH | RF_RADIO | RF_COUNTERS | (readLocation(sensors.getLocationProvider(), f) ? RF_LOCATION : 0);
+  ReportData probe;
+  return RF_HEALTH | RF_RADIO | RF_COUNTERS | (readLocation(sensors.getLocationProvider(), f) ? RF_LOCATION : 0) |
+         (fillReportConnectivity(probe) ? RF_CONNECTIVITY : 0);
 }
 bool MeconIface::reportMayRead(void* user) { return streamAllow(user, Cli::C_PRIVATE); }
 const char* MeconIface::reportIssuer(void* user) { return static_cast<MeconIface*>(user)->_auth.signingIssuer(); }
@@ -2130,6 +2132,7 @@ bool MeconIface::reportSend(void* user, uint8_t fields, const uint8_t* to, int s
   counts.rx_errors = radio_driver.getPacketsRecvErrors();
   fillReportRadio(d, *m->_mesh, radio_driver, counts);
   fillReportCounters(d, *m->_mesh);
+  if ((fields & RF_CONNECTIVITY) && !fillReportConnectivity(d)) return false;
   if (fields & RF_LOCATION) {
     LocationFix f;
     if (!readLocation(sensors.getLocationProvider(), f)) return false;

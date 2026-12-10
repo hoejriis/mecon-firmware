@@ -67,6 +67,7 @@ bool begin(Mesh& mesh, Prefs& p, Board& board, Iface::ConsoleIface& iface, uint3
     on = false;
   }
   iface.setConnectivity(Iface::writeNetConnectivity, Iface::netConnSignature);   // reported even while Wi-Fi is off
+  Iface::setReportConnectivity(Iface::fillServerReport);   // the compact report's connectivity field (#790)
   if (!on) return false;
 #if defined(ESP32)
   board.setInhibitSleep(true);   // no light sleep under a Wi-Fi link

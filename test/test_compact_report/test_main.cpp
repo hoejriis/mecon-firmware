@@ -40,11 +40,11 @@ TEST(CompactReport, TheCountersComeLastInBitOrderAsLittleEndianValues) {
 
 TEST(CompactReport, EveryFieldTogetherFitsWithItsSignatureInWhatADatagramTakes) {
   const std::vector<uint8_t> b = encode(RF_ALL, sample());
-  EXPECT_EQ(b.size(), REPORT_HEADER + 8 + 12 + 14 + 16);
-  EXPECT_LE(b.size() + REPORT_SIG, REPORT_MAX);
-  // the counters are the last 16 bytes: after the location, which is after the radio
-  EXPECT_EQ(b[b.size() - 2], 9);
-  EXPECT_EQ(b[b.size() - 1], 23);
+  EXPECT_EQ(b.size(), REPORT_HEADER + 8 + 12 + 14 + 16 + 3);
+  EXPECT_EQ(b.size() + REPORT_SIG, REPORT_MAX);   // all five fit exactly
+  // the counters end 3 bytes before the end, the connectivity field after them
+  EXPECT_EQ(b[b.size() - 5], 9);
+  EXPECT_EQ(b[b.size() - 4], 23);
 }
 
 TEST(CompactReport, TheLengthOfTheFieldsFollowsTheBits) {
@@ -53,12 +53,34 @@ TEST(CompactReport, TheLengthOfTheFieldsFollowsTheBits) {
   EXPECT_EQ(reportFieldsLen(RF_RADIO), 12u);
   EXPECT_EQ(reportFieldsLen(RF_LOCATION), 14u);
   EXPECT_EQ(reportFieldsLen(RF_COUNTERS), 16u);
-  EXPECT_EQ(reportFieldsLen(RF_ALL), 50u);
+  EXPECT_EQ(reportFieldsLen(RF_CONNECTIVITY), 3u);
+  EXPECT_EQ(reportFieldsLen(RF_ALL), 53u);
 }
 
 TEST(CompactReport, ABitThatIsNotAFieldIsRefused) {
   uint8_t out[REPORT_MAX];
-  EXPECT_EQ(0u, encodeReport(out, sizeof(out), 0x10, 1, 2, 3, ReportData()));
+  EXPECT_EQ(0u, encodeReport(out, sizeof(out), 0x20, 1, 2, 3, ReportData()));
+}
+
+TEST(CompactReport, TheConnectivityFieldIsModeWifiThenMqttWithTheBleBits) {
+  // #790: mode, the Wi-Fi state's code, then the MQTT state's code in the low nibble and the BLE bits above it
+  ReportData d = sample();
+  d.conn_mode = CONN_MODE_WIFI; d.conn_wifi = 5; d.conn_link = 4 | CONN_BLE_PRESENT;
+  const std::vector<uint8_t> b = encode(RF_CONNECTIVITY, d);
+  ASSERT_EQ(b.size(), REPORT_HEADER + 3);
+  EXPECT_EQ(b[2], RF_CONNECTIVITY);
+  EXPECT_EQ(b[REPORT_HEADER], CONN_MODE_WIFI);
+  EXPECT_EQ(b[REPORT_HEADER + 1], 5);
+  EXPECT_EQ(b[REPORT_HEADER + 2], 0x24);
+}
+
+TEST(CompactReport, AConnectivityFieldWithNoSourceReadsUnknownNotZero) {
+  // a ReportData nobody filled: no made-up "off" or "BLE mode"
+  const std::vector<uint8_t> b = encode(RF_CONNECTIVITY, ReportData());
+  ASSERT_EQ(b.size(), REPORT_HEADER + 3);
+  EXPECT_EQ(b[REPORT_HEADER], CONN_NONE);
+  EXPECT_EQ(b[REPORT_HEADER + 1], CONN_NONE);
+  EXPECT_EQ(b[REPORT_HEADER + 2], CONN_MQTT_NONE);
 }
 
 int main(int argc, char** argv) {
