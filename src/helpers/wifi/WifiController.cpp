@@ -1,4 +1,5 @@
 #include "WifiController.h"
+#include "../RebootLoop.h"
 #include <WiFi.h>
 #if defined(ESP32)
 #include <esp_wifi.h>
@@ -65,7 +66,11 @@ struct WifiControllerEvents {
 
 void WifiController::begin(WifiProfiles* profiles, const WifiTiming& timing) {
   _profiles = profiles;
-  _core.configure(profiles, timing);
+  // A board in a reboot loop waits longer before each further reboot (RebootLoop.h, #805).
+  WifiTiming t = timing;
+  t.reboot_after_ms = RebootLoop::waitMs(RebootLoop::record(), timing.reboot_after_ms);
+  _reboot_noted = false;
+  _core.configure(profiles, t);
   WiFi.mode(WIFI_STA);
 #if defined(ESP32)
   WiFi.setAutoReconnect(false);   // the controller decides which network to rejoin
@@ -214,6 +219,11 @@ void WifiController::loop() {
   if (_scanning) scanPoll(now);
 
   WifiAction a = _core.poll(now);
+  if (_core.rebootWanted() && !_reboot_noted) {   // the host reboots on this (#787): count it before it does (#805)
+    _reboot_noted = true;
+    RebootLoop::noteReboot(RebootLoop::record(), RebootLoop::R_WIFI);
+  }
+  if (_core.connectedMs(now) >= RebootLoop::HEALTHY_MS) RebootLoop::noteHealthy(RebootLoop::record());
   switch (a.kind) {
     case WifiAction::Scan:
       WIFICTL_LOG("scanning");

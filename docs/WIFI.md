@@ -16,6 +16,14 @@ What has been checked on real boards is in [hardware evidence](HARDWARE_VERIFIED
 
 The timings are `WifiTiming` defaults in `WifiCore.h`.
 
+## Stack restart, reboot and reboot loops
+
+After an access point restarts, an ESP32 can be left unable to join it again until the Wi-Fi stack starts afresh: the network is in the scan, but every join times out.
+
+- **Stack restart** *(since v0.4.7)*. Three joins in a row that time out against a network the last scan saw turn the Wi-Fi stack off and on again. Before a restart, a scan that sees none of the configured networks ends the count, so a device away from its networks never restarts or reboots.
+- **Reboot** *(since v0.4.7; since v0.4.10 as described here)*. If no link has come back 10 minutes after the first of those timeouts, with a restart already done, the device reboots. It writes its kept reports first. After a restart, only a link ends the count: a restarted stack that no longer sees the network is the fault itself, not a sign the device has moved. The clock is checked on every pass of the loop, not only when a join times out.
+- **Reboot loops** *(since v0.4.11)*. Where the network is broken for good, every boot would end the same way. The device counts these reboots in a row. The first three come after the 10 minutes above. Each one after that waits twice as long as the one before (20 minutes, 40, 80 and so on), up to 6 hours. A link held for 30 minutes ends the run, and the count starts again. The count is kept in memory that a reset leaves alone, never in flash, so a loop does not wear the flash. A power-on starts it again at zero. While a run lasts, the boot event and `status.get` (not over LoRa) carry `reboot_loop` with the count ([TELEMETRY](contract/TELEMETRY.md)).
+
 ## Scanning
 
 On ESP32 the controller runs the scan itself instead of using Arduino's `scanNetworks(true)`. The first hardware session (a Heltec V3, standalone build in Wi-Fi mode) saw Arduino's asynchronous scan never report: `scanComplete()` gave up after exactly 6 s (Arduino's per-scan timeout is 20 times the per-channel dwell, 300 ms by default), and every later scan, even a blocking one, found nothing.

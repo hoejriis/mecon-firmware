@@ -1,5 +1,6 @@
 #include "Streams.h"
 #include "../BootGuard.h"
+#include "../RebootLoop.h"
 #include "../HeapWatch.h"
 #include "CompactReport.h"
 #include "RawHeader.h"
@@ -368,6 +369,16 @@ __attribute__((noinline)) void writeLastHang(JsonWriter& w) {   // one copy: the
     w.key("fs_recovery"); w.beginObject();
     w.key("action"); w.str(BootGuard::actionName(g.last_action));
     w.key("boots"); w.unum(g.last_count);
+    w.endObject();
+  }
+#endif
+#if defined(ESP32)
+  // reboot_loop: the firmware's own watchdog reboots in a row (RebootLoop.h), while a run lasts.
+  const RebootLoop::Record& rl = RebootLoop::record();
+  if (RebootLoop::valid(rl) && rl.count) {
+    w.key("reboot_loop"); w.beginObject();
+    w.key("count"); w.unum(rl.count);
+    w.key("last"); w.str(RebootLoop::reasonName(rl.last));
     w.endObject();
   }
 #endif

@@ -97,6 +97,13 @@
         "uptime_s": {"type": "integer", "minimum": 0}
       }
     },
+    "reboot_loop": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["count", "last"],
+      "description": "boot event only. ESP32 only, and only while a run of the firmware's own watchdog reboots lasts: count is the reboots in a row and last the watchdog of the last one (wifi: the Wi-Fi reboot net). The first three come after the watchdog's own wait, each later one waits twice as long as the one before, up to 6 hours; a link held for 30 minutes ends the run. Kept until a power-on reset.",
+      "properties": {"count": {"type": "integer", "minimum": 1, "maximum": 255}, "last": {"type": "string", "enum": ["wifi"]}}
+    },
     "fs_recovery": {
       "type": "object",
       "additionalProperties": false,
