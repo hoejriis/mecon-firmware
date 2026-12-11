@@ -610,6 +610,26 @@ TEST(WifiCore, TheNetworkGoingAwayBeforeARestartEndsTheCount) {
   EXPECT_FALSE(r.core.rebootWanted());
 }
 
+TEST(WifiCore, AnAbsenceBeforeARestartStartsTheRebootClockAfresh) {
+  // One timeout in view, then the network is away for longer than reboot_after_ms. When it comes back wedged, the
+  // reboot clock must start at the new first timeout, not at the one before the absence. A long clock, so the return's
+  // own timeouts (scans up to backoff_max_ms apart) stay inside it.
+  Rig r;
+  r.t.reboot_after_ms = 30 * 60000;
+  r.profile(0, "home", 90);
+  r.ap("home");
+  r.wedged = true; r.restart_cures = false;
+  r.start();
+  r.run(30000);
+  ASSERT_EQ(0u, r.restarts);
+  r.apDown("home");
+  r.run(35 * 60000);
+  r.apUp("home");
+  for (int k = 0; k < 30 * 60 && r.restarts == 0; k++) r.run(1000);
+  ASSERT_EQ(1u, r.restarts);
+  EXPECT_FALSE(r.core.rebootWanted()) << "the clock restarted with the network's return";
+}
+
 // 2026-12-11: after an access point restart, a board's stack restart left it unable to see the network it had just
 // failed to join. On v0.4.9 the empty scans ended the count and the reboot never came; five boards stayed offline.
 TEST(WifiCore, AfterARestartScansThatSeeNothingDoNotEndTheCount) {
