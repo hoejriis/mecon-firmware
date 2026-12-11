@@ -860,7 +860,11 @@ bool UpdateService::loraBegin(const char* job_id, const uint8_t token[16], unsig
   const TransferSink sink = {this, sinkWrite, sinkAnswer, sinkSave, sinkErase};
   _xfer = new (std::nothrow) LoraTransfer(sink);
   if (!_xfer) return false;
-  if (!_xfer->begin(_lora_no, _xsize, block, _keys, deadline_ms, now_ms, next)) {
+  // Repeat counts start at a random point, so those sent after a reboot are not the ones sent before it (LoraTransfer.h).
+  uint32_t seed = 0;
+  CryptoRNG rng;
+  rng.random((uint8_t*)&seed, sizeof(seed));
+  if (!_xfer->begin(_lora_no, _xsize, block, _keys, deadline_ms, now_ms, next, seed)) {
     delete _xfer;
     _xfer = nullptr;
     return false;
