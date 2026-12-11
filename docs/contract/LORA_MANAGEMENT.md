@@ -75,6 +75,13 @@ encrypted on both paths. A node is addressed by its node public key, as native M
   per target (four targets): zero-hop until a zero-hop attempt goes unanswered, flood for 30 minutes and then zero-hop again.
   A target that is not a contact is always tried zero-hop. *(Since v0.3.7. Before it, a request to a
   contact with no known path was always flooded.)*
+- **A Repeater as the manager's radio** *(since v0.4.12)*. An enrolled Repeater carries `rf.request` too, for a signed caller
+  on its console or broker session, so a neighbour whose own network is down can be reached through one whose network is up.
+  It keeps no path to a node that is not its client, so it sends as a Companion does to a target that is not a contact: zero-hop
+  first, then by flood, with the same route memory. Point to point only. The relay adds no authority: the message goes as it
+  came, and the target verifies it. Its frames take the Repeater's own airtime, from its duty window, so forwarding may wait
+  while a message is relayed. The Repeater opens the reply datagrams of the node it last sent to, and only those, and puts the
+  reassembled reply on its `rf` stream.
 - The datagram carries a one-byte marker (0x1D) after its 4-byte tag, which selects this protocol. It is no password and no native
   request type, so neither can be read as the other. A reply starts with the magic `0x1D "MC1"`.
 - Native addressing (the destination hash, then decryption with the pairwise secret) selects the target. The signed

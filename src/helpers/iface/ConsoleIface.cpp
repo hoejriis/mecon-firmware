@@ -161,6 +161,7 @@ Status opHello(OpContext& c) {
   if (m->host().neighbour) for (const char* ncap : NEIGHBOUR_CAPABILITIES) add(ncap);
   if (strcmp(m->host().role, "room") == 0) add("room.post");
   if (m->rawTxBuilt()) add("packet.transmit");
+  if (m->rfBuilt()) add("rf.request");
   if (m->auth().continuityBuilt()) { add("deployment.continuity.put"); add("deployment.continuity.export"); }   // the Repeater: its main gives the sender (#537)
 #if ENV_INCLUDE_GPS == 1
   for (const char* gcap : GPS_CAPABILITIES) add(gcap);
@@ -405,6 +406,7 @@ Status opClockSet(OpContext& c) {
 // advert.send: {"flood": true} floods the self advert; without it, zero hop. The native CLI line sends it, so the CLI's
 // gate decides it as this caller too.
 Status opPacketTransmit(OpContext& c) { return self(c)->rawTransmit(c); }
+Status opRfRequest(OpContext& c) { return self(c)->rfRequest(c); }
 
 Status opAdvertSend(OpContext& c) {
   const ConsoleIface::Host& h = self(c)->host();
@@ -864,6 +866,7 @@ const OpEntry OPS[] = {
 #endif
   {"advert.send", opAdvertSend, PRIV_WRITE, true},
   {"packet.transmit", opPacketTransmit, PRIV_WRITE, true},
+  {"rf.request", opRfRequest, PRIV_WRITE, false},   // the target verifies the message: the relay adds no authority
   // One console line, signed (CliRunOps.h): the handler refuses an unsigned caller, the line is decided by the table.
   {"cli.run", opCliRunW, PRIV_WRITE, true},
   {"device.reboot", opDeviceReboot, PRIV_REBOOT, true},
@@ -1770,6 +1773,8 @@ void ConsoleIface::loop(uint32_t now, Print& out) {
 #endif
   _jobs.tick(now);
   rawTick(now);   // a held packet.transmit, when the duty window has room (#537)
+  rfTick(now);    // rf.request's next frame
+  _rf.expireReplies(now);   // a reply still missing frames at its deadline is counted and freed
   _auth.continuityReconcile(Posture::isHardened(_host.posture(_host.user)));   // Hardened holds no package (#118)
   _updates.loop(now);
   if (_reboot_at && (int32_t)(now - _reboot_at) >= 0 && _host.board) { KeptReports::flushAll(); _host.board->reboot(); }
@@ -1964,6 +1969,123 @@ void ConsoleIface::rawFinish(uint8_t state, const char* outcome) {
   _raw_p.active = false;
   _raw_p.submitted = false;
   memset(&_raw_p.pkt, 0, sizeof(_raw_p.pkt));
+}
+
+// ---- rf.request (OPERATIONS.md; LORA_MANAGEMENT.md): this Repeater as a manager's radio, point to point
+
+// {"to":"<node key hex>","message":"<the signed request, as text>"[,"xid":n]}, for a signed caller only: the airtime is the
+// Repeater's own, from its duty window, so no link's caller has it by its link alone. The message is carried as it came, and
+// the target verifies it. Replies come back on the rf stream.
+Status ConsoleIface::rfRequest(OpContext& c) {
+  if (!rfBuilt()) { c.error = "not-on-this-device"; return ST_FAILED; }
+  // A signed caller: only an enrolled device verifies one, so only an enrolled Repeater relays.
+  const bool signed_caller = _ctx.auth == Cli::A_SIGNED;
+  if (!signed_caller) { c.error = "signature-required"; return ST_REFUSED; }
+  if (_rf_out) { c.error = "rf-busy"; return ST_BUSY; }
+  const JsonDoc& d = *c.doc;
+  if (c.req->args < 0) return ST_INVALID;
+  if (jsonFind(d, c.req->args, "slot") >= 0) { c.error = "unsupported"; return ST_INVALID; }   // point to point only
+  char hex[65];
+  if (!jsonGetString(d, jsonFind(d, c.req->args, "to"), hex, sizeof(hex), CS_NAME, 64)) return ST_INVALID;
+  uint8_t to[32];
+  for (int i = 0; i < 32; i++) {
+    unsigned v;
+    if (sscanf(hex + 2 * i, "%2x", &v) != 1) return ST_INVALID;
+    to[i] = (uint8_t)v;
+  }
+  if (memcmp(to, _host.node_key, 32) == 0) { c.error = "self"; return ST_INVALID; }   // its own requests come by its own links
+  char* msg = static_cast<char*>(malloc(LORA_MSG_MAX + 1));
+  if (!msg) { c.error = "no-memory"; return ST_BUSY; }
+  if (!jsonGetString(d, jsonFind(d, c.req->args, "message"), msg, LORA_MSG_MAX + 1, CS_ANY, 1)) {
+    free(msg);
+    c.error = "too-large";
+    return ST_INVALID;
+  }
+  // A retry of a message whose frames did not all arrive names its xid: the target keeps what it has, and this fills the gap.
+  const int xt = jsonFind(d, c.req->args, "xid");
+  int64_t xv = 0;
+  if (xt >= 0 && !jsonGetInt(d, xt, 0, 255, &xv)) { free(msg); return ST_INVALID; }
+  memcpy(_rf_to, to, 32);
+  _rf_out = reinterpret_cast<uint8_t*>(msg);
+  _rf_len = strlen(msg);
+  _rf_off = 0;
+  _rf_idx = 0;
+  if (xt >= 0) _rf_xid = (uint8_t)xv;
+  else _rf_xid++;
+  _rf_count = (uint8_t)((_rf_len + LORA_REQ_PAYLOAD - 1) / LORA_REQ_PAYLOAD);
+  _rf_next = millis();
+  JsonWriter& w = *c.out;
+  w.key("xid"); w.num(_rf_xid);
+  w.key("frames"); w.num(_rf_count);
+  return ST_OK;
+}
+
+void ConsoleIface::rfTick(uint32_t now) {
+  if (!_rf_out || (int32_t)(now - _rf_next) < 0) return;
+  uint8_t f[LORA_HDR + LORA_REQ_PAYLOAD];
+  const size_t take = _rf_len - _rf_off < LORA_REQ_PAYLOAD ? _rf_len - _rf_off : LORA_REQ_PAYLOAD;
+  f[0] = LORA_MARKER; f[1] = _rf_xid; f[2] = _rf_idx; f[3] = _rf_count;
+  memcpy(f + LORA_HDR, _rf_out + _rf_off, take);
+  if (!_rf_send(_rf_send_user, _rf_to, f, LORA_HDR + take)) { _rf_next = now + 200; return; }   // no packet free: try again
+  _rf_off += take;
+  _rf_idx++;
+  _rf_next = now + LORA_FRAME_GAP_MS;
+  if (_rf_off >= _rf_len) {
+    wipe(_rf_out, _rf_len);
+    free(_rf_out);
+    _rf_out = nullptr;
+  }
+}
+
+void ConsoleIface::onRfReply(const uint8_t* key, const uint8_t* frame, size_t n) {
+  if (n <= LORA_REPLY_HDR) return;
+  uint8_t* f = static_cast<uint8_t*>(malloc(n));
+  if (!f) return;
+  memcpy(f, frame + 3, n - 3);   // the three bytes before the xid become the header's marker
+  f[0] = LORA_MARKER;
+  static const uint8_t NO_SECRET[32] = {0};
+  const LoraLink::Feed r = _rf.feed(key, NO_SECRET, nullptr, LoraLink::PATH_UNKNOWN, f, n - 3, LORA_REPLY_PAYLOAD, millis());
+  free(f);
+  if (r != LoraLink::F_COMPLETE) return;
+  LoraLink::Peer* p = _rf.nextComplete();
+  if (!p) return;
+  char* data = static_cast<char*>(malloc(OUT_MAX));
+  char* ev = static_cast<char*>(malloc(OUT_MAX));
+  if (data && ev) {
+    char hex[65];
+    hexOf(hex, key, 32);
+    bool known = false;
+    const uint32_t ts = knownSeconds(&known);
+    const uint32_t seq = ++_clock.seq[SID_RF];
+    int m = -1;
+    JsonWriter w(data, OUT_MAX);
+    w.beginObject();
+    w.key("from"); w.str(hex);
+    w.key("xid"); w.num(p->xid);
+    w.key("message"); w.str(LoraLink::message(*p));
+    w.endObject();
+    if (w.ok()) {
+      m = writeEvent(ev, OUT_MAX, STREAMS[SID_RF].name, seq, _epoch, known, ts, data);
+      if (m > 0) m = _prov.sign(STREAMS[SID_RF].name, ev, (size_t)m, OUT_MAX);
+    }
+    if (m <= 0) {   // the reply, escaped, outgrew the event: say so, with its size, rather than send nothing
+      JsonWriter e(data, OUT_MAX);
+      e.beginObject();
+      e.key("from"); e.str(hex);
+      e.key("xid"); e.num(p->xid);
+      e.key("error"); e.str("too-large");
+      e.key("size"); e.unum(LoraLink::messageLen(*p));
+      e.endObject();
+      if (e.ok()) {
+        m = writeEvent(ev, OUT_MAX, STREAMS[SID_RF].name, seq, _epoch, known, ts, data);
+        if (m > 0) m = _prov.sign(STREAMS[SID_RF].name, ev, (size_t)m, OUT_MAX);
+      }
+    }
+    if (m > 0) emit(SID_RF, ev, (size_t)m);
+  }
+  free(data);
+  free(ev);
+  _rf.release(*p);
 }
 
 }  // namespace Iface

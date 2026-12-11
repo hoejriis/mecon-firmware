@@ -319,6 +319,13 @@ void setup() {
       if (p.channel) return static_cast<MyMesh*>(u)->loraChannelReply(p.key, f, n);
       return static_cast<MyMesh*>(u)->loraReply(p.key, p.secret, p.path, p.path_len, f, n, flood_ok);
     }, &the_mesh);
+    // rf.request (#800): this Repeater relays a manager's signed request to a node; the reply comes back on the rf stream
+    the_iface.setRfSend([](void* u, const uint8_t* to, const uint8_t* f, size_t n) {
+      return static_cast<MyMesh*>(u)->rfSend(to, f, n);
+    }, &the_mesh);
+    the_mesh.setRfReply([](void* u, const uint8_t* key, const uint8_t* f, size_t n) {
+      static_cast<Iface::ConsoleIface*>(u)->onRfReply(key, f, n);
+    }, &the_iface);
 #ifdef DISPLAY_CLASS
     if (display.frameDrawn()) the_iface.attachScreen(&display);   // began at the top of setup: it drew "Please wait..."
 #endif
