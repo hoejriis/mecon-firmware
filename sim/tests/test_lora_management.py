@@ -650,6 +650,40 @@ def test_a_signature_changes_the_posture_over_lora(ether, nodes, kind):
         job = d.i.request("deployment.get")["result"]["members"][0]["mark"] + 1
 
 
+@pytest.mark.timescale(10)   # the first answer after a boot waits for the duty window (docs/SIMULATION.md)
+@pytest.mark.parametrize("kind", KINDS)
+def test_a_signed_reboot_goes_over_lora_answers_first_then_reboots(ether, nodes, kind):
+    # #800: a board whose own network is down is rebooted through a neighbour's radio, not by a posture change.
+    d, m = enrolled(nodes, ether, kind, "rb" + kind[:2])
+    r = m.send(d.node_key, wrap(d.node_key, "device.reboot", job=1), timeout=100)   # the first answer after a boot is slow
+    assert r and r["status"] == "ok" and r["result"] == {}, r
+    assert verifies(r.raw, d.node_key, "result"), "signed like every result"
+    assert d.n.wait_exit(90) == 75, "the device reboots, once the answer has gone out"
+    d.n.start()
+    d.attach()
+    got = d.send(wrap(d.node_key, "status.get", job=None, rid="post-reboot"))
+    assert got["result"]["uptime_s"] < 60, "a fresh boot: %s" % got["result"]["uptime_s"]
+    assert d.i.request("deployment.get")["result"]["members"][0]["mark"] == 1 + 256, "the job counted once, and the boot's step"
+
+
+@pytest.mark.timescale(10)
+def test_a_signed_reboot_goes_over_the_channel(ether, nodes):
+    d, m = on_channel(nodes, ether, "repeater", "rbc")
+    r = m.send(d.node_key, wrap(d.node_key, "device.reboot", job=1), slot=CH, timeout=100)
+    assert r and r["status"] == "ok" and r["result"] == {}, r
+    assert d.n.wait_exit(90) == 75, "the addressed device reboots, once the answer has gone out"
+
+
+@pytest.mark.timescale(10)   # 60 s of LoRa reboot delay in 6 s: a reboot that ran would have happened within the wait below
+def test_an_unsigned_reboot_over_lora_runs_nothing(ether, nodes):
+    d, m = enrolled(nodes, ether, "repeater", "rbu")
+    r = m.send(d.node_key, {"v": 1, "id": "u1", "op": "device.reboot"})
+    assert r and r["status"] == "refused", r
+    time.sleep(8)
+    assert d.n.proc.poll() is None, "still running"
+    assert d.i.request("deployment.get")["result"]["members"][0]["mark"] == 0, "nothing ran"
+
+
 @pytest.mark.parametrize("kind", ["repeater", "companion_standalone"])
 def test_only_a_request_that_can_change_the_binding_reads_it_from_flash(ether, nodes, kind):
     # About 0.9 s on an ESP32, before the answer goes: v0.2.0 did this after every request, and each took a second.
