@@ -1,6 +1,6 @@
 #include "RebootLoop.h"
 
-#if defined(ESP32)
+#if defined(ESP_PLATFORM)   // the real ESP-IDF: the simulator defines ESP32 without it
 #include <esp_attr.h>
 #include <esp_system.h>
 static RTC_NOINIT_ATTR RebootLoop::Record g_reboot_loop;   // survives a software reset, not a power cut

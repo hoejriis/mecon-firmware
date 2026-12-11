@@ -372,7 +372,7 @@ __attribute__((noinline)) void writeLastHang(JsonWriter& w) {   // one copy: the
     w.endObject();
   }
 #endif
-#if defined(ESP32)
+#if defined(ESP_PLATFORM)
   // reboot_loop: the firmware's own watchdog reboots in a row (RebootLoop.h), while a run lasts.
   const RebootLoop::Record& rl = RebootLoop::record();
   if (RebootLoop::valid(rl) && rl.count) {
