@@ -662,6 +662,11 @@ void MyMesh::logRx(mesh::Packet *pkt, int len, float score) {
 void MyMesh::logTx(mesh::Packet *pkt, int len) {
 #ifdef ENABLE_MECON_IFACE
   if (_raw_done) _raw_done(_raw_done_user, pkt, true);
+  // One of this node's own anonymous requests (its key after the destination hash) went on the air: an rf.request zero-hop
+  // attempt's wait runs from here, not from when it was queued, so a duty hold never sends its target to flood (#800, #578)
+  if (_rf_peer && pkt->getPayloadType() == PAYLOAD_TYPE_ANON_REQ && pkt->payload_len > 1 + PUB_KEY_SIZE &&
+      memcmp(pkt->payload + 1, self_id.pub_key, PUB_KEY_SIZE) == 0)
+    _rf_route.onAir(millis());
 #endif
 #ifdef WITH_BRIDGE
   if (_prefs.bridge_pkt_src == 0) {
@@ -870,6 +875,39 @@ bool MyMesh::reportSend(const uint8_t* to, int slot, const uint8_t* bytes, size_
   return true;
 }
 
+// rf.request (#800): a request frame to a node, as the Companion's rfSend, through this Repeater's own duty window.
+bool MyMesh::rfSend(const uint8_t* to, const uint8_t* frame, size_t n) {
+  if (!_rf_peer || memcmp(_rf_peer_key, to, PUB_KEY_SIZE) != 0) {   // the relay peer: the one whose replies are opened
+    memcpy(_rf_peer_key, to, PUB_KEY_SIZE);
+    self_id.calcSharedSecret(_rf_peer_secret, to);
+    _rf_peer = true;
+  }
+  uint8_t temp[Iface::LORA_ANON_TAG + Iface::LORA_HDR + Iface::LORA_REQ_PAYLOAD];
+  if (Iface::LORA_ANON_TAG + n > sizeof(temp)) return false;
+  const uint32_t tag = getRTCClock()->getCurrentTimeUnique();
+  memcpy(temp, &tag, 4);
+  memcpy(temp + Iface::LORA_ANON_TAG, frame, n);
+  mesh::Identity dest(to);
+  mesh::Packet* pkt = createAnonDatagram(PAYLOAD_TYPE_ANON_REQ, self_id, dest, _rf_peer_secret, temp, Iface::LORA_ANON_TAG + n);
+  if (!pkt) return false;
+  // No path is kept to a node that is not a client: zero-hop first, so no repeater rebroadcasts the request into the reply
+  const uint32_t now = millis();
+  const bool by_flood = _rf_route.flood(to, now);
+  if (by_flood) sendFlood(pkt);
+  else sendZeroHop(pkt);
+  _rf_route.sent(to, by_flood, now);
+  return true;
+}
+
+// A reply datagram from the relay peer that is a LoRa management reply: to the interface. False for anything else.
+bool MyMesh::rfReplyFrom(const uint8_t* key, uint8_t type, const uint8_t* data, size_t len) {
+  if (type != PAYLOAD_TYPE_RESPONSE || !_rf_peer || memcmp(key, _rf_peer_key, PUB_KEY_SIZE) != 0) return false;
+  if (len <= Iface::LORA_REPLY_HDR || memcmp(data, Iface::LORA_REPLY_MAGIC, 4) != 0) return false;
+  _rf_route.heard(key, millis());   // the route of the attempt this answers is the one to keep
+  if (_rf_reply) _rf_reply(_rf_reply_user, key, data, len);
+  return true;
+}
+
 bool MyMesh::loraReply(const uint8_t* key, const uint8_t* secret, const uint8_t* path, uint8_t path_len, const uint8_t* frame, size_t n,
                        bool flood_ok) {
   if (path_len == Iface::LoraLink::PATH_UNKNOWN && !flood_ok) return true;   // never a flood for an unverified answer: dropped
@@ -959,6 +997,10 @@ int MyMesh::searchPeersByHash(const uint8_t *hash) {
       matching_peer_indexes[n++] = i; // store the INDEXES of matching contacts (for subsequent 'peer' methods)
     }
   }
+#ifdef ENABLE_MECON_IFACE
+  // The node rf.request last sent to, when the ACL did not open its reply: tried after the ACL's matches (#800)
+  if (_rf_peer && mesh::Identity(_rf_peer_key).isHashMatch(hash)) matching_peer_indexes[n++] = RF_PEER;
+#endif
   return n;
 }
 
@@ -967,6 +1009,10 @@ void MyMesh::getPeerSharedSecret(uint8_t *dest_secret, int peer_idx) {
   if (i >= 0 && i < acl.getNumClients()) {
     // lookup pre-calculated shared_secret
     memcpy(dest_secret, acl.getClientByIdx(i)->shared_secret, PUB_KEY_SIZE);
+#ifdef ENABLE_MECON_IFACE
+  } else if (i == RF_PEER) {
+    memcpy(dest_secret, _rf_peer_secret, PUB_KEY_SIZE);
+#endif
   } else {
     MESH_DEBUG_PRINTLN("getPeerSharedSecret: Invalid peer idx: %d", i);
   }
@@ -995,6 +1041,11 @@ void MyMesh::onAdvertRecv(mesh::Packet *packet, const mesh::Identity &id, uint32
 void MyMesh::onPeerDataRecv(mesh::Packet *packet, uint8_t type, int sender_idx, const uint8_t *secret,
                             uint8_t *data, size_t len) {
   int i = matching_peer_indexes[sender_idx];
+#ifdef ENABLE_MECON_IFACE
+  if (i == RF_PEER) { rfReplyFrom(_rf_peer_key, type, data, len); return; }
+  // An ACL client may also be the relay target: its reply opens with the same shared secret, so it arrives here as the client
+  if (i >= 0 && i < acl.getNumClients() && rfReplyFrom(acl.getClientByIdx(i)->id.pub_key, type, data, len)) return;
+#endif
   if (i < 0 || i >= acl.getNumClients()) { // get from our known_clients table (sender SHOULD already be known in this context)
     MESH_DEBUG_PRINTLN("onPeerDataRecv: invalid peer idx: %d", i);
     return;
