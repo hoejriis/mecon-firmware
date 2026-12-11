@@ -21,7 +21,7 @@ typedef int WiFiEvent_t;
 #define ARDUINO_EVENT_WIFI_STA_DISCONNECTED 5
 #define ARDUINO_EVENT_WIFI_STA_GOT_IP 7
 struct WiFiEventInfo_t {
-  struct { uint8_t reason; } wifi_sta_disconnected;
+  struct { uint8_t ssid[32]; uint8_t ssid_len; uint8_t reason; } wifi_sta_disconnected;   // as the IDF's event
 };
 
 struct SimIPAddress { std::string toString() const; };

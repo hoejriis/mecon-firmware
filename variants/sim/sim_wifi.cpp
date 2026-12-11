@@ -87,8 +87,11 @@ const Ap* find(const std::string& ssid) {
 
 void fire(int ev, uint8_t reason) {
   if (!g_cb) return;
-  WiFiEventInfo_t info;
+  WiFiEventInfo_t info = {};
   info.wifi_sta_disconnected.reason = reason;
+  size_t n = g_ssid.size() < sizeof(info.wifi_sta_disconnected.ssid) ? g_ssid.size() : sizeof(info.wifi_sta_disconnected.ssid);
+  memcpy(info.wifi_sta_disconnected.ssid, g_ssid.data(), n);   // the network the event is about, as the driver names it
+  info.wifi_sta_disconnected.ssid_len = (uint8_t)n;
   g_cb(ev, info);
 }
 }  // namespace

@@ -30,7 +30,7 @@ mutate wifi_backoff_not_reset $WIFI_CORE "  _backoff_ms = 0;
 mutate wifi_edit_keeps_the_link $WIFI_CORE "  if (on_it && credentials) {" "  if (false) {" $WIFI_SIM::test_editing_the_profile_in_use_applies_without_a_reboot
 mutate wifi_edit_keeps_the_cooldown $WIFI_CORE "  p.cooling = false;
   p.auth_fails = 0;" "  p.auth_fails = 0;" unit:test_wifi_core
-mutate wifi_own_leave_counted_as_failure src/helpers/wifi/WifiController.cpp "if (_ev_reason != REASON_ASSOC_LEAVE) _core.onDisconnected" "_core.onDisconnected" $WIFI_SIM::test_returns_to_the_better_network_after_the_hold_down_and_only_once
+mutate wifi_own_leave_counted_as_failure src/helpers/wifi/WifiController.cpp "if (_ev_reason != REASON_ASSOC_LEAVE) _core.onDisconnected" "_core.onDisconnected" $WIFI_SIM::test_a_switch_between_profiles_of_one_network_does_not_count_its_own_leave
 mutate wifi_auth_reason_unmapped src/helpers/wifi/WifiController.cpp "if (r == REASON_AUTH_FAIL || r == REASON_4WAY_HANDSHAKE_TIMEOUT || r == REASON_HANDSHAKE_TIMEOUT) return WifiDrop::AuthFailed;" "" $WIFI_SIM::test_fails_over_on_a_wrong_password
 mutate wifi_stock_ssid_key_changed src/helpers/net/NetPrefs.h 'def("ssid", w.ssid_[0], sizeof(w.ssid_[0]));   // profile 0 keeps the stock keys' 'def("ssid0", w.ssid_[0], sizeof(w.ssid_[0]));' $WIFI_SIM::test_a_stock_format_prefs_file_loads
 mutate wifi_stock_ssid_key_changed_unit src/helpers/net/NetPrefs.h 'def("ssid", w.ssid_[0], sizeof(w.ssid_[0]));   // profile 0 keeps the stock keys' 'def("ssid0", w.ssid_[0], sizeof(w.ssid_[0]));' unit:test_wifi_prefs
@@ -57,3 +57,5 @@ mutate wifi_absence_after_restart_clears $WIFI_CORE "if (!any && _restarts == 0)
 mutate wifi_reboot_without_restart $WIFI_CORE "  if (_restarts > 0 && _stuck_since != 0 &&" "  if (_stuck_since != 0 &&" unit:test_wifi_core
 mutate wifi_link_keeps_stuck_count $WIFI_CORE "  _blind = false;
   clearStuck();" "  _blind = false;" unit:test_wifi_core
+mutate wifi_stale_drop_charged $WIFI_CORE "  if (ssid && ssid[0] && _cur != NONE && strcmp(ssid, _profiles->ssid(_cur)) != 0) return;" "" unit:test_wifi_core
+mutate wifi_drop_ssid_ignores_own $WIFI_CORE "strcmp(ssid, _profiles->ssid(_cur)) != 0) return;" "strcmp(ssid, _profiles->ssid(_cur)) == 0) return;" unit:test_wifi_core

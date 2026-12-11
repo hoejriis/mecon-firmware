@@ -35,6 +35,9 @@ struct Rig {
   bool restart_fails_scans = false;  // ... or end with "failed"
   bool scan_empty = false;    // a scan completes with no networks at all
   uint32_t restarts = 0;      // Restart actions seen
+  std::map<std::string, uint32_t> join_ms;   // per-SSID join time (default 400 ms)
+  uint32_t late_auth_ms = 0;  // a failed join's auth failure is reported again this long after, naming its network
+  uint32_t late_at = 0; std::string late_ssid;
 
   explicit Rig(uint32_t start = 1000) : core(&prof, WifiTiming()), now(start) {}
 
@@ -55,7 +58,8 @@ struct Rig {
         connects.push_back(a.profile);
         joins.push_back(prof.ssid(a.profile));
         linked = false;   // joining drops the old link; the fake radio stays quiet about an intentional leave
-        joining = true; join_end = now + 400; join_ssid = prof.ssid(a.profile);
+        joining = true; join_ssid = prof.ssid(a.profile);
+        join_end = now + (join_ms.count(join_ssid) ? join_ms[join_ssid] : 400);
         join_pwd = prof.pwd(a.profile);
         if (stale_drop) core.onDisconnected(now, WifiDrop::Other);   // reason 203, in the same instant as the join
         if (wedged) joining = false;   // the join never reports back
@@ -86,9 +90,13 @@ struct Rig {
       joining = false;
       auto it = aps.find(join_ssid);
       if (it == aps.end() || !it->second.up) core.onDisconnected(now, WifiDrop::NotFound);
-      else if (!it->second.pwd.empty() && it->second.pwd != join_pwd) core.onDisconnected(now, WifiDrop::AuthFailed);
+      else if (!it->second.pwd.empty() && it->second.pwd != join_pwd) {
+        core.onDisconnected(now, WifiDrop::AuthFailed, join_ssid.c_str());
+        if (late_auth_ms) { late_at = now + late_auth_ms; late_ssid = join_ssid; }
+      }
       else { linked = true; link_ssid = join_ssid; core.onConnected(now); }
     }
+    if (late_at && (int32_t)(now - late_at) >= 0) { late_at = 0; core.onDisconnected(now, WifiDrop::AuthFailed, late_ssid.c_str()); }
     if (linked) {
       auto it = aps.find(link_ssid);
       if (it == aps.end() || !it->second.up) { linked = false; core.onDisconnected(now, WifiDrop::Other); }
@@ -193,6 +201,32 @@ TEST(WifiCore, ADropReportedAsTheJoinStartsDoesNotCountWhenTheLinkFollows) {
   EXPECT_STREQ("home", r.current());
   EXPECT_EQ(1u, r.joins.size()) << "linked on the first join";
   EXPECT_EQ(WifiFail::None, r.core.lastFail(0));
+}
+
+// The driver can report a failed join again after the next profile's join has started (seen on a V3: a wrong password
+// on the first profile, then the good second one charged with `auth`). A drop that names another network is not the
+// current attempt's.
+TEST(WifiCore, ALateFailureOfThePreviousProfileIsNotChargedToTheNextOne) {
+  Rig r;
+  r.profile(0, "home", 100, "wrong"); r.profile(1, "office", 50, "right");
+  r.ap("home", "secret"); r.ap("office", "right");
+  r.join_ms["office"] = 3000;   // a slow join: the late report lands inside it, and the settle time ends before it
+  r.late_auth_ms = 1500;
+  r.start(); r.run(8000);
+  EXPECT_EQ(WifiState::Connected, r.state());
+  EXPECT_STREQ("office", r.current());
+  EXPECT_EQ(WifiFail::AuthFailed, r.core.lastFail(0));
+  EXPECT_EQ(WifiFail::None, r.core.lastFail(1));
+}
+
+// A drop that names the network being joined still counts.
+TEST(WifiCore, AFailureNamingTheCurrentNetworkStillCounts) {
+  Rig r;
+  r.profile(0, "home", 100, "wrong"); r.profile(1, "office", 50, "right");
+  r.ap("home", "secret"); r.ap("office", "right");
+  r.start(); r.run(8000);
+  EXPECT_EQ(WifiFail::AuthFailed, r.core.lastFail(0)) << "charged with its own SSID";
+  EXPECT_STREQ("office", r.current());
 }
 
 // A drop with no link after it is still a failure, counted once the settle time has passed.
