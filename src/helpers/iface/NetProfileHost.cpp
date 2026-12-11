@@ -12,7 +12,7 @@
 namespace Iface {
 
 NetProfileHost netProfileHost(bool (*run)(void*, const char*, char*, size_t), void* user, bool cable) {
-  NetProfileHost h{run, user, cable, 0, 0, NET_NONE, NET_NONE};
+  NetProfileHost h{run, user, cable, 0, 0, NET_NONE, NET_NONE, nullptr, nullptr};
 #ifdef ENABLE_WIFI_INTERFACE
   WifiController::Snapshot ws;
   wifiController().snapshot(&ws);

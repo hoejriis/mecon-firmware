@@ -22,9 +22,10 @@ struct NetProfileHost {
   uint8_t wifi_in_use;       // the profile joined or joining, NET_NONE when none
   uint8_t mqtt_in_use;       // the broker profile of the running or connecting session, NET_NONE when none
   // net.restart (#800): schedule a restart of that link `delay_ms` from now. Null where the build has no such link; false
-  // when the link is built but not running (Wi-Fi off, MQTT disabled).
-  bool (*restart_wifi)(uint32_t delay_ms) = nullptr;
-  bool (*restart_mqtt)(uint32_t delay_ms) = nullptr;
+  // when the link is built but not running (Wi-Fi off, MQTT disabled). No default member initialisers: under C++11 (the
+  // nRF52 builds) they would make this no aggregate, and the brace initialisers below would not compile.
+  bool (*restart_wifi)(uint32_t delay_ms);
+  bool (*restart_mqtt)(uint32_t delay_ms);
 };
 
 // How long net.restart waits before it acts, so that its answer leaves on the link it is about to restart.
