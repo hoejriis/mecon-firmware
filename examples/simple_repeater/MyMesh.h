@@ -35,6 +35,7 @@
   #include <helpers/iface/IdentityRotationFile.h>
   #include <helpers/iface/ResetOps.h>
   #include <helpers/iface/FmcPing.h>
+  #include <helpers/iface/RfRoute.h>
 #endif
 #include <helpers/ReplyEchoGuard.h>
 #include <helpers/CommonCLI.h>
@@ -131,7 +132,7 @@ class MyMesh : public mesh::Mesh, public CommonCLICallbacks {
   float pending_bw;
   uint8_t pending_sf;
   uint8_t pending_cr;
-  int  matching_peer_indexes[MAX_CLIENTS];
+  int  matching_peer_indexes[MAX_CLIENTS + 1];   // the ACL's matches, and the rf.request target (RF_PEER)
 #if defined(WITH_RS232_BRIDGE)
   RS232Bridge bridge;
 #elif defined(WITH_ESPNOW_BRIDGE)
@@ -236,6 +237,11 @@ public:
   uint32_t rawAirtimeMs(size_t raw_len) { return _radio->getEstAirtimeFor((int)raw_len); }
   typedef void (*RawTxDoneFn)(void* user, const mesh::Packet* p, bool ok);
   void setRawTxDone(RawTxDoneFn fn, void* user) { _raw_done = fn; _raw_done_user = user; }
+  // rf.request (ConsoleIface::setRfSend): one request frame to a node, as an anonymous request datagram, zero-hop or by flood
+  // as Iface::RfRoute decides. The node becomes the relay peer, whose reply datagrams this mesh opens and hands to fn.
+  bool rfSend(const uint8_t* to, const uint8_t* frame, size_t n);
+  typedef void (*RfReplyFn)(void* user, const uint8_t* key, const uint8_t* frame, size_t n);
+  void setRfReply(RfReplyFn fn, void* user) { _rf_reply = fn; _rf_reply_user = user; }
 #endif
   MyMesh(mesh::MainBoard& board, mesh::Radio& radio, mesh::MillisecondClock& ms, mesh::RNG& rng, mesh::RTCClock& rtc, mesh::MeshTables& tables);
 
@@ -366,5 +372,13 @@ public:
   RawTxDoneFn _raw_done = nullptr;
   Iface::FmcPing _fmc;
   void* _raw_done_user = nullptr;
+  static const int RF_PEER = -2;   // in matching_peer_indexes: the relay peer, no ACL entry
+  bool _rf_peer = false;
+  uint8_t _rf_peer_key[PUB_KEY_SIZE];
+  uint8_t _rf_peer_secret[PUB_KEY_SIZE];
+  Iface::RfRoute _rf_route;
+  RfReplyFn _rf_reply = nullptr;
+  void* _rf_reply_user = nullptr;
+  bool rfReplyFrom(const uint8_t* key, uint8_t type, const uint8_t* data, size_t len);
 #endif
 };

@@ -153,6 +153,15 @@ public:
   void onRawTx(const mesh::Packet* p, bool ok);
   Status rawTransmit(OpContext& c);   // the packet.transmit operation
   Status cliRunOp(OpContext& c);      // the cli.run operation (CliRunOps.h)
+  // rf.request (OPERATIONS.md): an enrolled Repeater carries a manager's signed request to another node over LoRa, point to
+  // point, as a Companion does (LORA_MANAGEMENT.md). send puts one request frame on the air to `to`; false when no packet is
+  // free. Unset (the Room server): the operation is neither listed nor answered, and the rf stream is not produced.
+  typedef bool (*RfSendFn)(void* user, const uint8_t* to, const uint8_t* frame, size_t n);
+  void setRfSend(RfSendFn fn, void* user) { _rf_send = fn; _rf_send_user = user; }
+  bool rfBuilt() const { return _rf_send != nullptr; }
+  Status rfRequest(OpContext& c);
+  // A reply frame from a node rf.request sent to, as the role's mesh opened it: reassembled, then out on the rf stream.
+  void onRfReply(const uint8_t* key, const uint8_t* frame, size_t n);
   const LoraLink& lora() const { return _lora; }
   bool onLora() const { return _on_lora; }
   typedef bool (*EventPublishFn)(const char* stream, const char* payload, size_t len);
@@ -322,7 +331,8 @@ private:
   uint32_t _env_at = 0;
   uint32_t streamsProduced() const {
     return STREAMS_PRODUCED | (_env_ok ? (1u << SID_ENVIRONMENT) : 0) | (_loc_ok ? (1u << SID_LOCATION) : 0) |
-           (_conn_write ? (1u << SID_CONNECTIVITY) : 0) | (_screen.available() ? (1u << SID_SCREEN) : 0);
+           (_conn_write ? (1u << SID_CONNECTIVITY) : 0) | (_screen.available() ? (1u << SID_SCREEN) : 0) |
+           (_rf_send ? (1u << SID_RF) : 0);
   }
   void screenTick(uint32_t now);
   ScreenFeed _screen;
@@ -348,6 +358,16 @@ private:
   void rawDropCancelled();
   void rawTick(uint32_t now);
   void rawFinish(uint8_t state, const char* outcome);
+  // rf.request: the message being sent, a frame at a time, LORA_FRAME_GAP_MS apart; the replies, reassembled.
+  RfSendFn _rf_send = nullptr;
+  void* _rf_send_user = nullptr;
+  LoraLink _rf;
+  uint8_t* _rf_out = nullptr;
+  size_t _rf_len = 0, _rf_off = 0;
+  uint8_t _rf_to[32] = {0};
+  uint8_t _rf_xid = 0, _rf_idx = 0, _rf_count = 0;
+  uint32_t _rf_next = 0;
+  void rfTick(uint32_t now);
 };
 
 }  // namespace Iface
