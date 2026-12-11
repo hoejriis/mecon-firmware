@@ -116,6 +116,8 @@
 # the five rows CI measured over their budget were raised to the measured use rounded up to a whole KB (+1.8 to 2.1 KB per build).
 # The compact report's connectivity field (Issue #790), 2026-12-10: the three rows CI measured over (heltec_v4_repeater +360 B,
 # t1000e_repeater +200 B, t1000e_room_server +312 B) raised to the measured use rounded up to a whole KB.
+# The MQTT silent-upstream probe (Issue #804), 2026-12-11: heltec_v4_repeater, the one row CI measured over (+260 B to
+# 1,618,180 B), raised to the measured use rounded up to a whole KB.
 Heltec_v3_companion_radio_ble           1477632     122880
 Heltec_v3_companion_radio_standalone    1879040     141312
 Heltec_v3_companion_radio_usb            731136      41984
@@ -126,7 +128,7 @@ heltec_v4_companion_radio_ble           1498112     122880
 heltec_v4_companion_radio_standalone    1866752     141312
 heltec_v4_companion_radio_usb            722944      41984
 heltec_v4_companion_radio_wifi          1451008     118784
-heltec_v4_repeater                      1617920      84992
+heltec_v4_repeater                      1618944      84992
 heltec_v4_room_server                   1603584      88064
 t1000e_companion_radio_ble               658432     168960
 t1000e_companion_radio_usb               651264     164864
