@@ -175,3 +175,21 @@ mutate mqtt_cert_not_before_not_compared src/helpers/mqtt/MqttProfiles.cpp "retu
 mutate mqtt_discovery_name_not_sent src/helpers/mqtt/MqttController.cpp "    strlcpy_(j.name, q.name, sizeof(j.name));" "" $MQ_SIM::test_a_discovery_broker_name_refuses_the_wrong_certificate_as_pin
 mutate mqtt_broker_name_takes_an_address src/helpers/mqtt/MqttProfiles.cpp "  return letter && s[0] != '.' && s[0] != '-';" "  return s[0] != '.' && s[0] != '-';" unit:test_mqtt_prefs
 mutate mqtt_broker_name_not_kept src/helpers/net/NetPrefs.h "      key[0] = 'n'; def(key, q.name, sizeof(q.name));" "" unit:test_mqtt_prefs
+# --- silent-upstream probe (#804)
+mutate mqtt_probe_fires_one_miss_early $MQ_CORE "if (_probe_out && _probe_armed && ++_probe_missed >= _t.probe_misses) {" "if (_probe_out && _probe_armed && ++_probe_missed + 1 >= _t.probe_misses) {" unit:test_mqtt_core
+mutate mqtt_probe_fires_unarmed $MQ_CORE "if (_probe_out && _probe_armed && ++_probe_missed >= _t.probe_misses) {" "if (_probe_out && ++_probe_missed >= _t.probe_misses) {" unit:test_mqtt_core
+mutate mqtt_probe_answer_keeps_misses $MQ_CORE "  _probe_armed = true;
+  _probe_missed = 0;" "  _probe_armed = true;" unit:test_mqtt_core
+mutate mqtt_probe_new_session_stays_armed $MQ_CORE "  _probe_armed = false;
+  _probe_out = false;
+  _probe_missed = 0;" "  _probe_out = false;
+  _probe_missed = 0;" unit:test_mqtt_core
+mutate mqtt_probe_silent_as_good_drop $MQ_CORE "failCurrent(now, MqttFail::Silent, false);" "failCurrent(now, MqttFail::Silent, true);" unit:test_mqtt_core
+mutate mqtt_probe_hold_ignored $MQ_CORE "      if (_probe_hold) {" "      if (false) {" unit:test_mqtt_core
+mutate mqtt_probe_in_the_first_period $MQ_CORE "  _next_probe = now + _t.probe_period_ms;
+}
+
+void MqttCore::onProbeEcho() {" "  _next_probe = now;
+}
+
+void MqttCore::onProbeEcho() {" unit:test_mqtt_core

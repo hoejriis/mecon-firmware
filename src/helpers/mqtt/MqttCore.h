@@ -25,7 +25,7 @@
 #include "MqttProfiles.h"
 
 enum class MqttState : uint8_t { Off, NoLink, Idle, Connecting, Connected, Backoff };
-enum class MqttFail : uint8_t { None, Dns, Tcp, Tls, Pin, Auth, Timeout, Dropped, Lost, Posture, Plain, Ws, Address };
+enum class MqttFail : uint8_t { None, Dns, Tcp, Tls, Pin, Auth, Timeout, Dropped, Lost, Posture, Plain, Ws, Address, Silent };
 
 struct MqttTiming {
   uint32_t rescan_ms = 60000;            // between browses while on a lower-priority profile (or with nothing up)
@@ -42,10 +42,16 @@ struct MqttTiming {
   // A refused discovery candidate that leaves the browse is remembered until its cool-down has ended and this long
   // after, so one that answers only now and then still escalates (at most MAX_CANDS candidates in all).
   uint32_t cand_memory_ms = 3600000;
+  // Silent-upstream watchdog (#804): the device publishes a nonce on its own probe topic every `probe_period_ms`
+  // and expects it back. Armed for a session only once one probe has come back, so a broker that does not grant the
+  // topic never trips it; once armed, `probe_misses` consecutive unanswered probes end the session as `silent`.
+  // A period or a miss count of 0 turns the probe off.
+  uint32_t probe_period_ms = 300000;
+  uint8_t probe_misses = 3;
 };
 
 struct MqttAction {
-  enum Kind : uint8_t { None, Browse, Connect, Disconnect } kind = None;
+  enum Kind : uint8_t { None, Browse, Connect, Disconnect, Probe } kind = None;   // Probe: publish a new probe nonce
   uint8_t profile = 0;   // for Connect
   uint8_t cand = 0xFF;   // for Connect to a discovery profile: the candidate (address and port via candidate())
 };
@@ -97,6 +103,13 @@ public:
   // no penalty for the profile, so the next poll picks again. Only meaningful while Connecting.
   void onConnectCancelled();
   void onSessionLost(uint32_t now, MqttFail why);
+  // The nonce of the latest Probe came back on the probe topic (the platform layer compares it). Arms the watchdog.
+  void onProbeEcho();
+  // While true (an update download holds the link, #796) no probe is sent and none is counted missing; the next one
+  // is due a full period after the hold ends.
+  void setProbeHold(bool hold) { _probe_hold = hold; }
+  bool probeArmed() const { return _state == MqttState::Connected && _probe_armed; }
+  uint8_t probeMissed() const { return _state == MqttState::Connected ? _probe_missed : 0; }
 
   // ---- status
   MqttState state() const { return _state; }
@@ -147,6 +160,11 @@ private:
   uint32_t _connect_count = 0;
   bool _verified = false;
   bool _pending_disconnect = false;
+  bool _probe_armed = false;      // this session has echoed a probe
+  bool _probe_out = false;        // the latest probe has not come back yet
+  bool _probe_hold = false;
+  uint8_t _probe_missed = 0;      // consecutive probes not answered while armed
+  uint32_t _next_probe = 0;
   uint8_t _tier[MqttProfiles::COUNT];   // TIER_NONE until setTiers(); kept across configure(), which may come later
   bool _loopback_lan = false;           // kept across configure(), like the tiers
   bool _browsing = false;

@@ -60,6 +60,8 @@ public:
   // The broker of the session that is up, as a screen names it: the profile's host, or the address it reached when the
   // profile names none (a broker found on the LAN). False, and "" in out, while no session is up.
   bool connectedBroker(char* out, size_t cap) const;
+  // While `fn(user)` is true (an update is transferring an image, #796), the silent-upstream probe pauses (#804).
+  void setProbeHold(bool (*fn)(void*), void* user) { _hold_fn = fn; _hold_user = user; }
   void setIfaceHandler(IfaceFn fn, void* user, const char* device_id_hex) {
     _iface_fn = fn;
     _iface_user = user;
@@ -143,6 +145,10 @@ private:
   char _device_id[33] = {0};
   char _iface_req[48] = {0};
   char _iface_resp[48] = {0};
+  char _probe_topic[48] = {0};       // mecon/<device_id or node id>/probe: the silent-upstream probe (#804)
+  char _probe_nonce[17] = {0};       // the latest probe's nonce, 16 hex digits
+  bool (*_hold_fn)(void*) = nullptr;
+  void* _hold_user = nullptr;
   uint32_t (*_audit_now)() = nullptr;
   bool (*_clock_known)() = nullptr;
   uint32_t _cur_addr = 0;
@@ -159,6 +165,7 @@ private:
   void closeSession();
   void dropTransport();
   void publishStatus();
+  void publishProbe();
   void onMessage(const char* topic, const uint8_t* payload, unsigned len);
   void onIfaceMessage(const uint8_t* payload, unsigned len);
   Cli::Context sessionContext() const;
