@@ -123,6 +123,26 @@ Status opNetProfileClear(OpContext& c, NetProfileHost& h) {
   return ST_OK;
 }
 
+Status opNetRestart(OpContext& c, NetProfileHost& h) {
+  const JsonDoc& d = *c.doc;
+  char link[8] = "all";
+  const int a = c.req->args < 0 ? -1 : jsonFind(d, c.req->args, "link");
+  if (a >= 0 && !jsonGetString(d, a, link, sizeof(link), CS_NAME, 1)) return ST_INVALID;
+  const bool all = strcmp(link, "all") == 0, wifi = all || strcmp(link, "wifi") == 0, mqtt = all || strcmp(link, "mqtt") == 0;
+  if (!wifi && !mqtt) { c.error = "bad-link"; return ST_INVALID; }
+  if ((wifi && !all && !h.restart_wifi) || (mqtt && !all && !h.restart_mqtt) || (!h.restart_wifi && !h.restart_mqtt)) {
+    c.error = "unsupported";   // the build has no such link
+    return ST_INVALID;
+  }
+  // MQTT first: a Wi-Fi restart drops the session anyway, and the broker then sees a clean DISCONNECT instead of a lost link.
+  const bool m = mqtt && h.restart_mqtt && h.restart_mqtt(NET_RESTART_DELAY_MS);
+  const bool w = wifi && h.restart_wifi && h.restart_wifi(NET_RESTART_DELAY_MS + (m ? 500 : 0));
+  JsonWriter& out = *c.out;
+  out.key("wifi"); out.boolean(w);
+  out.key("mqtt"); out.boolean(m);
+  return ST_OK;
+}
+
 Status opMqttAnchor(OpContext& c, NetProfileHost& h) {
   const JsonDoc& d = *c.doc;
   if (c.req->args < 0) return ST_INVALID;

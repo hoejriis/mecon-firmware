@@ -21,7 +21,14 @@ struct NetProfileHost {
   uint8_t mqtt_count;
   uint8_t wifi_in_use;       // the profile joined or joining, NET_NONE when none
   uint8_t mqtt_in_use;       // the broker profile of the running or connecting session, NET_NONE when none
+  // net.restart (#800): schedule a restart of that link `delay_ms` from now. Null where the build has no such link; false
+  // when the link is built but not running (Wi-Fi off, MQTT disabled).
+  bool (*restart_wifi)(uint32_t delay_ms) = nullptr;
+  bool (*restart_mqtt)(uint32_t delay_ms) = nullptr;
 };
+
+// How long net.restart waits before it acts, so that its answer leaves on the link it is about to restart.
+static const uint32_t NET_RESTART_DELAY_MS = 2000;
 
 // The host for this build: the profile counts and the profiles in use come from the Wi-Fi and MQTT controllers, on the
 // builds that have them.
@@ -29,6 +36,8 @@ NetProfileHost netProfileHost(bool (*run)(void*, const char*, char*, size_t), vo
 bool netProfileOpsBuilt();   // a build with Wi-Fi or MQTT: the two operations are offered
 
 Status opNetProfileClear(OpContext& c, NetProfileHost& h);   // {"kind":"wifi"|"mqtt","profile":n}
+// {"link":"all"|"wifi"|"mqtt"}, "all" when absent. Answers {"wifi":bool,"mqtt":bool}: the links whose restart was scheduled.
+Status opNetRestart(OpContext& c, NetProfileHost& h);
 Status opMqttAnchor(OpContext& c, NetProfileHost& h);        // {"profile":n, "fingerprint":"<64 hex>"|"ca":"<base64>"|"clear":true,
                                                               // or a CA in pieces: "ca_begin":{"size","sha256"} then "ca_add":{"offset","data"}... then "ca_end":true}
 

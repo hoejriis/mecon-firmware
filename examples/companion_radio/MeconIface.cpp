@@ -74,7 +74,7 @@ const char* const CAPABILITIES[] = {"hello", "status.get", "config.schema", "con
                                     , "ble.bonds", "ble.pin.get", "ble.pin.set"
 #endif
 #if defined(ENABLE_WIFI_INTERFACE) || defined(ENABLE_MQTT)
-                                    , "net.profile.clear"
+                                    , "net.profile.clear", "net.restart"
 #endif
 #ifdef ENABLE_MQTT
                                     , "mqtt.profile.anchor"
@@ -97,6 +97,7 @@ Status opAuditListW(OpContext& c);
 Status opCliRunW(OpContext& c);
 Status opNetClear(OpContext& c);
 Status opNetAnchor(OpContext& c);
+Status opNetRestartW(OpContext& c);
 Status opBlePin(OpContext& c);
 Status opBlePinSet(OpContext& c);
 Status opClockBack(OpContext& c);
@@ -233,6 +234,7 @@ const OpEntry OPS[] = {
   {"cli.run", opCliRunW, PRIV_WRITE, true},
 #if defined(ENABLE_WIFI_INTERFACE) || defined(ENABLE_MQTT)
   {"net.profile.clear", opNetClear, PRIV_WRITE, true},
+  {"net.restart", opNetRestartW, PRIV_REBOOT, true},   // the reboot class: it interrupts the links, as a reboot does (#800)
 #endif
 #ifdef ENABLE_MQTT
   {"mqtt.profile.anchor", opNetAnchor, PRIV_WRITE, true},
@@ -450,6 +452,10 @@ Status opNetClear(OpContext& c) {
 Status opNetAnchor(OpContext& c) {
   NetProfileHost h = self(c)->netHost();
   return opMqttAnchor(c, h);
+}
+Status opNetRestartW(OpContext& c) {
+  NetProfileHost h = self(c)->netHost();
+  return opNetRestart(c, h);
 }
 
 Status opHello(OpContext& c) {

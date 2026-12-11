@@ -72,7 +72,7 @@ const char* const CAPABILITIES[] = {"hello", "status.get", "config.schema", "con
                                     };
 // Listed only on a role with a region tree.
 // The network-profile operations, on a build with Wi-Fi or MQTT (NetProfileOps.h).
-const char* const NET_CAPABILITIES[] = {"net.profile.clear"
+const char* const NET_CAPABILITIES[] = {"net.profile.clear", "net.restart"
 #ifdef ENABLE_MQTT
                                         , "mqtt.profile.anchor"
 #endif
@@ -97,6 +97,10 @@ Status opNetClear(OpContext& c) {
 Status opNetAnchor(OpContext& c) {
   NetProfileHost h = self(c)->netHost();
   return opMqttAnchor(c, h);
+}
+Status opNetRestartW(OpContext& c) {
+  NetProfileHost h = self(c)->netHost();
+  return opNetRestart(c, h);
 }
 
 Status opHello(OpContext& c) {
@@ -867,6 +871,7 @@ const OpEntry OPS[] = {
   {"audit.list", opAuditListW, PRIV_READ, false},   // the posture class is checked in the handler
 #if defined(ENABLE_WIFI_INTERFACE) || defined(ENABLE_MQTT)
   {"net.profile.clear", opNetClear, PRIV_WRITE, true},
+  {"net.restart", opNetRestartW, PRIV_REBOOT, true},   // the reboot class: it interrupts the links, as a reboot does (#800)
 #endif
 #ifdef ENABLE_MQTT
   {"mqtt.profile.anchor", opNetAnchor, PRIV_WRITE, true},

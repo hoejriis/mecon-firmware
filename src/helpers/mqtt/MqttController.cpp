@@ -94,9 +94,17 @@ void MqttController::setEnabled(bool enabled) {
     _core.setPosture(*_posture);
     _core.begin(millis());
   } else {
+    _restart_due = false;   // a restart owed to a session that is now switched off has nothing left to restart
     closeSession();
     _core.stop();
   }
+}
+
+bool MqttController::requestRestart(uint32_t delay_ms) {
+  if (!_started || !_enabled) return false;
+  _restart_at = millis() + delay_ms;
+  _restart_due = true;
+  return true;
 }
 
 void MqttController::profileChanged(uint8_t index, bool credentials) {
@@ -408,6 +416,12 @@ void MqttController::loop() {
     return;
   }
   uint32_t now = millis();
+  if (_restart_due && (int32_t)(now - _restart_at) >= 0) {   // net.restart (#800): a clean close, then a fresh start
+    _restart_due = false;
+    setEnabled(false);
+    setEnabled(true);
+    return;
+  }
   _core.setPosture(*_posture);
   _core.setLink(now, _net->linkUp());
 

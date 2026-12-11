@@ -345,6 +345,12 @@ TEST(LoraLink, ARebootIsCarriedPointToPointAndOnTheChannel) {
   EXPECT_FALSE(loraChannelOpAllowed("device.reset"));
 }
 
+// #800: a link reset reaches a board whose own network is stuck, through a neighbour's radio.
+TEST(LoraLink, ANetworkRestartIsCarriedPointToPointAndOnTheChannel) {
+  EXPECT_TRUE(loraOpAllowed("net.restart"));
+  EXPECT_TRUE(loraChannelOpAllowed("net.restart")) << "it answers only which links restart";
+}
+
 TEST(LoraLink, AReplyPathIsTheFloodReversed) {
   const uint8_t path[] = {1, 2, 3, 4};
   uint8_t out[8];

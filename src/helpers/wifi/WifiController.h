@@ -20,6 +20,9 @@ public:
   // The stack restarts did not bring a join back with the network in view (#787): the host should reboot.
   bool rebootWanted() const { return _started && _core.rebootWanted(); }
   void profileChanged(uint8_t index, bool credentials);     // a profile was edited; applied at once, no reboot
+  // net.restart (#800): `delay_ms` from now, turn the Wi-Fi stack off and on and start the controller afresh (cooldowns and
+  // back-off forgotten), as a boot would, without one. The delay lets an answer leave on the link first. False: not started.
+  bool requestRestart(uint32_t delay_ms);
   bool started() const { return _started; }
   bool connected() const { return _started && _core.state() == WifiState::Connected; }
   const WifiCore* core() const { return &_core; }
@@ -46,6 +49,8 @@ private:
   WifiCore _core;
   WifiProfiles* _profiles = nullptr;
   bool _started = false;
+  bool _restart_due = false;             // requestRestart(): a restart is owed at _restart_at
+  uint32_t _restart_at = 0;
   bool _reboot_noted = false;             // this boot's reboot is counted (RebootLoop.h)
   bool _scanning = false;                 // a scan is running in the radio
   uint32_t _scan_t0 = 0;                  // when it was started
