@@ -179,6 +179,8 @@ On every connect, and again every 5 minutes, the device publishes a retained mes
 
 ## Silent-upstream probe
 
+*(Since v0.4.11. On hardware only the unarmed case has run: a broker that does not grant the topic, where the probe never armed and the session stayed up. An armed probe, an echo and then a silent broker failing over, has not run on a board.)*
+
 A broker can keep the TCP session up and answer keepalives while it no longer delivers anything. The device would then sit on a dead session for good, since nothing drops. The probe finds that and fails over.
 
 - **The topic.** On connect the device subscribes to its own `mecon/<device_id>/probe` (`mecon/<node id>/probe` in a build without the device interface). Every **5 minutes** (`MqttTiming.probe_period_ms`) it publishes a fresh 16-hex-digit random nonce there, QoS 0, not retained. A message on that topic counts only if it carries the nonce now outstanding.

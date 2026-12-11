@@ -186,14 +186,14 @@ The cells above predate the v0.4.0 checks. Those are recorded in [hardware evide
 - **`cli.run` over USB:** Heltec V3, 30 of 30.
 - **`report.now` and the duty window over USB:** Heltec V3, 8 of 8.
 - **The nRF52 file-system guard:** Wio Tracker L1 only.
-- **Protective sleep:** Heltec V3 and V4, as the evidence page words it. It is not built on the nRF52 boards, which report the battery level only.
-- **Not run on a board:** a signed update to v0.4.0, a signed operation on an nRF52 board with the signing worker, a signed update over LoRa between two boards.
+- **Protective sleep:** Heltec V3 and V4, as the evidence page words it. On the Wio Tracker L1 and T1000-E it is built since v0.4.1; only an armed guard on USB power has run on a Wio Tracker L1, with no sleep or wake.
+- **Not run on a board:** a signed update onto any v0.4 release, a signed operation on an nRF52 board with the signing worker, a signed update over LoRa between two boards.
 
 ## Why a cell says n/a
 
 - **Wi-Fi, MQTT and HTTPS download on the Wio Tracker L1 and T1000-E:** the boards have no Wi-Fi and no IP link.
 - **BLE on a Repeater or Room server:** none, by design decision. Local management is the USB console.
-- **BLE update on the Wio Tracker L1 and T1000-E:** none, by design decision. nRF52 updates are signed offers followed by the bootloader's serial DFU over USB.
+- **BLE update on the Wio Tracker L1 and T1000-E:** none, by design decision. nRF52 updates are signed offers followed by the bootloader's serial DFU over USB, and on the Wio Tracker L1 Repeater and Room server also a staged image applied by the loader (since v0.4.3).
 - **Serial DFU on a Heltec board:** ESP32 images are written by the device itself, not by a bootloader DFU.
 - **Screen stream on the T1000-E:** the board has no screen.
 - **Messaging operations on a Repeater or Room server:** Companion only.

@@ -275,6 +275,23 @@ These rows are from v0.4.0's release notes and the release-day board record. The
 
 Not run on a board for this release: a signed update to v0.4.0 from an earlier release; a file system damaged by a real cut write (the check drove the assert path); the protective sleep's trial boot, brownout boot and resume by voltage, and its busy gate (simulator only, or not run); current, wake time and rail state in sleep; and the Wio-E5 mini Companion, which has no release build.
 
+## v0.4.1 to v0.4.12 releases
+
+From these releases' notes. Each image was written over the cable, after the board's MAC or USB serial was checked and, on an ESP32, its boot slot read. None was installed by a signed update.
+
+| Check | Result | Date, source |
+|---|---|---|
+| v0.4.1 by serial DFU on a Wio Tracker L1 USB Companion | with the battery guard armed on USB power, 5 health events in 55 s reported `effective` `blocked:external-power` (no sleep or wake was run) | 2026-12-09, v0.4.1 release notes |
+| v0.4.1 written with `esptool` on a Heltec V3 standalone Companion and on a Heltec V4 Repeater in a Deployment | the Companion kept its node key, `fs_recovery` null; the Repeater reports v0.4.1 and, still a member, refuses an unsigned change | 2026-12-09, v0.4.1 release notes |
+| The last-anchor rule, on a Heltec V4 Wi-Fi Repeater (a build of the change, before v0.4.2) | 18 of 18 checks | 2026-12-09, v0.4.2 release notes |
+| The Wio Tracker L1 QSPI stage (a build of the change, before v0.4.2) | 10,000 B, 703,803 B and 1 MB written, resumed and read back; 1 MB + 1 B refused | 2026-12-09, v0.4.2 release notes |
+| v0.4.5 on a Heltec V3 Companion: first `hello` after a reset | 8.1, 7.7 and 7.7 s at a 2 s poll; 9.52, 9.82 and 9.82 s at a 0.3 s poll | 2026-12-10, v0.4.5 release notes |
+| The MQTT silent-upstream probe on a Heltec V4 Repeater (a build of the change, before v0.4.11), against a broker that does not grant the probe topic | in 23 minutes, 4 probe publishes refused; the probe never armed; no reconnect | 2026-12-11, v0.4.11 release notes |
+| v0.4.11 on a Heltec V3 Companion and a Heltec V4 Repeater | both report `v1.19.0-mecon.0.4.11`; the Repeater back on its broker 81 s after boot | 2026-12-11, v0.4.11 release notes |
+| v0.4.12 on a Heltec V3 Companion and a Heltec V4 Repeater | both report `v1.19.0-mecon.0.4.12`; the Repeater back on its broker within a minute | 2026-12-11, v0.4.12 release notes |
+
+Not run on a board for these releases: a signed update onto any of them; the Wi-Fi stack restart, reboot net and reboot-loop back-off; an armed silent-upstream probe; the compact report's `connectivity` field; `net.restart`, `device.reboot` over LoRa and `rf.request` on a Repeater; the loader in a release build; an image sent over LoRa into the Wio Tracker L1 stage.
+
 ## Not yet verified on hardware
 
 The rows above prove a Repeater transmits one packet a manager asks for, and its bounds. They do not prove a manager's coordinated send across several gateways (a user's Companion first, then Repeater Gateways chosen by what they observed): that is a manager feature, not yet run end to end.
@@ -293,5 +310,6 @@ The rows above prove a Repeater transmits one packet a manager asks for, and its
 - `ble.bonds`, the `bonds` scope of `device.reset`, `ble.pin.get` and `identity.key.export` (in v0.3.1; verified only in the simulator).
 - The `rf` reply and the `job` event waiting for room on a full queue (no reply completed while a queue was full). *(Corrected 2026-11-18: `packet.transmit` sent from a real Backend was listed here; it was proven on 2026-11-15, when a Backend-built direct message sent through a Heltec V4 Repeater reached a SenseCAP T1000-E Companion's inbox.)* In v0.3.7 and with no hardware row: `lora.trace`, zero-hop-first requests, and `gps.setloc` refusing without a fix.
 - A signed operation on an nRF52 board running the 8 KB signing worker (since v0.4.0): AVAILABILITY lists it as not run, and the v0.4.0 board check above does not record whether the answers it read carried a device signature.
-- A signed update to v0.4.0 on any board, and a signed update over LoRa between two boards.
+- A signed update onto any v0.4 release on any board, and a signed update over LoRa between two boards.
+- The recovery paths: the Wi-Fi stack restart and reboot net after an access point restart, the reboot-loop back-off, an armed silent-upstream probe failing over, `net.restart`, `device.reboot` over LoRa, and a Repeater relaying `rf.request`.
 - Any board not listed above.

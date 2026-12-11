@@ -25,13 +25,13 @@ From [v0.2.0](https://github.com/hoejriis/mecon-firmware/releases/tag/v0.2.0), a
 | Board | Delivery | If the new image fails |
 |---|---|---|
 | Heltec V3, V4 | pushed over USB or BLE (a manager on MQTT offers it and a bridge pushes it), or downloaded by the device over IP | The image boots on trial. It is reverted unless confirmed in time, and at once after a crash, watchdog or brownout reset. From v0.3.21 an ESP32 dual-slot build can also take a signed offer over LoRa, point to point, as the target; that path has not run between two boards ([availability](AVAILABILITY.md)) |
-| T1000-E, Wio Tracker L1 | a signed offer, then the bootloader's serial DFU over USB (USB only, by design decision) | There is no previous image to return to. The device reports its version. A failed image is replaced over USB. A board left in its bootloader by an update cut after data writing began is recovered from the release's `.uf2` (from v0.3.22; [steps](VERSIONING_AND_RELEASES.md#recovering-an-nrf52-board-from-the-bootloaders-uf2-drive)) |
+| T1000-E, Wio Tracker L1 | a signed offer, then the bootloader's serial DFU over USB (by design decision). The Wio Tracker L1 Repeater and Room server also take a pushed or LoRa image into their stage (since v0.4.2) | With the bootloader's DFU there is no previous image to return to. On the Wio Tracker L1 Repeater and Room server, a loader applies a staged image and reverts it at its deadline or after 3 unconfirmed boots (since v0.4.3). The device reports its version. A failed image is replaced over USB. A board left in its bootloader by an update cut after data writing began is recovered from the release's `.uf2` (from v0.3.22; [steps](VERSIONING_AND_RELEASES.md#recovering-an-nrf52-board-from-the-bootloaders-uf2-drive)) |
 
 Stock MeshCore's unsigned Wi-Fi updater (`start ota`) is refused in these builds.
 
-**Battery guard and updates.** On a Heltec V3 or V4 Companion or Repeater with the opt-in battery guard on, an offer is refused `battery-low` while the battery level is not `ok` (since v0.4.0), because a sleep would cut the transfer or the new image's trial. On the nRF52 boards the guard only reports the level: it never sleeps and never refuses an offer ([signed updates](contract/UPDATES.md)).
+**Battery guard and updates.** On a Companion or Repeater with the opt-in battery guard on, an offer is refused `battery-low` while the battery level is not `ok` (Heltec V3 and V4 since v0.4.0, Wio Tracker L1 and T1000-E since v0.4.1), because a sleep would cut the transfer or the new image's trial ([signed updates](contract/UPDATES.md)).
 
-**Installing for the first time.** A device that has never run this firmware, or does not run v0.3.0 or later, is flashed over a cable once: [install from a signed release](GETTING_STARTED.md#3-install-from-a-signed-release). No board has yet taken v0.4.0 by a signed update.
+**Installing for the first time.** A device that has never run this firmware, or does not run v0.3.0 or later, is flashed over a cable once: [install from a signed release](GETTING_STARTED.md#3-install-from-a-signed-release). No board has yet taken a v0.4 release by a signed update.
 
 ### What signatures do not protect
 

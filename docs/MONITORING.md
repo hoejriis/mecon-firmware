@@ -40,7 +40,7 @@ The device then sends a snapshot every `period_s` until `lifetime_s` runs out, s
 | `logs` | audit log entries | an event per entry, at most 5 per second |
 | `inventory` | contacts and channels on a Companion; counts only on a Repeater or Room server | 3600 s / 300 s |
 | `screen` | a snapshot of the device screen | 60 s / 5 s |
-| `rf` | Companion only: the replies the managed devices send to this Companion's `rf.request`, and their compact reports | an event per reply |
+| `rf` | Companion, and the Repeater since v0.4.12: the replies the managed devices send to this device's `rf.request`; on a Companion also their compact reports | an event per reply |
 
 `observations` and the Companion's native message queue are different records: the stream reports each received frame as heard, the queue holds what the Companion accepted for itself, and coverage is something a consumer computes, not a stream ([received messages, packet observations and coverage](INTEGRATION.md#received-messages-packet-observations-and-coverage)).
 
