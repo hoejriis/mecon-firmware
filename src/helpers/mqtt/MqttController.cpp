@@ -66,8 +66,10 @@ void MqttController::begin(MqttProfiles* profiles, MqttNet* net, const uint8_t* 
     snprintf(_topic, sizeof(_topic), "mecon/%s/status", _device_id);
     snprintf(_iface_req, sizeof(_iface_req), "mecon/%s/req", _device_id);
     snprintf(_iface_resp, sizeof(_iface_resp), "mecon/%s/resp", _device_id);
+    snprintf(_probe_topic, sizeof(_probe_topic), "mecon/%s/probe", _device_id);
   } else {
     snprintf(_topic, sizeof(_topic), "mecon/%s/status", node_id);
+    snprintf(_probe_topic, sizeof(_probe_topic), "mecon/%s/probe", node_id);
   }
   Cli::Mqtt::requestTopic(_req_topic, sizeof(_req_topic), node_id);
   Cli::Mqtt::responseTopic(_resp_topic, sizeof(_resp_topic), node_id);
@@ -294,6 +296,10 @@ void MqttController::takeResult() {
   _sessions++;
   if (_cli_fn) _psc.subscribe(_req_topic);
   if (_iface_fn) _psc.subscribe(_iface_req);
+  // The silent-upstream probe (#804). A broker that does not grant the topic answers no probe, so the watchdog never
+  // arms there (MqttCore::onProbeEcho).
+  _probe_nonce[0] = 0;
+  _psc.subscribe(_probe_topic);
   if (_cli_fn || _iface_fn) {
     // The status waits for the window onMessage() ignores requests in, so a client that sees "online" can send at once.
     _cli_open_at = millis() + CLI_SETTLE_MS;
@@ -369,7 +375,13 @@ bool MqttController::publishIfaceEvent(const char* stream, const char* payload, 
 }
 
 void MqttController::onMessage(const char* topic, const uint8_t* payload, unsigned len) {
-  if (_core.state() != MqttState::Connected || (int32_t)(millis() - _cli_open_at) < 0) return;
+  if (_core.state() != MqttState::Connected) return;
+  if (strcmp(topic, _probe_topic) == 0) {
+    // Only the latest nonce counts: an old or foreign one proves nothing about this probe.
+    if (_probe_nonce[0] && len == 16 && memcmp(payload, _probe_nonce, 16) == 0) _core.onProbeEcho();
+    return;
+  }
+  if ((int32_t)(millis() - _cli_open_at) < 0) return;
   if (_iface_fn && strcmp(topic, _iface_req) == 0) { onIfaceMessage(payload, len); return; }
   if (!_cli_fn || strcmp(topic, _req_topic) != 0) return;
   char out[440];
@@ -429,6 +441,7 @@ void MqttController::loop() {
 
   // While a cancelled job is still winding down, nothing new starts: its transport is not free yet.
   if (_job_active && _job_cancel) return;
+  _core.setProbeHold(_hold_fn && _hold_fn(_hold_user));
   MqttAction a = _core.poll(now);
   switch (a.kind) {
     case MqttAction::Browse:
@@ -440,9 +453,23 @@ void MqttController::loop() {
     case MqttAction::Disconnect:
       closeSession();   // with an attempt in flight this cancels it
       break;
+    case MqttAction::Probe:
+      publishProbe();
+      break;
     default:
       break;
   }
+}
+
+// One probe: a fresh 8-byte nonce as 16 hex digits, QoS 0, not retained, on the device's own probe topic (#804).
+void MqttController::publishProbe() {
+  uint8_t r[8];
+  CryptoRNG rng;
+  rng.random(r, sizeof(r));
+  static const char hex_digits[] = "0123456789abcdef";
+  for (int i = 0; i < 8; i++) { _probe_nonce[2 * i] = hex_digits[r[i] >> 4]; _probe_nonce[2 * i + 1] = hex_digits[r[i] & 15]; }
+  _probe_nonce[16] = 0;
+  pub(_probe_topic, (const uint8_t*)_probe_nonce, 16, false);
 }
 
 void MqttController::snapshot(Snapshot* out) {

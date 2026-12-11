@@ -81,6 +81,8 @@ bool begin(Mesh& mesh, Prefs& p, Board& board, Iface::ConsoleIface& iface, uint3
     mqttController().setClockKnown(clock_known);
     mqttController().setCliHandler(&runCli<Mesh>, &mesh);
     mqttController().setIfaceHandler(&runIface, &iface, iface.deviceIdHex());
+    // No silent-upstream probe while an update transfers an image over this link (#804, #796).
+    mqttController().setProbeHold([](void* u) { return static_cast<Iface::ConsoleIface*>(u)->updates().transferBusy(); }, &iface);
     iface.setRolesListener([](const uint8_t* t, uint8_t n, void*) { mqttController().setBrokerTiers(t, n); }, nullptr);
     iface.setMqttEvents(
         [](const char* stream, const char* payload, size_t len) { return mqttController().publishIfaceEvent(stream, payload, len); },

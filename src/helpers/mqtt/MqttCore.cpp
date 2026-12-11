@@ -39,6 +39,7 @@ const char* MqttCore::failName(MqttFail f) {
     case MqttFail::Plain: return "plain";
     case MqttFail::Ws: return "ws";
     case MqttFail::Address: return "address";
+    case MqttFail::Silent: return "silent";
   }
   return "?";
 }
@@ -253,6 +254,25 @@ MqttAction MqttCore::poll(uint32_t now) {
       a.kind = MqttAction::Disconnect;
       return a;
     }
+    if (_t.probe_period_ms > 0 && _t.probe_misses > 0) {
+      if (_probe_hold) {
+        _probe_out = false;
+        _next_probe = now + _t.probe_period_ms;
+      } else if (reached(now, _next_probe)) {
+        if (_probe_out && _probe_armed && ++_probe_missed >= _t.probe_misses) {
+          // The session is up but nothing comes back through it (#804): fail over like a failed connect.
+          failCurrent(now, MqttFail::Silent, false);
+          _state = MqttState::Idle;
+          _cur = _cur_cand = NONE;
+          a.kind = MqttAction::Disconnect;
+          return a;
+        }
+        _probe_out = true;
+        _next_probe = now + _t.probe_period_ms;
+        a.kind = MqttAction::Probe;
+        return a;
+      }
+    }
     if (!_browsing && reached(now, _next_browse) && browseWanted(now)) {
       startBrowse(now);
       a.kind = MqttAction::Browse;
@@ -376,6 +396,18 @@ void MqttCore::onConnected(uint32_t now, bool verified) {
   p.fails = 0;
   if (_cur_cand != NONE && _c[_cur_cand].used) { _c[_cur_cand].fails = 0; _c[_cur_cand].cooling = false; }
   _connect_count++;
+  // A new session proves nothing yet: the first probe goes out one period in, and the watchdog arms on its echo.
+  _probe_armed = false;
+  _probe_out = false;
+  _probe_missed = 0;
+  _next_probe = now + _t.probe_period_ms;
+}
+
+void MqttCore::onProbeEcho() {
+  if (_state != MqttState::Connected || !_probe_out) return;
+  _probe_out = false;
+  _probe_armed = true;
+  _probe_missed = 0;
 }
 
 // A failure of the profile, or of the candidate it was reached through.

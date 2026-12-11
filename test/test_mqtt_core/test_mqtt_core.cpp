@@ -21,7 +21,8 @@ struct Rig {
   uint32_t now;
   std::vector<uint8_t> connects;      // profile of every Connect action, in order
   std::vector<uint32_t> cand_addrs;   // address of the candidate of every Connect to a discovery profile
-  int browses = 0, disconnects = 0;
+  int browses = 0, disconnects = 0, probes = 0;
+  bool echo = true;   // the broker returns every probe (#804)
   std::vector<Resp> responders;
   std::function<MqttFail(uint8_t, uint32_t)> outcome = [](uint8_t, uint32_t) { return MqttFail::None; };
   bool browse_running = false; uint32_t browse_end = 0;
@@ -56,6 +57,7 @@ struct Rig {
         break;
       }
       case MqttAction::Disconnect: disconnects++; break;
+      case MqttAction::Probe: probes++; if (echo) core.onProbeEcho(); break;
       default: break;
     }
   }
@@ -855,3 +857,140 @@ int main(int argc, char** argv) {
   ::testing::InitGoogleTest(&argc, argv);
   return RUN_ALL_TESTS();
 }
+
+// ------------------------------------------------------------------ silent-upstream probe (#804)
+
+namespace {
+const uint32_t MIN = 60000;
+// Two static brokers, 0 the better one; connected to 0.
+void twoBrokers(Rig& r) {
+  r.stat(0, "a.example", 9);
+  r.stat(1, "b.example", 1);
+  r.start();
+  r.runUntilConnected();
+  ASSERT_EQ(0, r.cur());
+}
+}  // namespace
+
+TEST(MqttCoreProbe, AnArmedSessionThatStopsEchoingIsSilentAfterThreeMissesAndFailsOver) {
+  Rig r;
+  twoBrokers(r);
+  r.run(5 * MIN + 200);                  // the first probe, one period in, comes back: armed
+  EXPECT_EQ(1, r.probes);
+  EXPECT_TRUE(r.core.probeArmed());
+  r.echo = false;                        // from now on the broker drops the board's traffic
+  // A probe is missed when its period ends unanswered: the probes of 10 and 15 min are missed at 15 and 20 min.
+  r.run(19 * MIN);
+  EXPECT_EQ(0, r.disconnects);
+  EXPECT_EQ(2, r.core.probeMissed());
+  r.run(MIN + 200);                      // the probe of 20 min is missed at 25 min: the third, silent
+  EXPECT_EQ(1, r.disconnects);
+  EXPECT_EQ(MqttFail::Silent, r.core.lastFail(0));
+  r.runUntilConnected();
+  EXPECT_EQ(1, r.cur());                 // failed over to the next broker
+}
+
+TEST(MqttCoreProbe, AHealthyIdleSessionNeverTripsInADay) {
+  Rig r;
+  twoBrokers(r);
+  r.run(24 * 60 * MIN);
+  EXPECT_EQ(0, r.disconnects);
+  EXPECT_EQ(0, r.cur());
+  EXPECT_EQ(288, r.probes);              // one every 5 minutes
+}
+
+TEST(MqttCoreProbe, ABrokerThatNeverEchoesNeverArmsTheWatchdog) {
+  Rig r;
+  r.echo = false;                        // the topic is not granted: no probe ever comes back
+  twoBrokers(r);
+  r.run(24 * 60 * MIN);
+  EXPECT_EQ(0, r.disconnects);
+  EXPECT_FALSE(r.core.probeArmed());
+  EXPECT_EQ(0, r.core.probeMissed());
+}
+
+TEST(MqttCoreProbe, AnAnsweredProbeResetsTheMisses) {
+  Rig r;
+  twoBrokers(r);
+  r.run(5 * MIN + 200);
+  r.echo = false;
+  r.run(15 * MIN);                       // the probes of 10 and 15 min missed
+  EXPECT_EQ(2, r.core.probeMissed());
+  r.core.onProbeEcho();                  // the probe of 20 min comes back
+  EXPECT_EQ(0, r.core.probeMissed());
+  r.run(15 * MIN);                       // two misses again: still under three
+  EXPECT_EQ(2, r.core.probeMissed());
+  EXPECT_EQ(0, r.disconnects);
+}
+
+TEST(MqttCoreProbe, ANewSessionStartsDisarmed) {
+  Rig r;
+  r.stat(0, "a.example", 9);
+  r.start();
+  r.runUntilConnected();
+  r.run(5 * MIN + 200);
+  ASSERT_TRUE(r.core.probeArmed());
+  r.core.onSessionLost(r.now, MqttFail::Dropped);
+  r.echo = false;
+  r.runUntilConnected();
+  EXPECT_FALSE(r.core.probeArmed());
+  r.run(60 * MIN);                       // nothing comes back on the new session: never armed, never silent
+  EXPECT_EQ(MqttFail::None, r.core.lastFail(0));
+  EXPECT_EQ(MqttState::Connected, r.core.state());
+}
+
+TEST(MqttCoreProbe, NoProbeAndNoMissWhileAnUpdateHoldsTheLink) {
+  Rig r;
+  twoBrokers(r);
+  r.run(5 * MIN + 200);
+  ASSERT_TRUE(r.core.probeArmed());
+  r.echo = false;
+  const int before = r.probes;
+  r.core.setProbeHold(true);
+  r.run(60 * MIN);
+  EXPECT_EQ(before, r.probes);
+  EXPECT_EQ(0, r.disconnects);
+  r.core.setProbeHold(false);
+  r.run(19 * MIN);                       // first probe 5 min after the hold, then misses at 10, 15: not yet
+  EXPECT_EQ(0, r.disconnects);
+  r.run(2 * MIN);                        // the third miss, 20 min after the hold
+  EXPECT_EQ(1, r.disconnects);
+}
+
+TEST(MqttCoreProbe, NoProbeInTheFirstPeriodOfASession) {
+  Rig r;
+  twoBrokers(r);
+  r.run(5 * MIN - 200);
+  EXPECT_EQ(0, r.probes);
+}
+
+TEST(MqttCoreProbe, APeriodOrMissCountOfZeroTurnsItOff) {
+  for (int which = 0; which < 2; which++) {
+    Rig r;
+    if (which == 0) r.t.probe_period_ms = 0; else r.t.probe_misses = 0;
+    twoBrokers(r);
+    r.run(60 * MIN);
+    EXPECT_EQ(0, r.probes) << which;
+  }
+}
+
+TEST(MqttCoreProbe, ASilentProfileCoolsDownLikeAFailedConnectNotLikeAGoodDrop) {
+  Rig r;
+  r.stat(0, "a.example", 9);
+  r.start();
+  r.runUntilConnected();
+  r.run(5 * MIN + 200);
+  r.echo = false;
+  r.run(20 * MIN);
+  ASSERT_EQ(MqttFail::Silent, r.core.lastFail(0));
+  const size_t n = r.connects.size();
+  r.run(r.t.drop_retry_ms + 1000);       // a good dropped session would be retried by now
+  EXPECT_EQ(n, r.connects.size());
+  r.run(r.t.fail_cooldown_ms);           // the failed-connect cool-down has passed
+  EXPECT_EQ(n + 1, r.connects.size());
+}
+
+TEST(MqttCoreProbe, TheFailureIsNamedSilent) {
+  EXPECT_STREQ("silent", MqttCore::failName(MqttFail::Silent));
+}
+

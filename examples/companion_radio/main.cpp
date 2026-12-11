@@ -450,6 +450,8 @@ void setup() {
       mqttController().setCliHandler(&mqttCliRun, &the_mesh);   // the command line over MQTT (docs/CLI.md)
 #ifdef ENABLE_MECON_IFACE
       mqttController().setIfaceHandler(&mqttIfaceRun, &the_mesh, the_mesh.iface().deviceIdHex());   // DEVICE_INTERFACE.md
+      // No silent-upstream probe while an update transfers an image over this link (#804, #796).
+      mqttController().setProbeHold([](void*) { return the_mesh.iface().updates().transferBusy(); }, nullptr);
       // The Deployment's broker roles order the brokers (#218); pushed now and whenever the record changes.
       the_mesh.iface().setRolesListener([](const uint8_t* t, uint8_t n, void*) { mqttController().setBrokerTiers(t, n); }, nullptr);
       the_mesh.iface().setMqttEvents(
