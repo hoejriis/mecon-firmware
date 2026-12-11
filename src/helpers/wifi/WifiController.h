@@ -46,6 +46,7 @@ private:
   WifiCore _core;
   WifiProfiles* _profiles = nullptr;
   bool _started = false;
+  bool _reboot_noted = false;             // this boot's reboot is counted (RebootLoop.h)
   bool _scanning = false;                 // a scan is running in the radio
   uint32_t _scan_t0 = 0;                  // when it was started
   uint32_t _scan_ev_at = 0;               // when loop() first saw its done event (0 = not yet)
