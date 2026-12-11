@@ -77,7 +77,8 @@ public:
   void scanDone(uint32_t now);
   void scanFailed(uint32_t now);                     // the scan could not start, was aborted, or never reported
   void onConnected(uint32_t now);
-  void onDisconnected(uint32_t now, WifiDrop reason);
+  // `ssid`: the network the drop was for, where the platform reports it (ESP32); null or empty when unknown.
+  void onDisconnected(uint32_t now, WifiDrop reason, const char* ssid = nullptr);
 
   // ---- status
   WifiState state() const { return _state; }

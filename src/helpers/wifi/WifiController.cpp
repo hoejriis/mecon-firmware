@@ -48,6 +48,10 @@ struct WifiControllerEvents {
       c._ev_got_ip = true;
     } else if (event == ARDUINO_EVENT_WIFI_STA_DISCONNECTED) {
       c._ev_reason = info.wifi_sta_disconnected.reason;
+      size_t n = info.wifi_sta_disconnected.ssid_len;
+      if (n > sizeof(c._ev_ssid) - 1) n = sizeof(c._ev_ssid) - 1;
+      memcpy(c._ev_ssid, info.wifi_sta_disconnected.ssid, n);
+      c._ev_ssid[n] = 0;
       c._ev_disc = true;
     }
   }
@@ -212,7 +216,7 @@ void WifiController::loop() {
   if (_ev_got_ip) { _ev_got_ip = false; _core.onConnected(now); }
   if (_ev_disc) {
     _ev_disc = false;
-    if (_ev_reason != REASON_ASSOC_LEAVE) _core.onDisconnected(now, dropFromReason(_ev_reason));
+    if (_ev_reason != REASON_ASSOC_LEAVE) _core.onDisconnected(now, dropFromReason(_ev_reason), _ev_ssid);
   }
 #else
   // No Wi-Fi events here: follow the link state.

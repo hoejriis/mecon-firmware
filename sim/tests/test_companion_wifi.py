@@ -202,6 +202,25 @@ def test_editing_the_profile_in_use_applies_without_a_reboot(nodes, env):
     assert "ssid=two" in wait_status(c, "connected")
 
 
+
+def test_a_switch_between_profiles_of_one_network_does_not_count_its_own_leave(nodes, env):
+    # Two profiles name the same network. Switching up leaves it and joins it again, so the leave names the network
+    # being joined, and only its reason tells it from a failure. Counted, it would fail the join inside the settle
+    # time (the join takes 1.5 s) and send the board back to the lower profile.
+    e = env()
+    e.set("one", "right-fake")
+    n, c = usb_node(nodes, "same", e)
+    configure(c, [("one", "wrong-fake", 90), ("one", "right-fake", 10)])
+    c = reboot(n, c)
+    assert wait_status(c, "connected")
+    assert "profile=1" in status(c)
+    mark = len(wifi_events(n))
+    assert "pwd" in c.cli("set wifi.profile 0 pwd right-fake")
+    assert wait_event(n, "up", "one", after=mark)
+    time.sleep(2)   # 40 s of node time: no second attempt
+    assert len(joins(n, "one", mark)) == 1, wifi_events(n)[mark:]
+    assert "profile=0" in status(c), status(c)
+
 # ------------------------------------------------------------------ persistence
 
 def _profiles_listing(c):

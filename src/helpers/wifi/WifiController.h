@@ -61,6 +61,7 @@ private:
   volatile bool _ev_got_ip = false;       // set from the Wi-Fi task, consumed in loop()
   volatile bool _ev_disc = false;
   volatile uint8_t _ev_reason = 0;
+  char _ev_ssid[33] = {0};   // the network the last drop event was for
   void doConnect(uint8_t profile);
   void restartStack();   // the Wi-Fi stack off and on again, for a join that keeps timing out (#787)
   void scanStart(uint32_t now);           // start a scan, or report it failed to the core

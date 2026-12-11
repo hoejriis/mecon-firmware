@@ -323,7 +323,11 @@ void WifiCore::onConnected(uint32_t now) {
   _p[_cur].auth_fails = 0;
 }
 
-void WifiCore::onDisconnected(uint32_t now, WifiDrop reason) {
+void WifiCore::onDisconnected(uint32_t now, WifiDrop reason, const char* ssid) {
+  // A drop for another network belongs to an attempt this one superseded: the driver can report a failed join after
+  // the next profile's join has started, and charging it there cooled down a good profile with a right password
+  // (#817: 2 min 20 s in backoff on a V3 with that network in view).
+  if (ssid && ssid[0] && _cur != NONE && strcmp(ssid, _profiles->ssid(_cur)) != 0) return;
   if (_state == WifiState::Connecting) {
     // Counted by poll() once join_drop_settle_ms has passed with no link. On ESP-IDF 5 a join can be preceded by a
     // drop event from an attempt the driver started itself (reason 203, ASSOC_FAIL) while the link comes up 100 ms
