@@ -1,0 +1,20 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/hoejriis/mecon-firmware/docs/contract/schema/net.restart.result.json",
+  "title": "Result of net.restart",
+  "description": "The links whose restart was scheduled, 2 s after this answer: true when scheduled, false when the link is built but not running. A link the build lacks is refused (invalid, unsupported) when asked for by name.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "wifi",
+    "mqtt"
+  ],
+  "properties": {
+    "wifi": {
+      "type": "boolean"
+    },
+    "mqtt": {
+      "type": "boolean"
+    }
+  }
+}

@@ -59,13 +59,25 @@ bool authAll(void*, const OpEntry&, const Request&) { return true; }
 
 Status opAnchor(OpContext& c);
 Status opClear(OpContext& c);
-const OpEntry OPS[] = {{"mqtt.profile.anchor", opAnchor, PRIV_WRITE, true}, {"net.profile.clear", opClear, PRIV_WRITE, true}};
+Status opRestart(OpContext& c);
+const OpEntry OPS[] = {{"mqtt.profile.anchor", opAnchor, PRIV_WRITE, true}, {"net.profile.clear", opClear, PRIV_WRITE, true},
+                       {"net.restart", opRestart, PRIV_REBOOT, true}};
+
+// net.restart's links (#800): which were asked for, with what delay, and whether each is running.
+struct Links {
+  bool wifi_built = true, mqtt_built = true, wifi_up = true, mqtt_up = true;
+  int wifi_calls = 0, mqtt_calls = 0;
+  uint32_t wifi_ms = 0, mqtt_ms = 0;
+};
+Links g_links;
+bool restartWifi(uint32_t ms) { g_links.wifi_calls++; g_links.wifi_ms = ms; return g_links.wifi_up; }
+bool restartMqtt(uint32_t ms) { g_links.mqtt_calls++; g_links.mqtt_ms = ms; return g_links.mqtt_up; }
 
 struct Rig {
   MqttProfiles profiles;
   bool cable = false;
   uint8_t in_use = NET_NONE;
-  Dispatcher d{OPS, 2, authAll, nullptr, this};
+  Dispatcher d{OPS, 3, authAll, nullptr, this};
   ResultCache cache;
   int n = 0;
   Rig() { g_mock_millis = 1000; }
@@ -116,9 +128,76 @@ Status opClear(OpContext& c) {
   return opNetProfileClear(c, h);
 }
 
+Status opRestart(OpContext& c) {
+  Rig* r = static_cast<Rig*>(c.user);
+  NetProfileHost h{runCli, r, r->cable, 0, MqttProfiles::COUNT, NET_NONE, r->in_use};
+  h.restart_wifi = g_links.wifi_built ? restartWifi : nullptr;
+  h.restart_mqtt = g_links.mqtt_built ? restartMqtt : nullptr;
+  return opNetRestart(c, h);
+}
+
 bool has(const std::string& s, const std::string& part) { return s.find(part) != std::string::npos; }
 
+std::string restart(Rig& r, const std::string& args) { return r.call(args, "net.restart"); }
+
 }  // namespace
+
+// ---- net.restart (#800)
+
+TEST(NetRestart, ByDefaultBothLinksRestartAfterTheAnswerHasLeft) {
+  g_links = Links();
+  Rig r;
+  std::string a = restart(r, "{}");
+  EXPECT_TRUE(has(a, "\"status\":\"ok\"") && has(a, "\"wifi\":true") && has(a, "\"mqtt\":true")) << a;
+  EXPECT_EQ(1, g_links.wifi_calls);
+  EXPECT_EQ(1, g_links.mqtt_calls);
+  EXPECT_EQ(NET_RESTART_DELAY_MS, g_links.mqtt_ms) << "the answer goes out on the session first";
+  EXPECT_GT(g_links.wifi_ms, g_links.mqtt_ms) << "the session closes cleanly before its link goes";
+  EXPECT_EQ(2000u, NET_RESTART_DELAY_MS);
+}
+
+TEST(NetRestart, OneLinkAlone) {
+  g_links = Links();
+  Rig r;
+  std::string a = restart(r, "{\"link\":\"mqtt\"}");
+  EXPECT_TRUE(has(a, "\"wifi\":false") && has(a, "\"mqtt\":true")) << a;
+  EXPECT_EQ(0, g_links.wifi_calls);
+  g_links = Links();
+  a = restart(r, "{\"link\":\"wifi\"}");
+  EXPECT_TRUE(has(a, "\"wifi\":true") && has(a, "\"mqtt\":false")) << a;
+  EXPECT_EQ(0, g_links.mqtt_calls);
+  EXPECT_EQ(NET_RESTART_DELAY_MS, g_links.wifi_ms) << "alone, Wi-Fi waits only for the answer";
+}
+
+TEST(NetRestart, ALinkThatIsNotRunningAnswersFalse) {
+  g_links = Links();
+  g_links.mqtt_up = false;
+  Rig r;
+  std::string a = restart(r, "{}");
+  EXPECT_TRUE(has(a, "\"status\":\"ok\"") && has(a, "\"wifi\":true") && has(a, "\"mqtt\":false")) << a;
+  EXPECT_EQ(NET_RESTART_DELAY_MS, g_links.wifi_ms) << "no session to close first";
+}
+
+TEST(NetRestart, ALinkTheBuildLacksIsUnsupported) {
+  g_links = Links();
+  g_links.mqtt_built = false;
+  Rig r;
+  std::string a = restart(r, "{\"link\":\"mqtt\"}");
+  EXPECT_TRUE(has(a, "\"status\":\"invalid\"") && has(a, "unsupported")) << a;
+  a = restart(r, "{}");
+  EXPECT_TRUE(has(a, "\"wifi\":true") && has(a, "\"mqtt\":false")) << "all is what the build has: " << a;
+  g_links.wifi_built = false;
+  a = restart(r, "{}");
+  EXPECT_TRUE(has(a, "\"status\":\"invalid\"") && has(a, "unsupported")) << a;
+}
+
+TEST(NetRestart, AnUnknownLinkIsInvalidAndRestartsNothing) {
+  g_links = Links();
+  Rig r;
+  std::string a = restart(r, "{\"link\":\"lora\"}");
+  EXPECT_TRUE(has(a, "\"status\":\"invalid\"") && has(a, "bad-link")) << a;
+  EXPECT_EQ(0, g_links.wifi_calls + g_links.mqtt_calls);
+}
 
 TEST(AnchorPieces, PiecesInOrderInstallOneCompleteCertificate) {
   Rig r;

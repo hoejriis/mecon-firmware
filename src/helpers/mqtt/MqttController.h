@@ -39,6 +39,9 @@ public:
   void loop();                                              // call from the main loop
   void profileChanged(uint8_t index, bool credentials);     // a profile was edited; applied at once, no reboot
   void setEnabled(bool enabled);
+  // net.restart (#800): `delay_ms` from now, close the session cleanly (no last will) and start the controller afresh
+  // (cooldowns and back-off forgotten). The delay lets an answer leave on the session first. False: not started or disabled.
+  bool requestRestart(uint32_t delay_ms);
   bool started() const { return _started; }
   // The command line over MQTT: `fn` runs a request for the role (it is given the context built from the session).
   // Without a handler nothing is subscribed.
@@ -101,6 +104,8 @@ private:
   PubSubClient _psc;
   bool _started = false;
   bool _enabled = false;
+  bool _restart_due = false;   // requestRestart(): a restart is owed at _restart_at
+  uint32_t _restart_at = 0;
   bool _open = false;                // a transport is open and PubSubClient points at it
   // Every publish goes through pub(), which times it: a TLS write that cannot progress holds the main loop, keepalive
   // pings included, for up to the socket's timeout (#447).

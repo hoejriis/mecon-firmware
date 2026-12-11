@@ -340,7 +340,8 @@ inline bool loraOpAllowed(const char* op) {
   static const char* const OPS[] = {"hello", "status.get", "config.schema", "config.get", "config.apply", "deployment.get",
                                     "job.get", "job.list", "job.ack", "job.cancel", "job.confirm", "posture.set", "device.reboot", "report.now",
                                     "standing.put", "standing.list", "standing.remove", "region.list", "region.put",
-                                    "region.remove", "region.flood", "region.home", "region.default", "report.list", "report.ack"};
+                                    "region.remove", "region.flood", "region.home", "region.default", "report.list", "report.ack",
+                                    "net.restart"};
   for (const char* o : OPS) if (strcmp(o, op) == 0) return true;
 #if defined(UPD_LORA)
   static const char* const UPD[] = {"update.manifest", "update.manifest.part", "update.offer", "update.status"
@@ -359,7 +360,7 @@ inline bool loraChannelOpAllowed(const char* op) {
   // change and its job. device.reboot answers nothing at all; over LoRa it reboots 60 s after its answer, as posture.set does.
   static const char* const OPS[] = {"config.apply", "job.get", "job.ack", "job.cancel", "job.confirm", "posture.set", "report.now",
                                     "region.put", "region.remove", "region.flood", "region.home", "region.default",
-                                    "device.reboot"};
+                                    "device.reboot", "net.restart"};
   for (const char* o : OPS) if (strcmp(o, op) == 0) return true;
   return false;
 }

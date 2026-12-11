@@ -88,6 +88,13 @@ void WifiController::begin(WifiProfiles* profiles, const WifiTiming& timing) {
   _core.begin(millis());
 }
 
+bool WifiController::requestRestart(uint32_t delay_ms) {
+  if (!_started) return false;
+  _restart_at = millis() + delay_ms;
+  _restart_due = true;
+  return true;
+}
+
 void WifiController::profileChanged(uint8_t index, bool credentials) {
   if (_started) _core.profileChanged(millis(), index, credentials);
 }
@@ -216,6 +223,16 @@ void WifiController::loop() {
   else if (_core.state() == WifiState::Connecting && st == WL_CONNECT_FAILED) _core.onDisconnected(now, WifiDrop::AuthFailed);
 #endif
 
+  if (_restart_due && (int32_t)(now - _restart_at) >= 0) {   // net.restart (#800)
+    _restart_due = false;
+    WIFICTL_LOG("restart asked for: the Wi-Fi stack off and on, the controller afresh");
+    if (_scanning) scanAbort();
+    _scanning = false;
+    _scan_armed = false;
+    restartStack();
+    _core.begin(now);
+    return;
+  }
   if (_scanning) scanPoll(now);
 
   WifiAction a = _core.poll(now);
