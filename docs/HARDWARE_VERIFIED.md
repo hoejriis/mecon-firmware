@@ -275,7 +275,7 @@ These rows are from v0.4.0's release notes and the release-day board record. The
 
 Not run on a board for this release: a signed update to v0.4.0 from an earlier release; a file system damaged by a real cut write (the check drove the assert path); the protective sleep's trial boot, brownout boot and resume by voltage, and its busy gate (simulator only, or not run); current, wake time and rail state in sleep; and the Wio-E5 mini Companion, which has no release build.
 
-## v0.4.1 to v0.4.12 releases
+## v0.4.1 to v0.4.13 releases
 
 From these releases' notes. Each image was written over the cable, after the board's MAC or USB serial was checked and, on an ESP32, its boot slot read. None was installed by a signed update.
 
@@ -291,7 +291,8 @@ From these releases' notes. Each image was written over the cable, after the boa
 | v0.4.12 on a Heltec V3 Companion and a Heltec V4 Repeater | both report `v1.19.0-mecon.0.4.12`; the Repeater back on its broker within a minute | 2026-12-11, v0.4.12 release notes |
 | v0.4.12 Wi-Fi back-off on a Heltec V3 Companion, every profile set to an absent network | waits of 5, 10, 20, 40, 80, 160 and 300 s, then 300 s again; a profile restored 152 s into a 300 s wait joined 2 s later, with no reboot | 2026-12-11, bench run, `connectivity` stream |
 | v0.4.12 on a Heltec V3 Companion: a profile set to an absent network with a 30 s confirmation, never confirmed | the second profile joined in 3 s; the change reverted at 31 s and the first profile rejoined the same second | 2026-12-11, bench run, `connectivity` stream |
-| v0.4.12 on a Heltec V3 Companion: the joined profile's password made wrong by config, two networks in view | 4 of 5 runs joined the second profile 8 to 9 s after the edit. In 1 run the second profile was charged with the first one's failure and the board backed off for 2 min 20 s; v0.4.13 ignores a report naming another network, not yet run on a board | 2026-12-11, bench run, `connectivity` stream |
+| v0.4.12 on a Heltec V3 Companion: the joined profile's password made wrong by config, two networks in view | 4 of 5 runs joined the second profile 8 to 9 s after the edit. In 1 run the second profile was charged with the first one's failure and the board backed off for 2 min 20 s | 2026-12-11, bench run, `connectivity` stream |
+| v0.4.13 on a Heltec V3 Companion: the same check, 10 runs | 10 of 10 without the second profile charged: 9 joined it 7 to 10 s after the edit; in 1 the scan missed the second network, and it joined after one 5 s backoff, at 15 s | 2026-12-11, v0.4.13 release notes |
 
 Not run on a board for these releases: a signed update onto any of them; the Wi-Fi stack restart, reboot net and reboot-loop back-off; an armed silent-upstream probe; the compact report's `connectivity` field; `net.restart`, `device.reboot` over LoRa and `rf.request` on a Repeater; the loader in a release build; an image sent over LoRa into the Wio Tracker L1 stage.
 
