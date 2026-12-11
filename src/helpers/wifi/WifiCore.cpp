@@ -176,6 +176,7 @@ void WifiCore::failProfile(uint32_t now, uint8_t i, WifiFail why) {
 }
 
 WifiAction WifiCore::poll(uint32_t now) {
+  if (_restarts > 0 && _stuck_since != 0 && (uint32_t)(now - _stuck_since) >= _t.reboot_after_ms) _reboot_wanted = true;
   if (_pending.kind != WifiAction::None) {
     WifiAction a = _pending;
     _pending = WifiAction();
@@ -246,7 +247,6 @@ bool WifiCore::noteJoinTimeout(uint32_t now, bool in_view) {
     if (_restarts < 255) _restarts++;
     restart = true;
   }
-  if (_restarts > 0 && (uint32_t)(now - _stuck_since) >= _t.reboot_after_ms) _reboot_wanted = true;
   return restart;
 }
 
@@ -274,7 +274,9 @@ void WifiCore::scanDone(uint32_t now) {
   }
   bool any = false;
   for (uint8_t i = 0; i < WifiProfiles::COUNT; i++) any = any || (_profiles->configured(i) && _p[i].vis);
-  if (!any) clearStuck();   // none of the networks is here: a timeout says nothing about the stack
+  // None of the networks is here: before a restart, a timeout says nothing about the stack. After one, the restarted
+  // stack not seeing the network it failed to join is the fault itself, so only a link ends the count (#787).
+  if (!any && _restarts == 0) clearStuck();
   if (_scan_upgrade) {
     _scan_upgrade = false;
     if (_state != WifiState::Connected) return;

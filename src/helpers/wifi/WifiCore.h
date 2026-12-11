@@ -42,10 +42,12 @@ struct WifiTiming {
   // restarts (#787: after an access point reboot, 2 h of timeouts that one reboot cleared). This many consecutive such
   // timeouts restart the Wi-Fi stack ...
   uint8_t restart_after_timeouts = 3;
-  // ... and if joins still time out with the network in view this long after the first of them, with a restart already
-  // done, the core asks for a reboot (rebootWanted()). A scan that sees no configured network ends the count, so a
-  // device away from its networks never asks.
-  uint32_t reboot_after_ms = 1800000;
+  // ... and if no link has come back this long after the first of them, with a restart already done, the core asks for a
+  // reboot (rebootWanted()). Before a restart, a scan that sees no configured network ends the count, so a device away
+  // from its networks never asks. After one it does not: on 2026-12-11 a restarted stack stopped seeing the network it
+  // had just failed to join, and the count ended where only a reboot would have helped (#787). The clock is checked on
+  // every poll, not only when a join times out, because a stack that no longer sees the network has no joins to time out.
+  uint32_t reboot_after_ms = 600000;
 };
 
 struct WifiAction {
@@ -128,7 +130,7 @@ private:
   uint32_t _backoff_until = 0;
   uint8_t _join_timeouts = 0;       // consecutive join timeouts against a network in view, since the last link or restart
   uint8_t _restarts = 0;            // stack restarts since the last link
-  uint32_t _stuck_since = 0;        // the first such timeout since the last link (0: none)
+  uint32_t _stuck_since = 0;        // the first such timeout since the last link (0: none); after a restart only a link ends it
   bool _reboot_wanted = false;
 
   static bool reached(uint32_t now, uint32_t deadline) { return (int32_t)(now - deadline) >= 0; }
