@@ -337,6 +337,14 @@ TEST(LoraLink, TheUpdateOperationsAreCarriedPointToPointAndNeverOnTheChannel) {
   EXPECT_FALSE(loraOpAllowed("update.cancel"));
 }
 
+// #800: a board whose own network is down is rebooted through a neighbour's radio, without a posture change as a side effect.
+TEST(LoraLink, ARebootIsCarriedPointToPointAndOnTheChannel) {
+  EXPECT_TRUE(loraOpAllowed("device.reboot"));
+  EXPECT_TRUE(loraChannelOpAllowed("device.reboot")) << "it answers nothing a member could not know";
+  EXPECT_FALSE(loraOpAllowed("device.reset")) << "a reset erases: never over the radio";
+  EXPECT_FALSE(loraChannelOpAllowed("device.reset"));
+}
+
 TEST(LoraLink, AReplyPathIsTheFloodReversed) {
   const uint8_t path[] = {1, 2, 3, 4};
   uint8_t out[8];
