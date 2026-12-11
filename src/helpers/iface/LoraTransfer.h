@@ -66,8 +66,10 @@ class LoraTransfer {
   // Opens the transfer. `next` is 0 for a new job, or the persisted value on a resume after a reboot (frames between it
   // and the `next` that was lost are written again: on NOR flash the bytes are identical, so that is harmless). False
   // for a block outside 1..8 or a `next` past the end. A transfer already whole at `next` begins `complete`.
+  // `repeat_seed` is where the answers' repeat counts start: a random value, so the counts sent after a reboot are not
+  // those sent before it (the answers before a reboot are not remembered).
   bool begin(uint32_t job, uint32_t transfer_size, unsigned block, const BulkKeys& keys, uint32_t deadline_ms,
-             uint32_t now_ms, uint32_t next);
+             uint32_t now_ms, uint32_t next, uint32_t repeat_seed = 0);
   // True when the frame was a bulk frame of this transfer with a good tag (written, held, or a repeat), so a caller may take
   // where it came from as the manager's address; false for anything dropped. A datagram's zero padding is taken off first.
   bool onFrame(const uint8_t* f, size_t n, uint32_t now_ms);
@@ -87,7 +89,7 @@ class LoraTransfer {
   bool trySend(uint32_t now_ms);
   bool trySendPrev(uint32_t now_ms);
   struct Sent { uint32_t base, next; uint8_t have; bool valid; };
-  bool sendAnswer(uint32_t base, uint8_t have, Sent& last);
+  bool sendAnswer(uint32_t base, uint8_t have);
   uint8_t haveMask() const;
   bool writeAt(uint32_t index, const uint8_t* d, size_t n);
 
@@ -107,9 +109,12 @@ class LoraTransfer {
   uint32_t prev_base_ = 0;
   bool has_prev_ = false, re_fresh_ = false, re_pending_ = false;
   uint32_t re_rx_ = 0;
-  // The last answer sent for the current block and for the previous one: an answer equal to it is a repeat (ANSWER_REPEAT_LEN).
-  // A block's `next` and `have` only grow, so an answer can only equal the last one sent for its block.
-  Sent last_cur_ = {}, last_prev_ = {};
+  // The last answers sent, any block: an answer equal to one of them is a repeat (ANSWER_REPEAT_LEN). Between pauses a
+  // block's `next` and `have` only grow, but a pause drops the held frames, so after a resume `have` starts again from
+  // what is written and an earlier answer, not only the last, can come round again. Kept across a pause, not a reboot.
+  static const unsigned SENT_KEPT = 16;
+  Sent sent_[SENT_KEPT] = {};
+  unsigned sent_at_ = 0;
   uint32_t repeats_ = 0;
   uint32_t last_rx_ = 0, last_any_ = 0, blocked_since_ = 0, paused_at_ = 0;
   TransferState state_ = TS_FAILED;

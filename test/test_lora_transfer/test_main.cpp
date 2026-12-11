@@ -77,10 +77,11 @@ struct Rig {
     for (uint32_t i = 0; i < sz; i++) image.push_back((uint8_t)(i * 7 + (i >> 8)));
   }
   ~Rig() { delete t; }
-  LoraTransfer& open(unsigned block, uint32_t deadline_in = 3600u * 1000, uint32_t next = 0, uint32_t quiet = 8000) {
+  LoraTransfer& open(unsigned block, uint32_t deadline_in = 3600u * 1000, uint32_t next = 0, uint32_t quiet = 8000,
+                     uint32_t seed = 0) {
     delete t;
     t = new LoraTransfer(fake.sink(), quiet);
-    EXPECT_TRUE(t->begin(JOB, size, block, fake.keys, now + deadline_in, now, next));
+    EXPECT_TRUE(t->begin(JOB, size, block, fake.keys, now + deadline_in, now, next, seed));
     return *t;
   }
   std::vector<uint8_t> frame(uint32_t i, uint32_t job = JOB) {
@@ -515,6 +516,55 @@ TEST(LoraTransfer, AnAnswerSentAgainCarriesARepeatCountSoItIsNeverTheSamePacket)
   EXPECT_NE(0u, r.fake.repeat(6));
   for (const auto& s : seen) EXPECT_NE(s, r.fake.sent[6]);
   EXPECT_NE(r.fake.sent[4], r.fake.sent[6]);
+}
+
+// Issue 742. A pause drops the held frames, so after the resume `have` starts again from what is written: an answer
+// sent before the pause, and not the last one, comes round again. It must carry a count, or it is the earlier packet.
+TEST(LoraTransfer, AnEarlierAnswerThatComesRoundAfterAResumeCarriesACount) {
+  Rig r(SIZE);
+  auto& t = r.open(4, 60000, 0, 1000);
+  r.send(1);   // frame 0 lost: 1 is held, nothing written
+  r.tick(1000);
+  ASSERT_EQ(1u, r.fake.sent.size());
+  EXPECT_EQ(0x02, r.fake.answer(0).have);
+  EXPECT_EQ(0u, r.fake.repeat(0));
+  r.send(2);
+  r.tick(1000);
+  ASSERT_EQ(2u, r.fake.sent.size());
+  EXPECT_EQ(0x06, r.fake.answer(1).have);   // the last answer is no longer the first
+  r.tick(60000);
+  ASSERT_EQ(TS_PAUSED, t.state());
+  ASSERT_TRUE(t.resume(r.now + 60000, r.now));
+  r.send(1);   // the manager starts again; the held frames are gone, so the first answer comes round
+  r.tick(1000);
+  ASSERT_EQ(3u, r.fake.sent.size());
+  const Answer a = r.fake.answer(2);
+  EXPECT_EQ(0u, a.base); EXPECT_EQ(0u, a.next); EXPECT_EQ(0x02, a.have);
+  EXPECT_NE(0u, r.fake.repeat(2)) << "the same answer as before the pause, sent plain, is the same packet";
+  for (size_t i = 0; i < 2; i++) EXPECT_NE(r.fake.sent[i], r.fake.sent[2]);
+}
+
+// Issue 742. Nothing of the answers sent before a reboot is kept, so the counts start at the seed the caller draws
+// (a random value): counting from zero again would repeat the counts, and so the packets, sent before the reboot.
+TEST(LoraTransfer, CountsAfterARebootStartAtTheSeedSoTheyAreNotTheEarlierPackets) {
+  const uint32_t big = 115 * 150 + 10;
+  Rig r(big);
+  r.open(8, 3600u * 1000, 0, 1000);
+  for (uint32_t i = 0; i < 65; i++) r.send(i);   // 64 saved; frame 64 written, its block open
+  ASSERT_EQ(64u, r.fake.saves.back());
+  r.tick(1000);
+  r.send(64);   // its answer again: a repeat with a count
+  r.tick(1000);
+  const std::vector<std::vector<uint8_t>> before = r.fake.sent;
+  ASSERT_GE(before.size(), 2u);
+  ASSERT_NE(0u, r.fake.repeat(before.size() - 1));
+  r.open(8, 3600u * 1000, 64, 1000, 0x9E3779B9u);   // a reboot: a new object, resumed at the saved `next`
+  for (int k = 0; k < 3; k++) { r.send(64); r.tick(1000); }
+  ASSERT_EQ(before.size() + 3, r.fake.sent.size());
+  for (size_t i = before.size() + 1; i < r.fake.sent.size(); i++) {
+    EXPECT_NE(0u, r.fake.repeat(i));
+    for (const auto& b : before) EXPECT_NE(b, r.fake.sent[i]) << "answer " << i << " is a packet sent before the reboot";
+  }
 }
 
 TEST(LoraTransfer, AResentBlockWhoseLastFrameIsLostIsAnsweredOnTheQuietTimeout) {
