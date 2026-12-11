@@ -2,7 +2,7 @@
 
 From choosing a board to one useful result. This page is for operators. Contributor checks, such as the simulator and unit tests, are in [contributing](../CONTRIBUTING.md#build-and-test), and you do not need them to use the firmware.
 
-> **Availability.** Releases are signed pre-releases with images attached ([releases page](https://github.com/hoejriis/mecon-firmware/releases); [availability](AVAILABILITY.md) gives the as-of date). No release is supported yet. Section 3 installs from a release's own files, section 4 builds from source. Both are described only as far as they have been run: each step says where it has not. Some features on these pages have run on few boards: see [availability](AVAILABILITY.md).
+> **Availability.** Releases are signed, with images attached (v0.4.10 was the first not marked pre-release) ([releases page](https://github.com/hoejriis/mecon-firmware/releases); [availability](AVAILABILITY.md) gives the as-of date). Section 3 installs from a release's own files, section 4 builds from source. Both are described only as far as they have been run: each step says where it has not. Some features on these pages have run on few boards: see [availability](AVAILABILITY.md).
 
 ## 1. Choose a board and role
 
@@ -32,7 +32,7 @@ These are results from particular runs, not a guarantee for your device. If you 
 
 ## 3. Install from a signed release
 
-This is the shortest path to a device, and the one this project releases. Download the files for your board and role from the [releases page](https://github.com/hoejriis/mecon-firmware/releases). A release lists 14 variants (v0.4.0). Each file is named `<variant>-v1.19.0-mecon.<tag>.<ending>`. What each ending is:
+This is the shortest path to a device, and the one this project releases. Download the files for your board and role from the [releases page](https://github.com/hoejriis/mecon-firmware/releases). A release lists 14 variants (since v0.3.0). Each file is named `<variant>-v1.19.0-mecon.<tag>.<ending>`. What each ending is:
 
 | Ending | Board | What it is | Use |
 |---|---|---|---|
@@ -46,7 +46,7 @@ This is the shortest path to a device, and the one this project releases. Downlo
 
 ### First flash, or a signed update
 
-- **A signed update** is for a device that already runs this firmware v0.3.0 or later. A manager signs the install request, or, on a device that is in no Deployment, the cable takes it unsigned ([update and recover](UPDATING_AND_RECOVERY.md)). A manager is needed for the signed path, and this project publishes none. No board has taken v0.4.0 by a signed update: it is signed for that path from v0.3.0 to v0.3.27, but the release's own notes say it was not run.
+- **A signed update** is for a device that already runs this firmware v0.3.0 or later. A manager signs the install request, or, on a device that is in no Deployment, the cable takes it unsigned ([update and recover](UPDATING_AND_RECOVERY.md)). A manager is needed for the signed path, and this project publishes none. No board has taken a v0.4 release by a signed update: each is signed for that path from v0.3.0, but the release notes say it was not run.
 - **A first flash over a cable** is for everything else: a board on stock MeshCore, on an earlier build of this firmware, or on a device that is not enrolled. A cable flash installs whatever it is given and checks no signature, so check the file against `update-set.json` first.
 
 ### Heltec V3 and V4 over USB
