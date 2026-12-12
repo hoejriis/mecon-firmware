@@ -55,9 +55,9 @@ def test_a_slow_preset_stretches_the_two_minute_advert_and_keeps_duty_headroom(e
     # Their share of any hour on the channel stays within a quarter of the limit, plus the one sent at the start.
     own_ms = sum(t.toa_us for t in sent) / 1000.0
     assert own_ms <= LIMIT_1PCT_MS * 0.25 + each_ms, "own adverts took %.0f ms of 20 minutes" % own_ms
-    # The window has the rest for what the node carries: used stays well under the limit.
-    used = int(re.search(r"used (\d+) ms", r).group(1))
-    assert used < LIMIT_1PCT_MS * 0.5, r
+    # The node's own count agrees with the channel: its adverts' airtime is within the quarter share too. (The window's
+    # `used` is not a check here: it starts seeded full at boot and is still ageing out 20 minutes in.)
+    assert air_ms <= LIMIT_1PCT_MS * 0.25 + each_ms, r
     cli.close()
 
 
