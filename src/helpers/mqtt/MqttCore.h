@@ -46,8 +46,14 @@ struct MqttTiming {
   // and expects it back. Armed for a session only once one probe has come back, so a broker that does not grant the
   // topic never trips it; once armed, `probe_misses` consecutive unanswered probes end the session as `silent`.
   // A period or a miss count of 0 turns the probe off.
+  // Arming is remembered per profile (until it is edited or the device reboots): once a profile's broker has echoed a
+  // probe, every later session on it starts armed. A profile left because its probe went silent is not chosen again
+  // for `silent_cooldown_ms`, doubling with each further silent exit up to `silent_cooldown_max_ms`; a good session
+  // (one with at least one echo) resets it. This gate is in addition to the ordinary failure cool-down.
   uint32_t probe_period_ms = 300000;
   uint8_t probe_misses = 3;
+  uint32_t silent_cooldown_ms = 300000;
+  uint32_t silent_cooldown_max_ms = 3600000;
 };
 
 struct MqttAction {
@@ -130,6 +136,10 @@ private:
     uint32_t cool_until;
     uint8_t fails;       // consecutive, reset by a good session or an edit
     bool skip_hold;      // edited by the owner: the next selection ignores the hold-down
+    bool echoed;         // this profile's broker has echoed a probe: its sessions start armed (RAM only, #820)
+    uint8_t silent_fails;   // consecutive silent exits, reset by a session with an echo or an edit
+    bool silent_cooling;
+    uint32_t silent_until;
   };
   struct Cand {
     bool used;
@@ -175,6 +185,7 @@ private:
   bool usable(uint8_t i) const;
   bool better(uint8_t a, uint8_t b) const;
   bool profileCooling(uint8_t i, uint32_t now);
+  bool silentCooling(uint8_t i, uint32_t now);
   bool candCooling(Cand& c, uint32_t now);
   bool lanAddress(uint32_t addr) const;
   uint8_t availability(uint8_t i, uint32_t now, bool upgrade);   // NONE, STATIC_OK or a candidate index

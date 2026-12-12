@@ -180,10 +180,34 @@ mutate mqtt_probe_fires_one_miss_early $MQ_CORE "if (_probe_out && _probe_armed 
 mutate mqtt_probe_fires_unarmed $MQ_CORE "if (_probe_out && _probe_armed && ++_probe_missed >= _t.probe_misses) {" "if (_probe_out && ++_probe_missed >= _t.probe_misses) {" unit:test_mqtt_core
 mutate mqtt_probe_answer_keeps_misses $MQ_CORE "  _probe_armed = true;
   _probe_missed = 0;" "  _probe_armed = true;" unit:test_mqtt_core
-mutate mqtt_probe_new_session_stays_armed $MQ_CORE "  _probe_armed = false;
-  _probe_out = false;
-  _probe_missed = 0;" "  _probe_out = false;
-  _probe_missed = 0;" unit:test_mqtt_core
+mutate mqtt_probe_arming_not_remembered $MQ_CORE "  _probe_armed = p.echoed;" "  _probe_armed = false;" unit:test_mqtt_core
+mutate mqtt_probe_echo_not_remembered $MQ_CORE "  p.echoed = true;
+" "" unit:test_mqtt_core
+mutate mqtt_probe_new_session_inherits_the_misses $MQ_CORE "  _probe_out = false;
+  _probe_missed = 0;
+  _next_probe = now + _t.probe_period_ms;
+}
+
+void MqttCore::onProbeEcho() {" "  _probe_out = false;
+  _next_probe = now + _t.probe_period_ms;
+}
+
+void MqttCore::onProbeEcho() {" unit:test_mqtt_core
+mutate mqtt_silent_cooldown_not_gating $MQ_CORE "  if (silentCooling(i, now)) return NONE;
+" "" unit:test_mqtt_core
+mutate mqtt_silent_cooldown_not_set $MQ_CORE "    p.silent_cooling = true;" "    p.silent_cooling = false;" unit:test_mqtt_core
+mutate mqtt_silent_cooldown_not_doubling $MQ_CORE "escalate(_t.silent_cooldown_ms, _t.silent_cooldown_max_ms, p.silent_fails)" "escalate(_t.silent_cooldown_ms, _t.silent_cooldown_max_ms, 1)" unit:test_mqtt_core
+mutate mqtt_silent_cooldown_not_capped $MQ_CORE "escalate(_t.silent_cooldown_ms, _t.silent_cooldown_max_ms, p.silent_fails)" "escalate(_t.silent_cooldown_ms, 0xFFFFFFFFu, p.silent_fails)" unit:test_mqtt_core
+mutate mqtt_silent_cooldown_kept_after_a_good_session $MQ_CORE "  p.echoed = true;
+  p.silent_fails = 0;
+  p.silent_cooling = false;" "  p.echoed = true;" unit:test_mqtt_core
+mutate mqtt_silent_count_kept_after_a_good_session $MQ_CORE "  p.echoed = true;
+  p.silent_fails = 0;" "  p.echoed = true;" unit:test_mqtt_core
+mutate mqtt_edit_keeps_the_arming $MQ_CORE "  p.echoed = false;" "" unit:test_mqtt_core
+mutate mqtt_edit_keeps_the_silent_cooldown $MQ_CORE "  p.silent_fails = 0;
+  p.silent_cooling = false;
+  p.skip_hold = true;" "  p.silent_fails = 0;
+  p.skip_hold = true;" unit:test_mqtt_core
 mutate mqtt_probe_silent_as_good_drop $MQ_CORE "failCurrent(now, MqttFail::Silent, false);" "failCurrent(now, MqttFail::Silent, true);" unit:test_mqtt_core
 mutate mqtt_probe_hold_ignored $MQ_CORE "      if (_probe_hold) {" "      if (false) {" unit:test_mqtt_core
 mutate mqtt_probe_in_the_first_period $MQ_CORE "  _next_probe = now + _t.probe_period_ms;

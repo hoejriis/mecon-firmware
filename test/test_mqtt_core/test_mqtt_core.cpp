@@ -923,7 +923,31 @@ TEST(MqttCoreProbe, AnAnsweredProbeResetsTheMisses) {
   EXPECT_EQ(0, r.disconnects);
 }
 
-TEST(MqttCoreProbe, ANewSessionStartsDisarmed) {
+namespace {
+// Broker 0 (the better one) echoes only when `first_echoes` is set and the session is younger than 6 min; broker 1
+// always echoes. Runs until the next session on 0 ends silent, and returns when that happened.
+uint32_t untilSilentExit(Rig& r, bool first_echoes) {
+  const int d = r.disconnects;
+  const uint32_t start = r.now;
+  while (r.disconnects == d) {
+    r.echo = r.cur() != 0 || (first_echoes && r.now - start < 6 * MIN);
+    r.tick();
+    if (r.now - start > 3 * 60 * MIN) { ADD_FAILURE() << "no silent exit"; break; }
+  }
+  return r.now;
+}
+// Runs until connected to broker 0 again; returns how long after `exit_at` that was.
+uint32_t backOnZero(Rig& r, uint32_t exit_at) {
+  while (!(r.core.state() == MqttState::Connected && r.cur() == 0)) {
+    r.echo = r.cur() != 0;
+    r.tick();
+    if (r.now - exit_at > 3 * 60 * MIN) { ADD_FAILURE() << "never back on 0"; break; }
+  }
+  return r.now - exit_at;
+}
+}  // namespace
+
+TEST(MqttCoreProbe, ASessionAfterAnEchoStartsArmedAndTheMissCountStartsAtZero) {
   Rig r;
   r.stat(0, "a.example", 9);
   r.start();
@@ -933,10 +957,99 @@ TEST(MqttCoreProbe, ANewSessionStartsDisarmed) {
   r.core.onSessionLost(r.now, MqttFail::Dropped);
   r.echo = false;
   r.runUntilConnected();
+  EXPECT_TRUE(r.core.probeArmed());      // remembered for the profile
+  EXPECT_EQ(0, r.core.probeMissed());
+  r.run(19 * MIN);                       // the probes of 5, 10, 15 min: misses at 10 and 15 only
+  EXPECT_EQ(2, r.core.probeMissed());
+  r.run(MIN + 200);                      // the third miss: silent, though no echo came in this session
+  EXPECT_EQ(MqttFail::Silent, r.core.lastFail(0));
+}
+
+TEST(MqttCoreProbe, ABrokerThatNeverEchoedStaysDisarmed) {
+  Rig r;
+  r.stat(0, "a.example", 9);
+  r.start();
+  r.echo = false;
+  r.runUntilConnected();
+  r.run(60 * MIN);
   EXPECT_FALSE(r.core.probeArmed());
-  r.run(60 * MIN);                       // nothing comes back on the new session: never armed, never silent
+  r.core.onSessionLost(r.now, MqttFail::Dropped);
+  r.runUntilConnected();
+  EXPECT_FALSE(r.core.probeArmed());
+  r.run(60 * MIN);                       // never armed, never silent
   EXPECT_EQ(MqttFail::None, r.core.lastFail(0));
   EXPECT_EQ(MqttState::Connected, r.core.state());
+}
+
+TEST(MqttCoreProbe, TwoSilentCyclesGiveFiveThenTenMinutesBeforeTheBrokerIsChosenAgain) {
+  Rig r;
+  twoBrokers(r);
+  uint32_t x = untilSilentExit(r, true);
+  uint32_t back = backOnZero(r, x);
+  EXPECT_GE(back, 5 * MIN);
+  EXPECT_LT(back, 5 * MIN + 5000);
+  EXPECT_TRUE(r.core.probeArmed());      // the new session on 0 starts armed
+  x = untilSilentExit(r, false);
+  back = backOnZero(r, x);
+  EXPECT_GE(back, 10 * MIN);
+  EXPECT_LT(back, 10 * MIN + 5000);
+}
+
+TEST(MqttCoreProbe, TheSilentCooldownDoublesUpToAnHour) {
+  Rig r;
+  twoBrokers(r);
+  const uint32_t want[] = {5, 10, 20, 40, 60, 60};
+  uint32_t x = untilSilentExit(r, true);
+  for (uint32_t m : want) {
+    const uint32_t back = backOnZero(r, x);
+    EXPECT_GE(back, m * MIN) << m;
+    EXPECT_LT(back, m * MIN + 5000) << m;
+    x = untilSilentExit(r, false);
+  }
+}
+
+TEST(MqttCoreProbe, AGoodSessionResetsTheSilentCooldown) {
+  Rig r;
+  twoBrokers(r);
+  uint32_t x = untilSilentExit(r, true);
+  backOnZero(r, x);
+  x = untilSilentExit(r, false);
+  EXPECT_GE(backOnZero(r, x), 10 * MIN);
+  x = untilSilentExit(r, true);          // this session echoes once (a good one) before the broker goes silent
+  const uint32_t back = backOnZero(r, x);
+  EXPECT_GE(back, 5 * MIN);              // back to the first step, not 20 min
+  EXPECT_LT(back, 5 * MIN + 5000);
+}
+
+TEST(MqttCoreProbe, AnEditClearsTheArmingAndTheSilentCooldown) {
+  Rig r;
+  twoBrokers(r);
+  uint32_t x = untilSilentExit(r, true);
+  r.core.profileChanged(r.now, 0, false);   // edited right after the silent exit
+  uint32_t back = backOnZero(r, x);
+  EXPECT_LT(back, 2 * MIN);              // not held for the 5 min
+  EXPECT_FALSE(r.core.probeArmed());     // and the grant is forgotten
+  r.run(60 * MIN);                       // nothing is echoed on 0 any more: never armed, never silent
+  EXPECT_EQ(MqttState::Connected, r.core.state());
+  EXPECT_EQ(0, r.cur());
+}
+
+TEST(MqttCoreProbe, ASingleProfileWaitsOutTheSilentCooldownBeforeReturning) {
+  Rig r;
+  r.stat(0, "a.example", 9);
+  r.start();
+  r.runUntilConnected();
+  r.run(5 * MIN + 200);
+  ASSERT_TRUE(r.core.probeArmed());
+  r.echo = false;
+  const int d = r.disconnects;
+  while (r.disconnects == d) r.tick();
+  const uint32_t x = r.now;
+  r.run(4 * MIN);
+  EXPECT_NE(MqttState::Connected, r.core.state());
+  r.run(MIN + 5000);
+  EXPECT_EQ(MqttState::Connected, r.core.state());
+  EXPECT_GE(r.now - x, 5 * MIN);
 }
 
 TEST(MqttCoreProbe, NoProbeAndNoMissWhileAnUpdateHoldsTheLink) {
@@ -986,7 +1099,9 @@ TEST(MqttCoreProbe, ASilentProfileCoolsDownLikeAFailedConnectNotLikeAGoodDrop) {
   const size_t n = r.connects.size();
   r.run(r.t.drop_retry_ms + 1000);       // a good dropped session would be retried by now
   EXPECT_EQ(n, r.connects.size());
-  r.run(r.t.fail_cooldown_ms);           // the failed-connect cool-down has passed
+  r.run(r.t.fail_cooldown_ms);           // the failed-connect cool-down has passed, the silent one (5 min) has not
+  EXPECT_EQ(n, r.connects.size());
+  r.run(5 * MIN);
   EXPECT_EQ(n + 1, r.connects.size());
 }
 
