@@ -102,6 +102,10 @@ struct PostInfo {
 class MyMesh : public mesh::Mesh, public CommonCLICallbacks {
   FILESYSTEM* _fs;
   unsigned long next_local_advert, next_flood_advert;
+  uint32_t advert_air_ms = 0;        // estimated airtime of this node's own advert, from the last one built
+  uint32_t advert_air_total_ms = 0;  // own adverts' estimated airtime since boot, for `get dutycycle`
+  uint32_t advertSpacingMs(uint32_t configured_ms);
+  void sendOwnAdvert(bool flood);
   bool _logging;
   bool region_load_active;
   NodePrefs _prefs;

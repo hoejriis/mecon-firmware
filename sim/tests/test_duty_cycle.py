@@ -254,7 +254,7 @@ def test_first_advert_delay_after_boot(ether, nodes, freq, bw):
 
 
 # ---------------------------------------------------------------------------------------------- the CLI
-BAND = re.compile(r"^> band (\S+?)(?: MHz)?, limit (\d+\.\d\d)%, floor (\S+), user (\d+\.\d\d)%, used (\d+) ms \((\d+\.\d\d)%\)(, no time rule enforced)?$")
+BAND = re.compile(r"^> band (\S+?)(?: MHz)?, limit (\d+\.\d\d)%, floor (\S+), user (\d+\.\d\d)%, used (\d+) ms \((\d+\.\d\d)%\)(, no time rule enforced)?(, adverts \d+ ms, local (?:every \d+ s|off))?$")
 
 
 @pytest.mark.lockstep()

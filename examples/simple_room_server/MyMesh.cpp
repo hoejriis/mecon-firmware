@@ -1,4 +1,5 @@
 #include "MyMesh.h"
+#include <helpers/AdvertBudget.h>
 #ifdef ENABLE_MECON_IFACE
   #include <helpers/iface/LoraLink.h>
   #include <helpers/iface/LoraBulk.h>
@@ -1028,18 +1029,37 @@ void MyMesh::sendSelfAdvertisement(int delay_millis, bool flood) {
   }
 }
 
+// The configured interval, stretched so this node's own adverts take at most ADVERT_DUTY_SHARE_PCT of the duty limit
+// (helpers/AdvertBudget.h). Until the first advert is built there is no estimate, and the configured interval stands.
+uint32_t MyMesh::advertSpacingMs(uint32_t configured_ms) {
+  return mesh::advertIntervalMs(configured_ms, advert_air_ms, getDutyLimitMs());
+}
+
 void MyMesh::updateAdvertTimer() {
   if (_prefs.advert_interval > 0) { // schedule local advert timer
-    next_local_advert = futureMillis((uint32_t)_prefs.advert_interval * 2 * 60 * 1000);
+    next_local_advert = futureMillis(advertSpacingMs((uint32_t)_prefs.advert_interval * 2 * 60 * 1000));
   } else {
     next_local_advert = 0; // stop the timer
   }
 }
 void MyMesh::updateFloodAdvertTimer() {
   if (_prefs.flood_advert_interval > 0) { // schedule flood advert timer
-    next_flood_advert = futureMillis(((uint32_t)_prefs.flood_advert_interval) * 60 * 60 * 1000);
+    next_flood_advert = futureMillis(advertSpacingMs(((uint32_t)_prefs.flood_advert_interval) * 60 * 60 * 1000));
   } else {
     next_flood_advert = 0; // stop the timer
+  }
+}
+
+// A timed advert: its airtime estimate is kept for the spacing and counted for `get dutycycle`.
+void MyMesh::sendOwnAdvert(bool flood) {
+  mesh::Packet *pkt = createSelfAdvert();
+  if (!pkt) return;
+  advert_air_ms = _radio->getEstAirtimeFor(pkt->getRawLength());
+  advert_air_total_ms += advert_air_ms;
+  if (flood) {
+    sendFloodScoped(default_scope, pkt, 0, _prefs.path_hash_mode + 1);
+  } else {
+    sendZeroHop(pkt);
   }
 }
 
@@ -1274,6 +1294,15 @@ void MyMesh::handleCommand(uint32_t sender_timestamp, char *command, char *reply
     strcpy(reply, "ERR - repeat now deprecated");
   } else if (strcmp(command, "get dutycycle") == 0) {
     formatDutyCycleReply(reply);
+    // After the common fields: this node's own timed adverts, so a full window can be traced to them.
+    // Kept within 150 bytes: the tail is cut, never overrun.
+    const uint32_t cfg = (uint32_t)_prefs.advert_interval * 2 * 60 * 1000;
+    const size_t n = strlen(reply);
+    if (n < 149) {
+      if (cfg == 0) snprintf(reply + n, 150 - n, ", adverts %u ms, local off", (unsigned)advert_air_total_ms);
+      else snprintf(reply + n, 150 - n, ", adverts %u ms, local every %u s", (unsigned)advert_air_total_ms,
+                    (unsigned)(advertSpacingMs(cfg) / 1000));
+    }
   } else{
     _cli.handleCommand(sender_timestamp, command, reply);  // common CLI commands
   }
@@ -1334,15 +1363,12 @@ void MyMesh::loop() {
   }
 
   if (next_flood_advert && millisHasNowPassed(next_flood_advert)) {
-    mesh::Packet *pkt = createSelfAdvert();
-    uint32_t delay_millis = 0;
-    if (pkt) sendFloodScoped(default_scope, pkt, delay_millis, _prefs.path_hash_mode + 1);
+    sendOwnAdvert(true);
 
     updateFloodAdvertTimer(); // schedule next flood advert
     updateAdvertTimer();      // also schedule local advert (so they don't overlap)
   } else if (next_local_advert && millisHasNowPassed(next_local_advert)) {
-    mesh::Packet *pkt = createSelfAdvert();
-    if (pkt) sendZeroHop(pkt);
+    sendOwnAdvert(false);
 
     updateAdvertTimer(); // schedule next local advert
   }
