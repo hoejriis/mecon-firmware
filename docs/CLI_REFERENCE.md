@@ -408,6 +408,8 @@ A Repeater or Room server adds its own timed adverts after these fields: their e
 
 #### The advert's share of the duty limit
 
+*(On `main`, not yet in a release. The `adverts` tail of `get dutycycle` too.)*
+
 A Repeater or Room server on a fresh install sends a zero-hop advert every 2 minutes (the stock default; the first saved setting turns an interval under 60 minutes off). An advert is over 100 bytes. On SF10/125 it costs about 1.3 s of airtime, so a 2-minute advert takes about 39 s an hour, which is more than the whole 36 s of a 1 % band. The node's window would then never drain, and a reply of several frames would go out one frame at a time, too slowly for its receiver to put it back together.
 
 So both advert schedules are stretched until the node's own adverts take at most a quarter of `limit`. The interval is worked out from the airtime of the last advert built, at the preset in use. The configured interval is kept, and it applies again when the preset or the limit leaves room. Examples:
