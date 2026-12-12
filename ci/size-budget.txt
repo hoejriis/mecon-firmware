@@ -129,21 +129,21 @@ Heltec_v3_companion_radio_ble           1477632     122880
 Heltec_v3_companion_radio_standalone    1879040     141312
 Heltec_v3_companion_radio_usb            731136      41984
 Heltec_v3_companion_radio_wifi          1462272     118784
-Heltec_v3_repeater                      1635328      84992
+Heltec_v3_repeater                      1636352      84992
 Heltec_v3_room_server                   1615872      89088
 heltec_v4_companion_radio_ble           1498112     122880
 heltec_v4_companion_radio_standalone    1866752     141312
 heltec_v4_companion_radio_usb            722944      41984
 heltec_v4_companion_radio_wifi          1451008     118784
-heltec_v4_repeater                      1623040      84992
-heltec_v4_room_server                   1603584      89088
-t1000e_companion_radio_ble               658432     168960
+heltec_v4_repeater                      1624064      84992
+heltec_v4_room_server                   1604608      89088
+t1000e_companion_radio_ble               659456     168960
 t1000e_companion_radio_usb               651264     164864
 t1000e_repeater                          592896      45056
 t1000e_room_server                       566272      49152
-WioTrackerL1_companion_radio_ble         693248      96256
+WioTrackerL1_companion_radio_ble         694272      96256
 WioTrackerL1_companion_radio_usb         705536      91136
-WioTrackerL1_repeater                    720896      52224
+WioTrackerL1_repeater                    721920      52224
 WioTrackerL1_room_server                 693248      56320
 WioTrackerL1_loader                       15360       4096
 # NimBLE twins (Issue #68, docs/NIMBLE_EVALUATION.md) and the LilyGo T-LoRa Bluedroid build they are compared with.
