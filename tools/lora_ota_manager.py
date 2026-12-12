@@ -168,11 +168,19 @@ class Gateway:
 
     def request(self, message, timeout):
         """`rf.request` point to point; the reply's text, or None when none came in time (the same xid asks again)."""
-        r = self.i.request("rf.request", {"to": self.to, "message": message})
+        end = time.time() + timeout
+        while True:
+            r = self.i.request("rf.request", {"to": self.to, "message": message})
+            # busy/duty: the gateway's duty window cannot take the whole message now; result.wait_s says when. Nothing was
+            # queued, so wait that long (within this call's time) and send the same message again.
+            if r["status"] == "busy" and r.get("error") == "duty" and time.time() < end:
+                wait = min(float(r.get("result", {}).get("wait_s", 1)), max(0.0, end - time.time()))
+                self.pump(max(0.05, min(wait, 5.0)))
+                continue
+            break
         if r["status"] != "ok":
             raise Refused("rf.request", r)
         xid = r["result"]["xid"]
-        end = time.time() + timeout
         while time.time() < end:
             self.renew()
             self.pump(min(1.0, max(0.05, end - time.time())))

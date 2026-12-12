@@ -1633,7 +1633,7 @@ void MeconIface::loraTick(uint32_t now) {
     }
     _lora.release(*p);
   }
-  _lora.tick(now, loraSend, this);
+  _lora.tick(now, loraSend, this, loraDutyWait, this);
 }
 
 // A frame heard on a channel. Taken only on the bound channel while its binding is bound (MANAGEMENT_CHANNEL.md section 2), and
@@ -1721,6 +1721,20 @@ Status MeconIface::rfRequest(OpContext& c) {
   int64_t slot = -1;
   const int st = jsonFind(d, c.req->args, "slot");
   if (st >= 0 && !jsonGetInt(d, st, 0, 255, &slot)) { free(msg); return ST_INVALID; }
+  // The whole message's airtime against the duty window before anything is kept: frames that drip out past the target's
+  // reassembly window are lost together. Nothing is queued when it does not fit.
+  {
+    uint32_t wait_s;
+    const RfAdmit a = rfAdmit(dutyWaitFor(rfRequestPacketBytes(), rfFrameCount(strlen(msg))), &wait_s);
+    if (a != RF_FITS) {
+      Iface::wipe(msg, strlen(msg));
+      free(msg);
+      if (a == RF_NEVER) { c.error = "too-large"; return ST_INVALID; }
+      c.error = "duty";
+      c.wait_s = wait_s;
+      return ST_BUSY;
+    }
+  }
   _rf_slot = (int)slot;
   _rf_out = reinterpret_cast<uint8_t*>(msg);
   _rf_len = strlen(msg);
@@ -1737,6 +1751,16 @@ Status MeconIface::rfRequest(OpContext& c) {
   w.key("xid"); w.num(_rf_xid);
   w.key("frames"); w.num(_rf_count);
   return ST_OK;
+}
+
+// Until `frames` packets of `packet_bytes` fit the duty window if nothing else is sent: 0 now, DUTY_NEVER over the whole limit.
+uint32_t MeconIface::dutyWaitFor(size_t packet_bytes, unsigned frames) {
+  const uint64_t need = (uint64_t)radio_driver.getEstAirtimeFor((int)packet_bytes) * frames;
+  return _mesh->getDutyWaitMs(need > 0xFFFFFFFEull ? 0xFFFFFFFEu : (uint32_t)need);
+}
+
+uint32_t MeconIface::loraDutyWait(void* user, size_t packet_bytes, unsigned frames) {
+  return static_cast<MeconIface*>(user)->dutyWaitFor(packet_bytes, frames);
 }
 
 void MeconIface::rfTick(uint32_t now) {

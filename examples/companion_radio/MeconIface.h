@@ -310,6 +310,8 @@ private:
   // The LoRa link (LORA_MANAGEMENT.md): requests to this device, and rf.request's own requests to others with their replies.
   static void onLoraFrame(void* user, const uint8_t* key, const uint8_t* secret, const uint8_t* path, uint8_t path_len,
                           const uint8_t* frame, size_t n);
+  uint32_t dutyWaitFor(size_t packet_bytes, unsigned frames);
+  static uint32_t loraDutyWait(void* user, size_t packet_bytes, unsigned frames);
   static bool loraSend(void* user, const Iface::LoraLink::Peer& p, const uint8_t* frame, size_t n, bool flood_ok);
   void loraTick(uint32_t now);
   void fmcTick(uint32_t now);

@@ -198,6 +198,20 @@ encrypted on both paths. A node is addressed by its node public key, as native M
   when the window allows, or dropped at its deadline and counted. It is never lost without a trace. The manager's
   re-send then gets the stored result. Every frame of a reply is the same message, so a window that holds frame 3
   holds the rest behind it, and frames of two messages never interleave.
+- **A multi-frame message starts only when all of it fits.** The target reassembles within 60 s, so frames that drip out
+  one by one as the window ages (a freshly booted device has it seeded full) arrive as a lone frame and expire as
+  `parts-missing`, each attempt lost whole. So neither end starts such a message into a window that cannot take it:
+  - *A request relayed by `rf.request`* (a Companion or an enrolled Repeater) is checked before anything is queued, at the
+    airtime of every frame as a full one, against what the window has left now. If it does not fit, the answer is `busy`
+    with `error` `duty` and `result.wait_s`: the seconds (rounded up, at least 1) until it fits if nothing else is sent. It
+    queues and keeps nothing; the manager surfaces `wait_s` to its caller and sends the same request again later. A message
+    larger than the whole window's limit can never fit and is answered `invalid` with `error` `too-large`. The check
+    applies to a one-frame message too.
+  - *A reply of more than one frame* does not start until the whole of it fits the window. It waits, within its 10-minute
+    deadline, and is dropped and counted at the deadline as any held reply is. Once its first frame has gone, the others
+    follow at the frame gap as before.
+  The estimate is of the packet's size, over-stated (header, path, addresses, MAC and the cipher padded to its block), so
+  a request that is admitted may still be held briefly, never the reverse.
 - **Control is not starved by bulk.** No budget separate from the duty window applies to this path. Bulk work on
   LoRa, the image bytes of [LoRa updates](LORA_UPDATES.md), cannot spend the airtime that a reply, a `parts-missing` or a revert needs:
   it stops at 80% of the window (LORA_UPDATES section 9).

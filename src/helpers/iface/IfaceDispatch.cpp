@@ -27,6 +27,7 @@ int Dispatcher::handleWith(JsonDoc& doc, const char* msg, size_t len, char* out,
   if (_ans && st == ST_OK) { strncpy(_ans->op, req.op, sizeof(_ans->op) - 1); _ans->op[sizeof(_ans->op) - 1] = 0; }
   const char* err = nullptr;
   int n = -1;
+  uint32_t wait_s = 0;
   if (st == ST_OK && _filter && !_filter(req.op)) return writeResult(out, cap, id, ST_UNKNOWN_OP, nullptr, nullptr);
 
   if (st == ST_OK && cache) {
@@ -57,7 +58,7 @@ int Dispatcher::handleWith(JsonDoc& doc, const char* msg, size_t len, char* out,
     }
     else {
       JsonWriter w(out, cap);
-      OpContext ctx = { &req, &doc, &w, nullptr, _handler_user };
+      OpContext ctx = { &req, &doc, &w, nullptr, _handler_user, 0 };
       w.beginObject();
       w.key("v"); w.num(INTERFACE_MAJOR);
       w.key("id"); w.str(req.id);
@@ -74,11 +75,12 @@ int Dispatcher::handleWith(JsonDoc& doc, const char* msg, size_t len, char* out,
         // an overflowing or unbalanced result is never sent: the handler ran, so it failed
         if (st == ST_OK || !w.ok()) { st = ST_FAILED; err = "result-too-large"; }
         else err = ctx.error;
+        if (st == ST_BUSY && ctx.wait_s) wait_s = ctx.wait_s;
       }
       if (st == ST_FAILED && !err) err = ctx.error ? ctx.error : "failed";
     }
   }
-  if (n < 0) n = writeResult(out, cap, id, st, nullptr, err);
+  if (n < 0) n = wait_s ? writeBusyWait(out, cap, id, err, wait_s) : writeResult(out, cap, id, st, nullptr, err);
   if (n > 0 && cache && op && op->mutating && (st == ST_OK || st == ST_FAILED))
     cache->store(req.id, req.op, out, (size_t)n, _caller);
   return n;

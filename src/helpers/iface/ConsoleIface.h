@@ -130,6 +130,9 @@ public:
     loraSink().fn = onLoraFrame; loraSink().user = this;
     loraChannelSink().key = loraChannelKey; loraChannelSink().frame = onLoraChannelFrame; loraChannelSink().ping_ok = loraPingOk; loraChannelSink().user = this;
   }
+  // The role's duty window, for the multi-frame messages over this link: a reply starts once it fits, and rf.request answers
+  // busy/duty at once when its message does not.
+  void setLoraDuty(DutyWaitFn fn, void* user) { _duty_wait = fn; _duty_user = user; }
   LoraLink::Counts loraCounts() const { return _lora.counts(); }
   // The role's way to put a report on the air: to a node, or on the bound channel.
   typedef bool (*ReportSendFn)(void* user, const uint8_t* to, int slot, const uint8_t* bytes, size_t n);
@@ -281,6 +284,8 @@ private:
 #endif
   LoraLink _lora;
   LoraLink::SendFn _lora_send = nullptr;
+  DutyWaitFn _duty_wait = nullptr;
+  void* _duty_user = nullptr;
   void* _lora_send_user = nullptr;
   bool _on_lora = false, _lora_channel = false;
   static bool loraChannelKey(void* user, uint8_t out[16]);

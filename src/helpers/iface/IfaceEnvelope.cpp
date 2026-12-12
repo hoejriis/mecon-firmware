@@ -72,6 +72,18 @@ int writeReplayRefusal(char* buf, size_t cap, const char* id, uint32_t mark) {
   return finish(w);
 }
 
+int writeBusyWait(char* buf, size_t cap, const char* id, const char* error, uint32_t wait_s) {
+  JsonWriter w(buf, cap);
+  w.beginObject();
+  w.key("v"); w.num(INTERFACE_MAJOR);
+  w.key("id"); w.str(id);
+  w.key("status"); w.str(statusName(ST_BUSY));
+  if (error) { w.key("error"); w.str(error); }
+  w.key("result"); w.beginObject(); w.key("wait_s"); w.unum(wait_s); w.endObject();
+  w.endObject();
+  return finish(w);
+}
+
 int writeEvent(char* buf, size_t cap, const char* ev, uint32_t seq, uint32_t epoch, bool ts_known, int64_t ts,
                const char* data_json) {
   JsonWriter w(buf, cap);

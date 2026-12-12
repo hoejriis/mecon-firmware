@@ -52,6 +52,35 @@ const uint32_t LORA_UNVERIFIED_PER_MIN = 4;
 // ends (LORA_MANAGEMENT.md section 4). The channel needs none: each of its frames carries a byte that changes on every send.
 const size_t LORA_REPEAT_TRAILER = 2;
 
+// The duty window and a multi-frame message (LORA_MANAGEMENT.md section 7). A message whose frames do not all go out inside the
+// target's reassembly window is lost whole, so none is started unless the whole of it fits the window now. The role gives the
+// wait: the milliseconds until `frames` packets of `packet_bytes` fit (0: now; 0xFFFFFFFF: never, over the whole limit).
+typedef uint32_t (*DutyWaitFn)(void* user, size_t packet_bytes, unsigned frames);
+const uint32_t DUTY_NEVER = 0xFFFFFFFFu;
+const size_t LORA_PATH_ALLOW = 64;   // the longest path a packet may carry, assumed when the way is not known
+const size_t LORA_PACKET_MAX = 255;
+// What a datagram of `plain` bytes (its tag or header included, before encryption) takes on the air, over-estimated: the header,
+// transport codes, path, destination hash, sender key (a reply carries only a hash, so this is above it), the MAC and the
+// cipher padded to whole blocks. Never above the radio's packet limit.
+inline size_t loraPacketBytes(size_t plain, size_t path_len) {
+  const size_t cipher = (plain + LORA_CIPHER_BLOCK - 1) / LORA_CIPHER_BLOCK * LORA_CIPHER_BLOCK;
+  const size_t n = 1 + 4 + 1 + path_len + 1 + 32 + 2 + cipher;
+  return n > LORA_PACKET_MAX ? LORA_PACKET_MAX : n;
+}
+// A request frame: the anonymous datagram's tag, the frame header and a full payload.
+inline size_t rfRequestPacketBytes() { return loraPacketBytes(LORA_ANON_TAG + LORA_HDR + LORA_REQ_PAYLOAD, LORA_PATH_ALLOW); }
+inline unsigned rfFrameCount(size_t msg_len) { return (unsigned)((msg_len + LORA_REQ_PAYLOAD - 1) / LORA_REQ_PAYLOAD); }
+// The answer to a request that would not fit now: 0 it fits, 1 it waits (wait_s, ceil seconds, at least 1), 2 it never fits.
+enum RfAdmit : uint8_t { RF_FITS = 0, RF_WAIT = 1, RF_NEVER = 2 };
+inline RfAdmit rfAdmit(uint32_t wait_ms, uint32_t* wait_s) {
+  *wait_s = 0;
+  if (wait_ms == 0) return RF_FITS;
+  if (wait_ms == DUTY_NEVER) return RF_NEVER;
+  *wait_s = (wait_ms + 999) / 1000;
+  if (*wait_s < 1) *wait_s = 1;
+  return RF_WAIT;
+}
+
 class LoraLink {
 public:
   enum : uint8_t { PATH_UNKNOWN = 0xFF };
@@ -225,7 +254,9 @@ public:
   const LastIncomplete& lastIncomplete() const { return _last_inc; }
 
   // Deadlines, and at most one frame of a reply on this pass. A frame the send cannot take now stays for the next pass.
-  void tick(uint32_t now, SendFn send, void* user) {
+  // wait, when given, holds the start of a multi-frame reply until the whole of it fits the duty window (the reply deadline still
+  // applies); a single frame, and every frame after the first, goes as it always did.
+  void tick(uint32_t now, SendFn send, void* user, DutyWaitFn wait = nullptr, void* wait_user = nullptr) {
     for (Peer& p : _p) {
       if (!p.used) continue;
       if (p.rx && !p.complete && (int32_t)(now - p.first_ms) >= (int32_t)LORA_REASSEMBLY_MS) partsMissing(p, now);
@@ -236,6 +267,12 @@ public:
     for (int k = 0; k < LORA_PEERS; k++) {   // every frame of a reply is one message: they never interleave on one peer
       Peer& p = _p[k];
       if (!p.used || !p.tx) continue;
+      if (wait && p.tx_idx == 0 && p.tx_count > 1) {
+        const size_t pay = p.channel ? LORA_CH_REPLY_PAYLOAD : LORA_REPLY_PAYLOAD;
+        const size_t plain = LORA_REPLY_HDR + pay + LORA_REPEAT_TRAILER;
+        const size_t path = p.path_len == PATH_UNKNOWN ? LORA_PATH_ALLOW : (p.path_len & 63);
+        if (wait(wait_user, loraPacketBytes(plain, path), p.tx_count) != 0) continue;
+      }
       uint8_t f[LORA_REPLY_HDR + LORA_REPLY_PAYLOAD + LORA_REPEAT_TRAILER];
       const size_t pay = p.channel ? LORA_CH_REPLY_PAYLOAD : LORA_REPLY_PAYLOAD;
       const size_t take = p.tx_len - p.tx_off < pay ? p.tx_len - p.tx_off : pay;

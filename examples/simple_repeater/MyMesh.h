@@ -235,6 +235,11 @@ public:
   bool rawSend(const mesh::Packet& p);
   int rawFreePackets() const { return _mgr->getFreeCount(); }
   uint32_t rawAirtimeMs(size_t raw_len) { return _radio->getEstAirtimeFor((int)raw_len); }
+  // Until `frames` packets of `bytes` fit the duty window if nothing else is sent: 0 now, 0xFFFFFFFF never (LoraLink.h DutyWaitFn).
+  uint32_t dutyWaitFor(size_t bytes, unsigned frames) {
+    const uint64_t need = (uint64_t)_radio->getEstAirtimeFor((int)bytes) * frames;
+    return getDutyWaitMs(need > 0xFFFFFFFEull ? 0xFFFFFFFEu : (uint32_t)need);
+  }
   typedef void (*RawTxDoneFn)(void* user, const mesh::Packet* p, bool ok);
   void setRawTxDone(RawTxDoneFn fn, void* user) { _raw_done = fn; _raw_done_user = user; }
   // rf.request (ConsoleIface::setRfSend): one request frame to a node, as an anonymous request datagram, zero-hop or by flood
