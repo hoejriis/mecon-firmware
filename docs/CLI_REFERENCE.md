@@ -209,8 +209,8 @@ These three roles share one command set (`CommonCLI`, with `MyMesh`/`SensorMesh`
 | `get ro.password` / `set ro.password [pw]` | Read-only password: a login with it gets read-only access to the role's requests (status, telemetry), no CLI. No value clears it, which turns read-only logins off. | stock | read / write | Used by the Repeater's and the Sensor's logins; the Room server accepts the setting and does not use it. Read back in clear only as `get guest.password` is: the local console outside Hardened (since v0.4.0). Must differ from the admin and guest passwords. |
 | `get advert.loc` / `set advert.loc none\|share\|prefs` | Whether the advert carries a position: none, the GPS fix, or the stored `lat`/`lon`. | stock | read / write | The same setting as `gps advert`, in builds without a GPS too. |
 | `get owner.info` / `set owner.info <text>` | Owner text shown to clients; `\|` stands for a line break. | stock | read / write |  |
-| `get advert.interval` / `set advert.interval <minutes>` | Zero-hop advert interval; 0 = off, otherwise 60-240. | stock | read / write |  |
-| `get flood.advert.interval` / `set flood.advert.interval <hours>` | Flood advert interval; 0 = off, otherwise 3-168. | stock | read / write |  |
+| `get advert.interval` / `set advert.interval <minutes>` | Zero-hop advert interval; 0 = off, otherwise 60-240. | stock, behaviour changed | read / write | Repeater and Room server: the schedule is stretched so the node's own adverts take at most a quarter of the duty limit; the setting is kept as set. See [the advert's share](#the-adverts-share-of-the-duty-limit). |
+| `get flood.advert.interval` / `set flood.advert.interval <hours>` | Flood advert interval; 0 = off, otherwise 3-168. | stock, behaviour changed | read / write | Stretched like the zero-hop advert, Repeater and Room server. |
 | `get flood.max` / `set flood.max <0-64>` | Hop limit for flood messages. | stock | read / write |  |
 | `get flood.max.unscoped` / `set flood.max.unscoped <0-64>` | Hop limit for unscoped flood messages. | stock | read / write |  |
 | `get flood.max.advert` / `set flood.max.advert <0-64>` | Hop limit for advert floods. | stock | read / write |  |
@@ -320,7 +320,7 @@ Every stock command whose behaviour differs. Commands that only exist here are i
 | `get wifi.pwd` (Companion) | Printed the passphrase. | `> wifi.pwd is write-only` for every caller. |
 | `set wifi.ssid`, `set wifi.pwd`, `set wifi.clear`, `get wifi.ssid` (Companion) | One network. | Profile 0 of a list of ten; applies at once, no reboot. |
 | `get wifi.status` (Companion) | `> connected` or `> disconnected`. | Profile, SSID, signal, address and uptime when connected; otherwise the state (`connecting`, `scanning`, `backoff`, `no-profile`, `off`). |
-| `get dutycycle` | `> <percent>%` from the airtime factor. | Regulatory report (band, limit in force, floor, user setting, airtime used); Sensor unchanged. `set dutycycle` and `set af` are as before but the limit that applies is the stricter of the setting and the regulatory floor of the band. |
+| `get dutycycle` | `> <percent>%` from the airtime factor. | Regulatory report (band, limit in force, floor, user setting, airtime used); the Repeater and Room server add their own adverts' airtime and spacing; Sensor unchanged. `set dutycycle` and `set af` are as before but the limit that applies is the stricter of the setting and the regulatory floor of the band. |
 | `ver` | `v1.19.0 (Build: <date>)` | `v1.19.0-mecon.<tag>[+<n>.g<hash>][.dirty] (Build: <date>)`. The upstream base stays first. |
 | `gps fix`, `gps ref` | Any caller the role let run commands. | `private`: a position, refused to a remote admin over LoRa, a flagged contact and the Ethernet console. |
 | `gps guard accept` | Any caller the role let run commands. | The cable only (`destructive`, as `clock back`), since the clock can go back. |
@@ -399,6 +399,23 @@ get dutycycle
 ```
 
 `limit` is what the node enforces: the stricter of `user` (from `set dutycycle`/`set af`) and the regulatory `floor` of the band the radio is tuned to.
+
+A Repeater or Room server adds its own timed adverts after these fields: their estimated airtime since boot, and how often the zero-hop advert goes out now (`local off` when it is off):
+
+```
+> band 868.000-868.600 MHz, limit 1.00%, floor 1.00%, user 50.00%, used 4100 ms (0.11%), adverts 6200 ms, local every 520 s
+```
+
+#### The advert's share of the duty limit
+
+A Repeater or Room server on a fresh install sends a zero-hop advert every 2 minutes (the stock default; the first saved setting turns an interval under 60 minutes off). An advert is over 100 bytes. On SF10/125 it costs about 1.3 s of airtime, so a 2-minute advert takes about 39 s an hour, which is more than the whole 36 s of a 1 % band. The node's window would then never drain, and a reply of several frames would go out one frame at a time, too slowly for its receiver to put it back together.
+
+So both advert schedules are stretched until the node's own adverts take at most a quarter of `limit`. The interval is worked out from the airtime of the last advert built, at the preset in use. The configured interval is kept, and it applies again when the preset or the limit leaves room. Examples:
+
+| Preset | Limit | One advert | Zero-hop advert |
+|---|---|---|---|
+| 869.618 MHz, 62.5 kHz, SF8 | 10 % (360 s an hour) | about 0.65 s | every 2 minutes, as set |
+| 868.3 MHz, 125 kHz, SF10 | 1 % (36 s an hour) | about 1.3 s | about every 9 minutes instead of 2 |
 
 The floor is chosen from the frequency alone, because a device has no country setting. Where the node enforces no rule it says so:
 
