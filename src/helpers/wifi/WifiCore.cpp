@@ -67,6 +67,7 @@ void WifiCore::profileChanged(uint32_t now, uint8_t index, bool credentials) {
   p.auth_fails = 0;
   p.quick_drops = 0;
   p.fail = WifiFail::None;
+  p.blind_tried = false;
   p.skip_hold = true;   // the owner just fixed it: no reason to make them wait for the hold-down as well
   if (credentials) { p.vis = false; p.vis_since = 0; }
   bool on_it = (_state == WifiState::Connecting || _state == WifiState::Connected) && _cur == index;
@@ -211,7 +212,10 @@ WifiAction WifiCore::poll(uint32_t now) {
         return poll(now);
       }
       if ((uint32_t)(now - _state_since) >= _t.connect_timeout_ms) {
-        const bool in_view = !_blind && _p[_cur].vis;   // the last scan saw it: the network is there, the join is not
+        // The last scan saw it (the network is there, the join is not), or no scan could say and the join was blind: a
+        // driver that cannot even scan is the stuck driver the restart is for. Only a scan that ran and saw nothing says
+        // the device is away.
+        const bool in_view = _blind || _p[_cur].vis;
         failProfile(now, _cur, WifiFail::Timeout);
         a.kind = noteJoinTimeout(now, in_view) ? WifiAction::Restart : WifiAction::Disconnect;
         chooseOrBackoff(now);
@@ -297,16 +301,21 @@ void WifiCore::scanFailed(uint32_t now) {
     return;
   }
   if (_state != WifiState::Scanning) return;
+  for (uint8_t i = 0; i < WifiProfiles::COUNT; i++) _p[i].vis = false;
+  // Rotate: a profile that has had a blind try is skipped until every other one not cooling down has had its turn.
   uint8_t pick = NONE;
-  for (uint8_t i = 0; i < WifiProfiles::COUNT; i++) {
-    _p[i].vis = false;
-    if (!_profiles->configured(i) || cooling(i, now)) continue;
-    bool higher = pick == NONE || _profiles->priority(i) > _profiles->priority(pick);   // ties keep the lower number
-    if (higher) pick = i;
+  for (int round = 0; round < 2 && pick == NONE; round++) {
+    for (uint8_t i = 0; i < WifiProfiles::COUNT; i++) {
+      if (!_profiles->configured(i) || cooling(i, now) || _p[i].blind_tried) continue;
+      bool higher = pick == NONE || _profiles->priority(i) > _profiles->priority(pick);   // ties keep the lower number
+      if (higher) pick = i;
+    }
+    if (pick == NONE) for (auto& p : _p) p.blind_tried = false;   // all had their turn: start over at the top
   }
   if (pick == NONE) { enterBackoff(now); return; }
   connectTo(now, pick);
   _blind = true;
+  _p[pick].blind_tried = true;
 }
 
 void WifiCore::onConnected(uint32_t now) {
@@ -320,6 +329,7 @@ void WifiCore::onConnected(uint32_t now) {
   _connect_count++;
   _blind = false;
   clearStuck();
+  for (auto& p : _p) p.blind_tried = false;
   _p[_cur].auth_fails = 0;
 }
 

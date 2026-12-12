@@ -618,16 +618,16 @@ TEST(WifiCore, ANetworkThatIsAwayNeverRestartsOrReboots) {
   EXPECT_FALSE(r.core.rebootWanted());
 }
 
-TEST(WifiCore, BlindJoinsDoNotCountTowardsARestart) {
+TEST(WifiCore, BlindJoinsCountTowardsARestartEvenWithOneProfile) {   // was the opposite before #833
   Rig r;
   r.profile(0, "home", 90);
   r.ap("home");
-  r.scan_fails = true;   // every join is a blind one: the timeout says nothing about the stack
+  r.scan_fails = true;   // every join is a blind one: a driver that cannot scan is the stuck driver
   r.wedged = true; r.restart_cures = false;
   r.start();
   r.run(3 * 3600 * 1000u);
-  EXPECT_EQ(0u, r.restarts);
-  EXPECT_FALSE(r.core.rebootWanted());
+  EXPECT_GE(r.restarts, 1u);
+  EXPECT_TRUE(r.core.rebootWanted());
 }
 
 TEST(WifiCore, TheNetworkGoingAwayBeforeARestartEndsTheCount) {
@@ -738,4 +738,54 @@ TEST(WifiCore, NoRebootWithoutARestartFirst) {
 
 TEST(WifiCore, TheDefaultRebootComesTenMinutesAfterTheFirstTimeout) {
   EXPECT_EQ(600000u, WifiTiming().reboot_after_ms);
+}
+
+// ---- blind joins when scans fail (#833)
+
+TEST(WifiCore, BlindJoinsRotateAndCountTowardTheRestartAndTheReboot) {
+  Rig r;
+  r.profile(0, "home", 100); r.profile(1, "office", 50);
+  r.ap("home"); r.ap("office");
+  r.scan_fails = true;
+  r.wedged = true; r.restart_cures = false;   // blind joins never complete
+  r.start();
+  r.run(10 * 60000);
+  ASSERT_GE(r.connects.size(), 4u);
+  for (size_t i = 0; i < r.connects.size(); i++) EXPECT_EQ(i % 2, (size_t)r.connects[i]) << "attempt " << i;
+  EXPECT_GE(r.restarts, 1u) << "three blind timeouts restart the stack";
+  EXPECT_FALSE(r.core.rebootWanted()) << "not before reboot_after_ms from the first timeout";
+  r.run(r.t.reboot_after_ms);
+  EXPECT_TRUE(r.core.rebootWanted());
+}
+
+TEST(WifiCore, TheThirdBlindTimeoutIsTheOneThatRestarts) {
+  Rig r;
+  r.profile(0, "home", 100); r.profile(1, "office", 50);
+  r.scan_fails = true; r.wedged = true; r.restart_cures = false;
+  r.start();
+  while (r.restarts == 0 && r.now < 3600000) r.tick();
+  ASSERT_EQ(1u, r.restarts);
+  EXPECT_EQ(3u, r.connects.size());
+}
+
+TEST(WifiCore, ABlindRoundStartsOverAtTheTopWhenEveryProfileHadItsTry) {
+  Rig r;
+  r.profile(0, "home", 100); r.profile(1, "office", 50); r.profile(2, "phone", 10);
+  r.scan_fails = true; r.wedged = true; r.restart_cures = false;
+  r.start();
+  r.run(20 * 60000);
+  ASSERT_GE(r.connects.size(), 6u);
+  for (size_t i = 0; i < 6; i++) EXPECT_EQ(i % 3, (size_t)r.connects[i]) << "attempt " << i;
+}
+
+TEST(WifiCore, AScanThatRanAndSawNothingStillEndsTheCountBeforeARestart) {
+  Rig r;
+  r.profile(0, "home", 100); r.profile(1, "office", 50);
+  r.ap("home"); r.ap("office");
+  r.scan_empty = true;   // scans complete and see nothing: the device is away
+  r.wedged = true; r.restart_cures = false;
+  r.start();
+  r.run(2 * r.t.reboot_after_ms);
+  EXPECT_EQ(0u, r.restarts);
+  EXPECT_FALSE(r.core.rebootWanted());
 }
