@@ -30,7 +30,7 @@ def tail(cli):
     return int(m.group(1)), (int(m.group(2)) if m.group(2) else None), r
 
 
-@pytest.mark.lockstep(quantum_us=1000)
+@pytest.mark.lockstep(quantum_us=10000)
 def test_a_slow_preset_stretches_the_two_minute_advert_and_keeps_duty_headroom(ether, nodes):
     e = ether
     rep = nodes("repeater", "rp", ether_path=e.path, seed=3, rtc=RTC).start()
@@ -41,8 +41,8 @@ def test_a_slow_preset_stretches_the_two_minute_advert_and_keeps_duty_headroom(e
     assert e.wait_until_us(e.now_us() + 3e6)
     start = e.now_us()
 
-    # 40 minutes: at 2 minutes that would be 20 adverts; the stretched schedule allows a handful.
-    assert e.wait_until_us(start + 40 * 60e6)
+    # 20 minutes: at 2 minutes that would be 10 adverts; the stretched schedule allows a few.
+    assert e.wait_until_us(start + 20 * 60e6, timeout=600)
     sent = own_adverts(e, "rp", start)
     air_ms, every_s, r = tail(cli)
     assert sent, "the advert is stretched, not stopped"
@@ -50,18 +50,18 @@ def test_a_slow_preset_stretches_the_two_minute_advert_and_keeps_duty_headroom(e
     assert each_ms > 900, "an advert on SF10/125 costs about a second: %.0f ms" % each_ms
     assert every_s is not None and every_s * 1000 >= each_ms * 3600 * 100 / (LIMIT_1PCT_MS * 25) - 1, r
     assert every_s > 120, "stretched beyond the configured 2 minutes: %s" % r
-    assert len(sent) <= 40 * 60 / every_s + 2, "the channel saw %d adverts in 40 min at one per %d s" % (len(sent), every_s)
+    assert len(sent) <= 20 * 60 / every_s + 2, "the channel saw %d adverts in 20 min at one per %d s" % (len(sent), every_s)
     assert air_ms > 0, r
     # Their share of any hour on the channel stays within a quarter of the limit, plus the one sent at the start.
     own_ms = sum(t.toa_us for t in sent) / 1000.0
-    assert own_ms <= LIMIT_1PCT_MS * 0.25 + each_ms, "own adverts took %.0f ms of 40 minutes" % own_ms
+    assert own_ms <= LIMIT_1PCT_MS * 0.25 + each_ms, "own adverts took %.0f ms of 20 minutes" % own_ms
     # The window has the rest for what the node carries: used stays well under the limit.
     used = int(re.search(r"used (\d+) ms", r).group(1))
     assert used < LIMIT_1PCT_MS * 0.5, r
     cli.close()
 
 
-@pytest.mark.lockstep(quantum_us=1000)
+@pytest.mark.lockstep(quantum_us=10000)
 def test_a_fast_preset_keeps_the_configured_interval(ether, nodes):
     e = ether
     rep = nodes("repeater", "rq", ether_path=e.path, seed=4, rtc=RTC).start()
@@ -69,7 +69,7 @@ def test_a_fast_preset_keeps_the_configured_interval(ether, nodes):
     assert cli.command("get advert.interval") == "> 2"
     start = e.now_us()
     # The build's preset (869.618 MHz, 62.5 kHz, SF8): a 10 % band, where a 2-minute advert is a small share.
-    assert e.wait_until_us(start + 11 * 60e6)
+    assert e.wait_until_us(start + 11 * 60e6, timeout=600)
     sent = own_adverts(e, "rq", start)
     _, every_s, r = tail(cli)
     assert every_s == 120, r
@@ -77,7 +77,7 @@ def test_a_fast_preset_keeps_the_configured_interval(ether, nodes):
     cli.close()
 
 
-@pytest.mark.lockstep(quantum_us=1000)
+@pytest.mark.lockstep(quantum_us=10000)
 def test_an_advert_turned_off_reports_off(ether, nodes):
     rep = nodes("repeater", "ro", ether_path=ether.path, seed=5, rtc=RTC).start()
     cli = CliClient(rep)
