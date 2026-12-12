@@ -179,7 +179,7 @@ On every connect, and again every 5 minutes, the device publishes a retained mes
 
 ## Silent-upstream probe
 
-*(Since v0.4.11. On hardware only the unarmed case has run: a broker that does not grant the topic, where the probe never armed and the session stayed up. An armed probe, an echo and then a silent broker failing over, has not run on a board.)*
+*(Since v0.4.11; the remembered arming and the silent cool-down since v0.4.14. Run on a board, v0.4.14: a broker that echoed and then went silent was left after three misses, the device came back to it only when the 5-minute cool-down ended, left it again after three misses, and stayed away for 10 minutes. A broker that does not grant the topic never arms the probe, and the session stays up.)*
 
 A broker can keep the TCP session up and answer keepalives while it no longer delivers anything. The device would then sit on a dead session for good, since nothing drops. The probe finds that and fails over.
 

@@ -293,8 +293,10 @@ From these releases' notes. Each image was written over the cable, after the boa
 | v0.4.12 on a Heltec V3 Companion: a profile set to an absent network with a 30 s confirmation, never confirmed | the second profile joined in 3 s; the change reverted at 31 s and the first profile rejoined the same second | 2026-12-11, bench run, `connectivity` stream |
 | v0.4.12 on a Heltec V3 Companion: the joined profile's password made wrong by config, two networks in view | 4 of 5 runs joined the second profile 8 to 9 s after the edit. In 1 run the second profile was charged with the first one's failure and the board backed off for 2 min 20 s | 2026-12-11, bench run, `connectivity` stream |
 | v0.4.13 on a Heltec V3 Companion: the same check, 10 runs | 10 of 10 without the second profile charged: 9 joined it 7 to 10 s after the edit; in 1 the scan missed the second network, and it joined after one 5 s backoff, at 15 s | 2026-12-11, v0.4.13 release notes |
+| v0.4.14 on a Heltec V3 Companion: the MQTT silent-upstream probe armed, then the broker made silent, two cycles, two static brokers | left the silent broker after 3 missed probes (20 min after silence); back on it only when the 5-minute cool-down ended; that session started armed and left after 3 misses; back only after a 10-minute cool-down; no reboot | 2026-12-12, bench run |
+| v0.4.14 on a Heltec V3 Companion: `rf.request` just after boot, the duty window seeded full (868.3 MHz, 125 kHz, SF10, a 1% band) | `busy`, `duty`, `wait_s` 208, twice, nothing queued; after the wait the same request was admitted and its frame sent | 2026-12-12, bench run |
 
-Not run on a board for these releases: a signed update onto any of them; the Wi-Fi stack restart, reboot net and reboot-loop back-off; an armed silent-upstream probe; the compact report's `connectivity` field; `net.restart`, `device.reboot` over LoRa and `rf.request` on a Repeater; the loader in a release build; an image sent over LoRa into the Wio Tracker L1 stage.
+Not run on a board for these releases: a signed update onto any of them; the Wi-Fi stack restart, reboot net and reboot-loop back-off; the compact report's `connectivity` field; `net.restart`, `device.reboot` over LoRa and `rf.request` on a Repeater; the loader in a release build; an image sent over LoRa into the Wio Tracker L1 stage.
 
 ## Not yet verified on hardware
 
