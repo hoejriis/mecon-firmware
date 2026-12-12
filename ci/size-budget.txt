@@ -138,8 +138,8 @@ heltec_v4_companion_radio_wifi          1451008     118784
 heltec_v4_repeater                      1624064      84992
 heltec_v4_room_server                   1604608      89088
 t1000e_companion_radio_ble               659456     168960
-t1000e_companion_radio_usb               651264     164864
-t1000e_repeater                          592896      45056
+t1000e_companion_radio_usb               652288     164864
+t1000e_repeater                          593920      45056
 t1000e_room_server                       566272      49152
 WioTrackerL1_companion_radio_ble         694272      96256
 WioTrackerL1_companion_radio_usb         705536      91136
