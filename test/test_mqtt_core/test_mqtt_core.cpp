@@ -989,6 +989,11 @@ TEST(MqttCoreProbe, TwoSilentCyclesGiveFiveThenTenMinutesBeforeTheBrokerIsChosen
   EXPECT_GE(back, 5 * MIN);
   EXPECT_LT(back, 5 * MIN + 5000);
   EXPECT_TRUE(r.core.probeArmed());      // the new session on 0 starts armed
+  EXPECT_EQ(0, r.core.probeMissed());
+  const int before = r.disconnects;
+  r.echo = false;
+  r.run(12 * MIN);                       // one miss so far (at 10 min): the old session's three do not carry over
+  EXPECT_EQ(before, r.disconnects);
   x = untilSilentExit(r, false);
   back = backOnZero(r, x);
   EXPECT_GE(back, 10 * MIN);
