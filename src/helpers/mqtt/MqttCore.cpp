@@ -101,6 +101,9 @@ void MqttCore::profileChanged(uint32_t now, uint8_t index, bool credentials) {
   p.skip_hold = true;
   dropCands(index);
   _next_browse = now;
+  p.echoed = false;           // an edit forgets what the broker granted and any silent cool-down
+  p.silent_fails = 0;
+  p.silent_cooling = false;
   if (_state == MqttState::Off) return;
   if ((_state == MqttState::Connected || _state == MqttState::Connecting) && _cur == index && credentials) {
     _pending_disconnect = true;
@@ -130,6 +133,12 @@ bool MqttCore::profileCooling(uint8_t i, uint32_t now) {
   Per& p = _p[i];
   if (p.cooling && reached(now, p.cool_until)) p.cooling = false;
   return p.cooling;
+}
+
+bool MqttCore::silentCooling(uint8_t i, uint32_t now) {
+  Per& p = _p[i];
+  if (p.silent_cooling && reached(now, p.silent_until)) p.silent_cooling = false;
+  return p.silent_cooling;
 }
 
 bool MqttCore::privateAddress(uint32_t addr) {
@@ -179,6 +188,7 @@ void MqttCore::dropCands(uint8_t prof) {
 uint8_t MqttCore::availability(uint8_t i, uint32_t now, bool upgrade) {
   if (!usable(i)) return NONE;
   if (profileCooling(i, now)) return NONE;
+  if (silentCooling(i, now)) return NONE;
   const bool hold = upgrade && !_p[i].skip_hold;
   if (hold && (uint32_t)(now - _connected_at) < _t.hold_down_ms) return NONE;
   if (_profiles->p[i].kind == MqttProfile::Static) return STATIC_OK;
@@ -396,8 +406,9 @@ void MqttCore::onConnected(uint32_t now, bool verified) {
   p.fails = 0;
   if (_cur_cand != NONE && _c[_cur_cand].used) { _c[_cur_cand].fails = 0; _c[_cur_cand].cooling = false; }
   _connect_count++;
-  // A new session proves nothing yet: the first probe goes out one period in, and the watchdog arms on its echo.
-  _probe_armed = false;
+  // The first probe goes out one period in. A profile whose broker has echoed before starts armed (#820); a new one
+  // arms on its first echo. The miss count is per session.
+  _probe_armed = p.echoed;
   _probe_out = false;
   _probe_missed = 0;
   _next_probe = now + _t.probe_period_ms;
@@ -408,12 +419,22 @@ void MqttCore::onProbeEcho() {
   _probe_out = false;
   _probe_armed = true;
   _probe_missed = 0;
+  // A session with at least one echo is a good one: remember the grant, and clear the silent cool-down.
+  Per& p = _p[_cur];
+  p.echoed = true;
+  p.silent_fails = 0;
+  p.silent_cooling = false;
 }
 
 // A failure of the profile, or of the candidate it was reached through.
 void MqttCore::failCurrent(uint32_t now, MqttFail why, bool session) {
   Per& p = _p[_cur];
   p.fail = why;
+  if (why == MqttFail::Silent) {
+    if (p.silent_fails < 255) p.silent_fails++;
+    p.silent_cooling = true;
+    p.silent_until = now + escalate(_t.silent_cooldown_ms, _t.silent_cooldown_max_ms, p.silent_fails);
+  }
   const bool cand = _cur_cand != NONE && _c[_cur_cand].used;
   if (why == MqttFail::Pin) {
     // The certificate is not the anchor: that one broker is wrong, not the whole profile.
