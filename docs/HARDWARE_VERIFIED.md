@@ -275,7 +275,7 @@ These rows are from v0.4.0's release notes and the release-day board record. The
 
 Not run on a board for this release: a signed update to v0.4.0 from an earlier release; a file system damaged by a real cut write (the check drove the assert path); the protective sleep's trial boot, brownout boot and resume by voltage, and its busy gate (simulator only, or not run); current, wake time and rail state in sleep; and the Wio-E5 mini Companion, which has no release build.
 
-## v0.4.1 to v0.4.14 releases
+## v0.4.1 to v0.4.15 releases
 
 From these releases' notes. Each image was written over the cable, after the board's MAC or USB serial was checked and, on an ESP32, its boot slot read. None was installed by a signed update.
 
@@ -295,6 +295,7 @@ From these releases' notes. Each image was written over the cable, after the boa
 | v0.4.13 on a Heltec V3 Companion: the same check, 10 runs | 10 of 10 without the second profile charged: 9 joined it 7 to 10 s after the edit; in 1 the scan missed the second network, and it joined after one 5 s backoff, at 15 s | 2026-12-11, v0.4.13 release notes |
 | v0.4.14 on a Heltec V3 Companion: the MQTT silent-upstream probe armed, then the broker made silent, two cycles, two static brokers | left the silent broker after 3 missed probes (20 min after silence); back on it only when the 5-minute cool-down ended; that session started armed and left after 3 misses; back only after a 10-minute cool-down; no reboot | 2026-12-12, bench run |
 | v0.4.14 on a Heltec V3 Companion: `rf.request` just after boot, the duty window seeded full (868.3 MHz, 125 kHz, SF10, a 1% band) | `busy`, `duty`, `wait_s` 208, twice, nothing queued; after the wait the same request was admitted and its frame sent | 2026-12-12, bench run |
+| v0.4.15 on a Heltec V4 Repeater, freshly installed, advert interval at its 2-minute default (868.3 MHz, 125 kHz, SF10, a 1% band) | one advert estimated at 1,337 ms; the zero-hop advert spaced every 534 s instead of 120 s; 4 adverts in 36 minutes, 24.8% of the duty limit; the window drained from the boot seed of 36,000 ms to 22,048 ms | 2026-12-12, bench run, `get dutycycle` and `stats-packets` |
 
 Not run on a board for these releases: a signed update onto any of them; the Wi-Fi stack restart, reboot net and reboot-loop back-off; the compact report's `connectivity` field; `net.restart`, `device.reboot` over LoRa and `rf.request` on a Repeater; the loader in a release build; an image sent over LoRa into the Wio Tracker L1 stage.
 
