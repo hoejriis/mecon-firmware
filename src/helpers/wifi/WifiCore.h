@@ -14,8 +14,12 @@
 //  * Nothing reachable: back off (doubling, capped), then scan again.
 //  * A scan that could not run or never reported (scanFailed) tells nothing about what is in range, so the
 //    highest-priority profile that is not cooling down is tried directly ("blind join"). That also joins a hidden
-//    network when the scan is broken. A blind join that fails cools its profile down, so the next attempt takes the
-//    next profile instead of hammering the same one.
+//    network when the scan is broken. Blind joins rotate: a profile that had a blind try is skipped until every other
+//    configured profile not cooling down has had one, then the round starts over at the top (a link or a profile edit
+//    also starts it over). A cooldown alone does not do this: the backoff between attempts outlasts it.
+//  * A blind join that times out counts toward the stack restart and the reboot net like a timeout against a network the
+//    scan saw: a driver that cannot even scan is the stuck driver they are for. Only a scan that ran and saw none of the
+//    configured networks ends the count before a restart.
 #include <stdint.h>
 #include "WifiProfiles.h"
 
@@ -38,13 +42,13 @@ struct WifiTiming {
   uint32_t stable_ms = 30000;             // a link that lasted this long was a good one
   uint8_t max_quick_drops = 3;            // this many drops before stable_ms put the profile into cooldown
   uint32_t drop_cooldown_ms = 120000;
-  // A join that times out against a network the last scan saw can leave the driver unable to join again until the stack
-  // restarts (#787: after an access point reboot, 2 h of timeouts that one reboot cleared). This many consecutive such
-  // timeouts restart the Wi-Fi stack ...
+  // A join that times out against a network the last scan saw, or a blind join (the scan failed) that times out, can leave the driver unable to join again until the stack
+  // restarts (#787: after an access point reboot, 2 h of timeouts that one reboot cleared; #833: a driver whose scans
+  // fail and whose blind joins time out). This many consecutive such timeouts restart the Wi-Fi stack ...
   uint8_t restart_after_timeouts = 3;
   // ... and if no link has come back this long after the first of them, with a restart already done, the core asks for a
-  // reboot (rebootWanted()). Before a restart, a scan that sees no configured network ends the count, so a device away
-  // from its networks never asks. After one it does not: on 2026-12-11 a restarted stack stopped seeing the network it
+  // reboot (rebootWanted()). Before a restart, a scan that ran and saw no configured network ends the count, so a device
+  // away from its networks never asks (a scan that failed does not: it says nothing about what is in range). After one it does not: on 2026-12-11 a restarted stack stopped seeing the network it
   // had just failed to join, and the count ended where only a reboot would have helped (#787). The clock is checked on
   // every poll, not only when a join times out, because a stack that no longer sees the network has no joins to time out.
   uint32_t reboot_after_ms = 600000;
@@ -103,6 +107,7 @@ private:
     bool skip_hold;       // edited by the owner: the next sighting counts as having waited out the hold-down
     bool cooling;
     uint32_t cool_until;
+    bool blind_tried;     // had a blind join since the last link, edit or full round (scanFailed rotates through the profiles)
     WifiFail fail;
     uint8_t auth_fails;   // consecutive, reset by a successful join or an edit
     uint8_t quick_drops;
