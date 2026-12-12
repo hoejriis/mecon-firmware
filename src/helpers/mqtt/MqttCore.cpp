@@ -98,12 +98,12 @@ void MqttCore::profileChanged(uint32_t now, uint8_t index, bool credentials) {
   p.fail = MqttFail::None;
   p.cooling = false;
   p.fails = 0;
-  p.echoed = false;           // an edit forgets what the broker granted and any silent cool-down (#820)
-  p.silent_fails = 0;
-  p.silent_cooling = false;
   p.skip_hold = true;
   dropCands(index);
   _next_browse = now;
+  p.echoed = false;           // an edit forgets what the broker granted and any silent cool-down
+  p.silent_fails = 0;
+  p.silent_cooling = false;
   if (_state == MqttState::Off) return;
   if ((_state == MqttState::Connected || _state == MqttState::Connecting) && _cur == index && credentials) {
     _pending_disconnect = true;

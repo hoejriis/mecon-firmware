@@ -206,8 +206,8 @@ mutate mqtt_silent_count_kept_after_a_good_session $MQ_CORE "  p.echoed = true;
 mutate mqtt_edit_keeps_the_arming $MQ_CORE "  p.echoed = false;" "" unit:test_mqtt_core
 mutate mqtt_edit_keeps_the_silent_cooldown $MQ_CORE "  p.silent_fails = 0;
   p.silent_cooling = false;
-  p.skip_hold = true;" "  p.silent_fails = 0;
-  p.skip_hold = true;" unit:test_mqtt_core
+  if (_state == MqttState::Off) return;" "  p.silent_fails = 0;
+  if (_state == MqttState::Off) return;" unit:test_mqtt_core
 mutate mqtt_probe_silent_as_good_drop $MQ_CORE "failCurrent(now, MqttFail::Silent, false);" "failCurrent(now, MqttFail::Silent, true);" unit:test_mqtt_core
 mutate mqtt_probe_hold_ignored $MQ_CORE "      if (_probe_hold) {" "      if (false) {" unit:test_mqtt_core
 mutate mqtt_probe_in_the_first_period $MQ_CORE "  _next_probe = now + _t.probe_period_ms;
