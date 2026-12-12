@@ -11,3 +11,8 @@ mutate rf_relay_not_listed $CI '  if (m->rfBuilt()) add("rf.request");' '' "$RT:
 mutate rf_relay_no_rf_stream $CH '           (_rf_send ? (1u << SID_RF) : 0);' '           0;' $RT::test_a_repeater_relays_a_signed_request_and_brings_the_signed_reply_back
 mutate rf_relay_peer_not_searched $RM '  if (_rf_peer && mesh::Identity(_rf_peer_key).isHashMatch(hash)) matching_peer_indexes[n++] = RF_PEER;' '' $RT::test_a_repeater_relays_a_signed_request_and_brings_the_signed_reply_back
 mutate rf_relay_reply_dropped $RM '  if (_rf_reply) _rf_reply(_rf_reply_user, key, data, len);' '' $RT::test_a_repeater_whose_network_is_down_is_rebooted_through_a_relay
+# Admission by airtime (#822): the whole message against the duty window before anything is queued, on both roles.
+CM=examples/companion_radio/MeconIface.cpp
+mutate rf_relay_repeater_no_duty_admission $CI '    const RfAdmit a = rfAdmit(_duty_wait(_duty_user, rfRequestPacketBytes(), rfFrameCount(strlen(msg))), &wait_s);' '    const RfAdmit a = RF_FITS; (void)wait_s;' $RT::test_a_relay_with_a_full_duty_window_answers_busy_and_sends_nothing_then_carries_the_same_request
+mutate rf_relay_companion_no_duty_admission $CM '    const RfAdmit a = rfAdmit(dutyWaitFor(rfRequestPacketBytes(), rfFrameCount(strlen(msg))), &wait_s);' '    const RfAdmit a = RF_FITS; (void)wait_s;' sim/tests/test_lora_management.py::test_a_companion_relay_with_a_full_duty_window_answers_busy_and_queues_nothing_then_carries_the_request
+mutate rf_relay_duty_wait_not_answered $CI '      c.wait_s = wait_s;' '' $RT::test_a_relay_with_a_full_duty_window_answers_busy_and_sends_nothing_then_carries_the_same_request

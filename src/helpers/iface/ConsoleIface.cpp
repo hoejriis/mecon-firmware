@@ -1753,7 +1753,7 @@ void ConsoleIface::loraTick(uint32_t now) {
     }
     _lora.release(*p);
   }
-  _lora.tick(now, _lora_send, _lora_send_user);
+  _lora.tick(now, _lora_send, _lora_send_user, _duty_wait, _duty_user);
 }
 
 void ConsoleIface::loop(uint32_t now, Print& out) {
@@ -2005,6 +2005,20 @@ Status ConsoleIface::rfRequest(OpContext& c) {
   const int xt = jsonFind(d, c.req->args, "xid");
   int64_t xv = 0;
   if (xt >= 0 && !jsonGetInt(d, xt, 0, 255, &xv)) { free(msg); return ST_INVALID; }
+  // The whole message's airtime against the duty window before anything is kept: frames that drip out past the target's
+  // reassembly window are lost together. Nothing is queued when it does not fit.
+  if (_duty_wait) {
+    uint32_t wait_s;
+    const RfAdmit a = rfAdmit(_duty_wait(_duty_user, rfRequestPacketBytes(), rfFrameCount(strlen(msg))), &wait_s);
+    if (a != RF_FITS) {
+      wipe(msg, strlen(msg));
+      free(msg);
+      if (a == RF_NEVER) { c.error = "too-large"; return ST_INVALID; }
+      c.error = "duty";
+      c.wait_s = wait_s;
+      return ST_BUSY;
+    }
+  }
   memcpy(_rf_to, to, 32);
   _rf_out = reinterpret_cast<uint8_t*>(msg);
   _rf_len = strlen(msg);

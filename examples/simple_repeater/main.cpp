@@ -319,6 +319,9 @@ void setup() {
       if (p.channel) return static_cast<MyMesh*>(u)->loraChannelReply(p.key, f, n);
       return static_cast<MyMesh*>(u)->loraReply(p.key, p.secret, p.path, p.path_len, f, n, flood_ok);
     }, &the_mesh);
+    the_iface.setLoraDuty([](void* u, size_t bytes, unsigned frames) {
+      return static_cast<MyMesh*>(u)->dutyWaitFor(bytes, frames);
+    }, &the_mesh);
     // rf.request (#800): this Repeater relays a manager's signed request to a node; the reply comes back on the rf stream
     the_iface.setRfSend([](void* u, const uint8_t* to, const uint8_t* f, size_t n) {
       return static_cast<MyMesh*>(u)->rfSend(to, f, n);

@@ -367,6 +367,90 @@ TEST(LoraLink, AReplyPathIsTheFloodReversed) {
   EXPECT_EQ((uint8_t)LoraLink::PATH_UNKNOWN, loraReplyPath(true, 2, 2, path, out, 3)) << "does not fit";
 }
 
+// The duty window and a multi-frame message: the admission arithmetic, and a reply that starts only once the whole of it fits.
+TEST(LoraDuty, AdmissionFitsWaitsOrNeverFits) {
+  uint32_t ws = 99;
+  EXPECT_EQ(RF_FITS, rfAdmit(0, &ws));
+  EXPECT_EQ(0u, ws);
+  EXPECT_EQ(RF_WAIT, rfAdmit(1, &ws));
+  EXPECT_EQ(1u, ws) << "a wait under a second is one";
+  EXPECT_EQ(RF_WAIT, rfAdmit(1000, &ws));
+  EXPECT_EQ(1u, ws);
+  EXPECT_EQ(RF_WAIT, rfAdmit(1001, &ws));
+  EXPECT_EQ(2u, ws) << "ceil seconds";
+  EXPECT_EQ(RF_NEVER, rfAdmit(DUTY_NEVER, &ws));
+}
+
+TEST(LoraDuty, FramesAndPacketBytes) {
+  EXPECT_EQ(1u, rfFrameCount(1));
+  EXPECT_EQ(1u, rfFrameCount(LORA_REQ_PAYLOAD));
+  EXPECT_EQ(2u, rfFrameCount(LORA_REQ_PAYLOAD + 1));
+  EXPECT_EQ(8u, rfFrameCount(LORA_MSG_MAX));
+  EXPECT_EQ(16u, loraPacketBytes(1, 0) - (1 + 4 + 1 + 1 + 32 + 2)) << "the cipher pads to a block";
+  EXPECT_GE(rfRequestPacketBytes(), LORA_ANON_TAG + LORA_HDR + LORA_REQ_PAYLOAD) << "never under the datagram itself";
+  EXPECT_LE(rfRequestPacketBytes(), LORA_PACKET_MAX);
+  EXPECT_EQ(LORA_PACKET_MAX, loraPacketBytes(1000, 0)) << "capped at the radio's packet";
+}
+
+struct Gate { uint32_t wait = 0; int asked = 0; size_t bytes = 0; unsigned frames = 0; };
+static uint32_t gateFn(void* u, size_t bytes, unsigned frames) {
+  Gate* g = static_cast<Gate*>(u);
+  g->asked++; g->bytes = bytes; g->frames = frames;
+  return g->wait;
+}
+
+TEST(LoraDuty, AMultiFrameReplyStartsOnlyOnceItFits) {
+  LoraLink l;
+  ASSERT_EQ(LoraLink::F_COMPLETE, feed(l, KEY_A, frame(3, 0, 1, 5), 1000));
+  LoraLink::Peer* p = l.nextComplete();
+  ASSERT_NE(nullptr, p);
+  const std::string msg(LORA_REPLY_PAYLOAD * 2 + 10, 'r');   // three frames
+  ASSERT_TRUE(l.queueReply(*p, msg.data(), msg.size(), true, 1000));
+  l.release(*p);
+  Sent s;
+  Gate g;
+  g.wait = 5000;
+  l.tick(1000, sendTo, &s, gateFn, &g);
+  l.tick(3000, sendTo, &s, gateFn, &g);
+  EXPECT_EQ(0u, s.frames.size()) << "nothing goes while the whole reply does not fit";
+  EXPECT_EQ(3u, g.frames);
+  EXPECT_GE(g.bytes, LORA_REPLY_HDR + LORA_REPLY_PAYLOAD);
+  g.wait = 0;
+  l.tick(4000, sendTo, &s, gateFn, &g);
+  EXPECT_EQ(1u, s.frames.size());
+  const int asked = g.asked;
+  g.wait = 5000;   // later frames are not held: the first has gone, the rest follow the gap
+  l.tick(4000 + LORA_FRAME_GAP_MS, sendTo, &s, gateFn, &g);
+  l.tick(4000 + 2 * LORA_FRAME_GAP_MS, sendTo, &s, gateFn, &g);
+  EXPECT_EQ(3u, s.frames.size());
+  EXPECT_EQ(asked, g.asked) << "asked once, at the start";
+}
+
+TEST(LoraDuty, AReplyThatNeverFitsIsDroppedAtItsDeadlineAndASingleFrameIsNotGated) {
+  LoraLink l;
+  ASSERT_EQ(LoraLink::F_COMPLETE, feed(l, KEY_A, frame(3, 0, 1, 5), 1000));
+  LoraLink::Peer* p = l.nextComplete();
+  const std::string big(LORA_REPLY_PAYLOAD + 1, 'r');
+  ASSERT_TRUE(l.queueReply(*p, big.data(), big.size(), true, 1000));
+  l.release(*p);
+  Sent s;
+  Gate g;
+  g.wait = DUTY_NEVER;
+  l.tick(1000 + LORA_REPLY_MS - 1, sendTo, &s, gateFn, &g);
+  EXPECT_EQ(0u, s.frames.size());
+  l.tick(1000 + LORA_REPLY_MS, sendTo, &s, gateFn, &g);
+  EXPECT_EQ(1u, l.counts().dropped_deadline);
+  ASSERT_EQ(LoraLink::F_COMPLETE, feed(l, KEY_B, frame(4, 0, 1, 5), 2000000));
+  p = l.nextComplete();
+  ASSERT_NE(nullptr, p);
+  ASSERT_TRUE(l.queueReply(*p, "ok", 2, true, 2000000));
+  l.release(*p);
+  const int asked = g.asked;
+  l.tick(2000000, sendTo, &s, gateFn, &g);
+  EXPECT_EQ(1u, s.frames.size()) << "one frame is not held for the window";
+  EXPECT_EQ(asked, g.asked);
+}
+
 int main(int argc, char** argv) {
   ::testing::InitGoogleTest(&argc, argv);
   return RUN_ALL_TESTS();

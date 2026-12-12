@@ -57,6 +57,8 @@ void resultIdOf(const char* msg, size_t len, char* id);
 // The one refusal with a result: the mark is what the caller needs to continue, and deployment.get shows it to anyone.
 // writeResult never writes a result beside a status other than ok, so a handler's data cannot leak with a refusal.
 int writeReplayRefusal(char* buf, size_t cap, const char* id, uint32_t mark);
+// The other: a busy answer that says when to try again, {"result":{"wait_s":n}} (a handler sets OpContext::wait_s).
+int writeBusyWait(char* buf, size_t cap, const char* id, const char* error, uint32_t wait_s);
 int writeEvent(char* buf, size_t cap, const char* ev, uint32_t seq, uint32_t epoch, bool ts_known, int64_t ts,
                const char* data_json);
 

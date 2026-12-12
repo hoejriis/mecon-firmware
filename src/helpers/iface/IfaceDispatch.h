@@ -16,6 +16,7 @@ struct OpContext {
   JsonWriter* out;        // positioned inside the "result" object: write members only
   const char* error;      // a handler returning ST_FAILED sets a short reason here
   void* user;
+  uint32_t wait_s;        // a handler answering ST_BUSY sets the seconds until it may be retried: the answer carries {"wait_s":n}
 };
 typedef Status (*OpHandler)(OpContext& ctx);
 

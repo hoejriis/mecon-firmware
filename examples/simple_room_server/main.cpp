@@ -243,6 +243,10 @@ void setup() {
       if (p.channel) return static_cast<MyMesh*>(u)->loraChannelReply(p.key, f, n);
       return static_cast<MyMesh*>(u)->loraReply(p.key, p.secret, p.path, p.path_len, f, n, flood_ok);
     }, &the_mesh);
+    the_iface.setLoraDuty([](void*, size_t bytes, unsigned frames) {
+      const uint64_t need = (uint64_t)radio_driver.getEstAirtimeFor((int)bytes) * frames;
+      return the_mesh.getDutyWaitMs(need > 0xFFFFFFFEull ? 0xFFFFFFFEu : (uint32_t)need);
+    }, nullptr);
 #ifdef DISPLAY_CLASS
     if (display.frameDrawn()) the_iface.attachScreen(&display);   // began at the top of setup: it drew "Please wait..."
 #endif

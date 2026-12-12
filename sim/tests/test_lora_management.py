@@ -22,6 +22,18 @@ KINDS = ["companion_standalone", "repeater", "room_server"]
 FAST = "869.525,250,7,5"   # the 10% band and short packets: the default's 1% would hold most of a message for many minutes
 
 
+def rf_request(i, args, timeout=300.0):
+    """rf.request, tried again while the relay's duty window cannot take the whole message (busy, error duty, wait_s): a node just
+    booted has the hour's window seeded full. Anything else is returned as it is."""
+    end = time.time() + timeout
+    while True:
+        r = i.request("rf.request", args)
+        if r["status"] != "busy" or r.get("error") != "duty" or time.time() > end:
+            return r
+        assert r["result"]["wait_s"] >= 1, r
+        time.sleep(0.5)
+
+
 class Radio:
     """The manager's Companion."""
 
@@ -49,7 +61,7 @@ class Radio:
             args["slot"] = slot
         if xid is not None:
             args["xid"] = xid
-        r = self.i.request("rf.request", args)
+        r = rf_request(self.i, args)
         assert r["status"] == "ok", r
         assert not mecon_schema.check(r["result"], mecon_schema.load("rf.request.result.json")), r
         xid = r["result"]["xid"]
@@ -147,7 +159,7 @@ def test_unverified_answers_stay_within_their_budget(ether, nodes):
     assert m.send(d.node_key, wrap(d.node_key, "status.get", {}, job=None, rid="s0")), "the window's boot seed is past"
     t0 = time.time()
     for i in range(7):   # a burst from one sender: the budget is shared, so more keys would change nothing
-        assert m.i.request("rf.request", {"to": d.node_key, "message": json.dumps({"v": 1, "id": "u%d" % i, "op": "status.get"})})["status"] == "ok"
+        assert rf_request(m.i, {"to": d.node_key, "message": json.dumps({"v": 1, "id": "u%d" % i, "op": "status.get"})})["status"] == "ok"
         time.sleep(1.0)
     while time.time() < t0 + 14:
         msg = m.i.read_message(0.5)
@@ -223,7 +235,7 @@ def test_a_retry_under_the_same_number_fills_a_gap_on_the_channel(ether, nodes):
     text = json.dumps(wrap(d.node_key, "config.apply", apply_name("Filled"), job=1), separators=(",", ":"))
     ether.set_loss("mgrcg", "cg", 0.35, both=False)   # the request loses frames, and the reply does not
     args = {"to": d.node_key, "message": text, "slot": CH}
-    q = m.i.request("rf.request", args)
+    q = rf_request(m.i, args)
     assert q["status"] == "ok", q
     xid = q["result"]["xid"]
     res = None
@@ -235,7 +247,7 @@ def test_a_retry_under_the_same_number_fills_a_gap_on_the_channel(ether, nodes):
                 res = json.loads(msg["data"]["message"])
         if res:
             break
-        assert m.i.request("rf.request", dict(args, xid=xid))["status"] == "ok"
+        assert rf_request(m.i, dict(args, xid=xid))["status"] == "ok"
     assert res and res["status"] == "ok", res
     assert "Filled" in d.name()
 
@@ -459,6 +471,20 @@ ONE_PERCENT = "868.3,125,10,5"   # a 1 % band, 36 s an hour; at SF10 a report ne
 
 def anonymous_datagrams(ether, name):
     return [t for t in ether.tx_of(name) if (t.data[0] >> 2) & 15 == 7]   # a report; a boot's advert is not one
+
+
+def test_a_companion_relay_with_a_full_duty_window_answers_busy_and_queues_nothing_then_carries_the_request(ether, nodes):
+    d, m = enrolled(nodes, ether, "repeater", "cb")   # the manager's Companion has just booted: its window is seeded full
+    msg = json.dumps(wrap(d.node_key, "status.get", job=None, rid="busy-1"), separators=(",", ":"))
+    args = {"to": d.node_key, "message": msg}
+    r = m.i.request("rf.request", args)
+    assert r["status"] == "busy" and r["error"] == "duty" and r["result"]["wait_s"] >= 1, r
+    time.sleep(1)
+    assert not anonymous_datagrams(ether, "mgrcb"), "nothing queued, so nothing sent"
+    again = m.i.request("rf.request", args)
+    assert again["status"] == "busy" and again["error"] == "duty", "and nothing kept: it is not refused as rf-busy: %s" % again
+    reply = m.send(d.node_key, msg)   # tries again until the window has room
+    assert reply and reply["status"] == "ok", reply
 
 
 @pytest.mark.timescale(10)
@@ -885,7 +911,7 @@ def test_an_rf_reply_waits_for_room_behind_observations(ether, nodes, tmp_path):
     m = Radio(nodes, ether, "rfo", extra=["--tx-hold-file", str(hold)])
     assert m.i.request("sub.start", {"stream": "observations", "lifetime_s": 300})["status"] == "ok"
     msg = json.dumps(wrap(d.node_key, "status.get", job=None, rid="ro1"), separators=(",", ":"))
-    r = m.i.request("rf.request", {"to": d.node_key, "message": msg})
+    r = rf_request(m.i, {"to": d.node_key, "message": msg})
     assert r["status"] == "ok", r
     xid = r["result"]["xid"]
     assert "events_dropped" not in m.i.request("status.get")["result"], "nothing dropped yet, so nothing said"
@@ -989,7 +1015,7 @@ def test_a_reply_missing_frames_expires_counted_with_the_frames_that_came(ether,
     d, m = enrolled(nodes, ether, "companion_standalone", "rfx")
     msg = json.dumps(wrap(d.node_key, "status.get", job=None, rid="x1"), separators=(",", ":"))
     sent = len(ether.tx_log)
-    assert m.i.request("rf.request", {"to": d.node_key, "message": msg})["status"] == "ok"
+    assert rf_request(m.i, {"to": d.node_key, "message": msg})["status"] == "ok"
     end = time.time() + 90
     while time.time() < end and not any(t.src == "rfx" and t.length > 100 and "mgrrfx" in t.delivered_to
                                         for t in ether.tx_log[sent:]):   # a reply frame, delivered

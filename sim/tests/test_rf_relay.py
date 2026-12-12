@@ -31,16 +31,24 @@ def pair(nodes, ether, name, kind="repeater"):
     return d, r
 
 
-def relay(r, to, message, timeout=60.0, signed=True, **extra):
-    """The message to node key `to` through relay r: (r's own result, the reply as a parsed message or None)."""
+def relay(r, to, message, timeout=60.0, signed=True, retry=True, **extra):
+    """The message to node key `to` through relay r: (r's own result, the reply as a parsed message or None). A relay whose duty
+    window cannot take the message answers busy/duty with wait_s: with retry the request is sent again until it can."""
     args = {"to": to, "message": json.dumps(message, separators=(",", ":"))}
     args.update(extra)
     rid = "rf-%d" % next(_rids)
-    if signed:
-        r.job = getattr(r, "job", 0) + 1   # a signed write carries its job number, above the last (replay)
-        got = r.send(wrap(r.node_key, "rf.request", args, job=r.job, rid=rid))
-    else:
-        got = r.i.request("rf.request", args, rid=rid)
+    give_up = time.time() + 300
+    while True:
+        if signed:
+            r.job = getattr(r, "job", 0) + 1   # a signed write carries its job number, above the last (replay)
+            got = r.send(wrap(r.node_key, "rf.request", args, job=r.job, rid=rid))
+        else:
+            got = r.i.request("rf.request", args, rid=rid)
+        if retry and got["status"] == "busy" and got.get("error") == "duty" and time.time() < give_up:
+            rid = "rf-%d" % next(_rids)
+            time.sleep(0.5)
+            continue
+        break
     if got["status"] != "ok":
         return got, None
     assert not mecon_schema.check(got["result"], mecon_schema.load("rf.request.result.json")), got
@@ -78,6 +86,23 @@ def test_a_repeater_whose_network_is_down_is_rebooted_through_a_relay(ether, nod
     _, reply = relay(r, d.node_key, wrap(d.node_key, "device.reboot", job=1), timeout=100)
     assert reply and reply["status"] == "ok" and reply["result"] == {}, reply
     assert d.n.wait_exit(90) == 75, "the target reboots, once its answer has gone out"
+
+
+def test_a_relay_with_a_full_duty_window_answers_busy_and_sends_nothing_then_carries_the_same_request(ether, nodes):
+    d, r = pair(nodes, ether, "rw")   # a boot seeds the hour's window full
+    msg = wrap(d.node_key, "status.get", job=None, rid="via-relay")   # a signed wrapper: more than one frame
+    sent_before = len(anonymous_datagrams(ether, "rwr"))
+    got, reply = relay(r, d.node_key, msg, retry=False)
+    assert got["status"] == "busy" and got["error"] == "duty", got
+    assert got["result"]["wait_s"] >= 1, got
+    time.sleep(1)
+    assert len(anonymous_datagrams(ether, "rwr")) == sent_before, "nothing queued, nothing sent"
+    assert not [e for e in r.i.events if e.get("ev") == "rf"], "and nothing came back"
+    # the same request, once the window has room: accepted at once, and every frame goes out together
+    got, reply = relay(r, d.node_key, msg, timeout=100)
+    assert got["status"] == "ok" and got["result"]["frames"] >= 2, got
+    assert reply and reply["status"] == "ok", reply
+    assert reply["result"]["lora"]["frames"] >= 2, "the target reassembled all of it"
 
 
 def test_an_unsigned_relay_request_is_refused_and_nothing_goes_on_the_air(ether, nodes):
