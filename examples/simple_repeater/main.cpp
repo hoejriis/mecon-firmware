@@ -312,9 +312,12 @@ void setup() {
         [](void* u) { return static_cast<MyMesh*>(u)->getDutyLimitMs(); },
         [](void* u) { return static_cast<MyMesh*>(u)->rawFreePackets(); },
         [](void* u, const mesh::Packet& p) { return static_cast<MyMesh*>(u)->rawSend(p); },
+        [](void* u, const uint8_t* h) { return static_cast<MyMesh*>(u)->rawCancel(h); },
         &the_mesh});
     the_mesh.setRawTxDone([](void* u, const mesh::Packet* p, bool ok) { static_cast<Iface::ConsoleIface*>(u)->onRawTx(p, ok); },
                           &the_iface);
+    the_mesh.setRawHeld([](void* u, const mesh::Packet* p, uint32_t wait) { static_cast<Iface::ConsoleIface*>(u)->onRawHeld(p, wait); },
+                        &the_iface);
     the_iface.setLoraSend([](void* u, const Iface::LoraLink::Peer& p, const uint8_t* f, size_t n, bool flood_ok) {
       if (p.channel) return static_cast<MyMesh*>(u)->loraChannelReply(p.key, f, n);
       return static_cast<MyMesh*>(u)->loraReply(p.key, p.secret, p.path, p.path_len, f, n, flood_ok);

@@ -237,6 +237,7 @@ public:
   // packet.transmit (#537): the seen table, the pool and the duty window as the interface needs them, and the send.
   bool rawSeen(const mesh::Packet& p) { return getTables()->wasSeen(&p); }
   bool rawSend(const mesh::Packet& p);
+  bool rawCancel(const uint8_t* hash);   // takes the queued packet with this hash out of the send queue
   int rawFreePackets() const { return _mgr->getFreeCount(); }
   uint32_t rawAirtimeMs(size_t raw_len) { return _radio->getEstAirtimeFor((int)raw_len); }
   // Until `frames` packets of `bytes` fit the duty window if nothing else is sent: 0 now, 0xFFFFFFFF never (LoraLink.h DutyWaitFn).
@@ -246,6 +247,9 @@ public:
   }
   typedef void (*RawTxDoneFn)(void* user, const mesh::Packet* p, bool ok);
   void setRawTxDone(RawTxDoneFn fn, void* user) { _raw_done = fn; _raw_done_user = user; }
+  typedef void (*RawHeldFn)(void* user, const mesh::Packet* p, uint32_t wait_ms);
+  void setRawHeld(RawHeldFn fn, void* user) { _raw_held = fn; _raw_held_user = user; }
+  void onDutyHold(mesh::Packet* packet, uint32_t wait_ms) override;
   // rf.request (ConsoleIface::setRfSend): one request frame to a node, as an anonymous request datagram, zero-hop or by flood
   // as Iface::RfRoute decides. The node becomes the relay peer, whose reply datagrams this mesh opens and hands to fn.
   bool rfSend(const uint8_t* to, const uint8_t* frame, size_t n);
@@ -379,6 +383,8 @@ public:
 
 #ifdef ENABLE_MECON_IFACE
   RawTxDoneFn _raw_done = nullptr;
+  RawHeldFn _raw_held = nullptr;
+  void* _raw_held_user = nullptr;
   Iface::FmcPing _fmc;
   void* _raw_done_user = nullptr;
   static const int RF_PEER = -2;   // in matching_peer_indexes: the relay peer, no ACL entry
