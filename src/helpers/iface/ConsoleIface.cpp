@@ -273,11 +273,15 @@ Status opChanList(OpContext& c) { return withChannels(c, opChannelList); }
 Status opChanGet(OpContext& c) { return withChannels(c, opChannelGet); }
 Status opChanPut(OpContext& c) {
   MgmtHost h = self(c)->mgmtHost();
-  return mgmtGuardChannel(c, h, opChannelPut, "channel.put");
+  const Status st = mgmtGuardChannel(c, h, opChannelPut, "channel.put");
+  if (st == ST_OK) self(c)->scheduleStream(SID_INVENTORY, millis());   // a confirmed write is followed by a snapshot now (#826)
+  return st;
 }
 Status opChanRemove(OpContext& c) {
   MgmtHost h = self(c)->mgmtHost();
-  return mgmtGuardChannel(c, h, opChannelRemove, "channel.remove");
+  const Status st = mgmtGuardChannel(c, h, opChannelRemove, "channel.remove");
+  if (st == ST_OK) self(c)->scheduleStream(SID_INVENTORY, millis());   // (#826)
+  return st;
 }
 Status withRegions(OpContext& c, Status (*op)(OpContext&, RegionHost&)) {
   RegionHost h = self(c)->regionHost();
