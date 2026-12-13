@@ -132,13 +132,13 @@ Heltec_v3_companion_radio_ble           1477632     122880
 Heltec_v3_companion_radio_standalone    1879040     141312
 Heltec_v3_companion_radio_usb            731136      41984
 Heltec_v3_companion_radio_wifi          1462272     118784
-Heltec_v3_repeater                      1636352      84992
+Heltec_v3_repeater                      1637376      84992
 Heltec_v3_room_server                   1616896      89088
 heltec_v4_companion_radio_ble           1498112     122880
 heltec_v4_companion_radio_standalone    1867776     141312
 heltec_v4_companion_radio_usb            722944      41984
 heltec_v4_companion_radio_wifi          1451008     118784
-heltec_v4_repeater                      1624064      84992
+heltec_v4_repeater                      1625088      84992
 heltec_v4_room_server                   1604608      89088
 t1000e_companion_radio_ble               659456     168960
 t1000e_companion_radio_usb               652288     164864
