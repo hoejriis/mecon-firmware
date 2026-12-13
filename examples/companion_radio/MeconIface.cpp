@@ -733,8 +733,16 @@ Status withMgmt(OpContext& c, Status (*op)(OpContext&)) {
 }
 Status opMgmtGetW(OpContext& c) { return withMgmt(c, opMgmtGet); }
 Status opMgmtBindW(OpContext& c) { return withMgmt(c, opMgmtBind); }
-Status opMgmtRotateW(OpContext& c) { return withMgmt(c, opMgmtRotate); }
-Status opMgmtUnbindW(OpContext& c) { return withMgmt(c, opMgmtUnbind); }
+// rotate may rename the slot, so it changes what the inventory lists; unbind does only when it removes the slot's channel.
+// bind records the binding and leaves the channel table as it was. A change that is later reverted schedules again (jobRevert).
+Status opMgmtRotateW(OpContext& c) { return inventoryAfterWrite(c, withMgmt(c, opMgmtRotate)); }
+Status opMgmtUnbindW(OpContext& c) {
+  bool remove = false;
+  const int rt = c.req->args >= 0 ? jsonFind(*c.doc, c.req->args, "remove") : -1;
+  if (rt >= 0) jsonGetBool(*c.doc, rt, &remove);
+  const Status st = withMgmt(c, opMgmtUnbind);
+  return remove ? inventoryAfterWrite(c, st) : st;
+}
 Status withScope(OpContext& c, Status (*op)(OpContext&, ScopeHost&)) {
   ScopeHost h = self(c)->scopeHost();
   return op(c, h);

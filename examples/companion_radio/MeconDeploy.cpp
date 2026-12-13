@@ -130,6 +130,7 @@ bool MeconIface::jobRevert(void* user, Iface::Job& j) {
   if (Iface::mgmtOwnsJob(j)) {   // the management channel's ops, by exact name (MgmtChannel.cpp)
     if (!Iface::mgmtRevert(m->mgmtHost(), j)) return false;
     m->_lora_bound_dirty = true;
+    m->scheduleStream(Iface::SID_INVENTORY, millis());   // the revert changed the channel table: the stream must not keep the old slot (#826)
     m->_jobs.table()->setState(&j, Iface::JOB_REVERTED);
     return true;
   }

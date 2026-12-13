@@ -5,12 +5,15 @@ import os
 import sys
 import time
 
+import pytest
+
+sys.path.insert(0, os.path.dirname(__file__))
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "..", "tools"))
 import mecon_iface  # noqa: E402
 from sim.harness import CompanionClient  # noqa: E402
 
 RTC = 1792800000
-KEY = bytes(range(0x10, 0x20))
+KEY = bytes(range(0x10, 0x20))   # also used by the management-channel setup below
 PERIOD_S = 3600   # far beyond any wait here: a snapshot that arrives was caused by the write
 
 
@@ -111,3 +114,61 @@ def test_a_burst_of_writes_gives_at_most_two_snapshots_and_the_last_has_them_all
     assert 1 <= len(complete) <= 2, got
     newest = complete[-1]
     assert {bytes([k]).hex() * 32 for k in ks} <= keys(newest), got
+
+
+# ---- the management channel's own changes (sim/tests/test_mgmt_channel.py drives the same ops)
+
+def ble_with_inventory(nodes, name):
+    from test_device_interface import PIN, ble_boot
+    from test_mgmt_channel import companion_client, ble, put as chput, state, wait_job   # noqa: F401
+    n = ble_boot(nodes, name, PIN)
+    u, ui = companion_client(n)
+    assert chput(ui, 2, "ops", KEY)["status"] == "ok"
+    assert ui.request("mgmt.channel.bind", {"slot": 2})["status"] == "ok"
+    u.close()
+    b, i = ble(n)
+    r = i.request("sub.start", {"stream": "inventory", "period_s": PERIOD_S, "lifetime_s": 600})
+    assert r["status"] == "ok", r
+    snapshots(i, 8.0, until_idle=2.0)
+    return i, wait_job
+
+
+def channel_names(s):
+    return {e["name"] for e in s["entries"] if e["kind"] == "channel"}
+
+
+@pytest.mark.timescale(10)
+def test_a_rotation_that_renames_the_slot_is_followed_by_a_snapshot(nodes):
+    i, wait_job = ble_with_inventory(nodes, "iw6")
+    r = i.request("mgmt.channel.rotate", {"secret": bytes(range(0x50, 0x60)).hex(), "name": "renamed", "confirm": {"within_s": 60}})
+    assert r["status"] == "ok", r
+    got = [s for s in snapshots(i, 10.0, until_idle=2.0).values() if s["last"]]
+    assert got and "renamed" in channel_names(got[-1]), got
+
+
+@pytest.mark.timescale(10)
+def test_a_revert_of_an_unconfirmed_change_is_followed_by_a_snapshot_without_it(nodes):
+    i, wait_job = ble_with_inventory(nodes, "iw7")
+    r = i.request("mgmt.channel.rotate", {"secret": bytes(range(0x50, 0x60)).hex(), "name": "tentative", "confirm": {"within_s": 30}})
+    assert r["status"] == "ok", r
+    first = [s for s in snapshots(i, 6.0, until_idle=2.0).values() if s["last"]]
+    assert first and "tentative" in channel_names(first[-1]), first
+    assert wait_job(i, r["result"]["job"]) == "reverted"
+    after = [s for s in snapshots(i, 10.0, until_idle=2.0).values() if s["last"]]
+    assert after and "tentative" not in channel_names(after[-1]) and "ops" in channel_names(after[-1]), after
+
+
+@pytest.mark.timescale(10)
+def test_an_unbind_that_removes_the_slot_is_followed_by_a_snapshot_and_a_plain_unbind_is_not(nodes):
+    i, wait_job = ble_with_inventory(nodes, "iw8")
+    r = i.request("mgmt.channel.unbind", {"confirm": {"within_s": 60}})
+    assert r["status"] == "ok", r
+    assert snapshots(i, 5.0) == {}, "an unbind that keeps the channel changes nothing the inventory lists"
+    assert i.request("job.confirm", {"job": r["result"]["job"]})["status"] == "ok"
+    r = i.request("mgmt.channel.bind", {"slot": 2, "confirm": {"within_s": 60}})
+    assert r["status"] == "ok", r
+    assert i.request("job.confirm", {"job": r["result"]["job"]})["status"] == "ok"
+    r = i.request("mgmt.channel.unbind", {"remove": True, "confirm": {"within_s": 60}})
+    assert r["status"] == "ok", r
+    got = [s for s in snapshots(i, 10.0, until_idle=2.0).values() if s["last"]]
+    assert got and "ops" not in channel_names(got[-1]), got
