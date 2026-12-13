@@ -1,4 +1,5 @@
 #include "MqttController.h"
+#include <MeshCore.h>
 #include "../iface/Wipe.h"
 #include "../MemStats.h"
 #include "../HeapWatch.h"
@@ -60,6 +61,7 @@ void MqttController::begin(MqttProfiles* profiles, MqttNet* net, const uint8_t* 
                            const MqttTiming& timing) {
   _profiles = profiles;
   _net = net;
+  mesh::MainBoard::beforeRebootHook() = []() { mqttController().closeForReboot(); };   // every planned reboot ends the session cleanly (#821)
   _posture = posture;
   snprintf(_client_id, sizeof(_client_id), "mecon-%s", node_id);
   if (_iface_fn) {   // one status topic per build (DEVICE_INTERFACE.md section 7): the interface's, under device_id
@@ -133,6 +135,10 @@ bool MqttController::leave(const char* reason, const char* mode) {
   const bool ok = pub(_topic, (const uint8_t*)payload, (unsigned)strlen(payload), true);
   setEnabled(false);   // closeSession(): the DISCONNECT follows the publish on the same connection, then the core stops
   return ok;
+}
+
+void MqttController::closeForReboot() {
+  if (_started && !_job_active) closeSession();
 }
 
 void MqttController::publishStatus() {
