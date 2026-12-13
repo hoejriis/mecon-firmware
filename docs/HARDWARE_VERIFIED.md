@@ -275,7 +275,7 @@ These rows are from v0.4.0's release notes and the release-day board record. The
 
 Not run on a board for this release: a signed update to v0.4.0 from an earlier release; a file system damaged by a real cut write (the check drove the assert path); the protective sleep's trial boot, brownout boot and resume by voltage, and its busy gate (simulator only, or not run); current, wake time and rail state in sleep; and the Wio-E5 mini Companion, which has no release build.
 
-## v0.4.1 to v0.4.16 releases
+## v0.4.1 to v0.4.17 releases
 
 From these releases' notes. Each image was written over the cable, after the board's MAC or USB serial was checked and, on an ESP32, its boot slot read. None was installed by a signed update.
 
@@ -297,6 +297,7 @@ From these releases' notes. Each image was written over the cable, after the boa
 | v0.4.14 on a Heltec V3 Companion: `rf.request` just after boot, the duty window seeded full (868.3 MHz, 125 kHz, SF10, a 1% band) | `busy`, `duty`, `wait_s` 208, twice, nothing queued; after the wait the same request was admitted and its frame sent | 2026-12-12, bench run |
 | v0.4.15 on a Heltec V4 Repeater, freshly installed, advert interval at its 2-minute default (868.3 MHz, 125 kHz, SF10, a 1% band) | one advert estimated at 1,337 ms; the zero-hop advert spaced every 534 s instead of 120 s; 4 adverts in 36 minutes, 24.8% of the duty limit; the window drained from the boot seed of 36,000 ms to 22,048 ms | 2026-12-12, bench run, `get dutycycle` and `stats-packets` |
 | v0.4.16 on a Heltec V3 Companion: messages kept during a broker outage, three outages, two Wi-Fi profiles, a static TLS broker | 10 sent, 8 kept (`lost` 2, as designed), delivered over MQTT by `inbox.list` in order; back on the broker 171 s after it returned; no reboot. Wi-Fi stayed up throughout, so the blind-join recovery was not exercised | 2026-12-13, bench run, `connectivity` stream |
+| v0.4.17 on a Heltec V3 Wi-Fi Companion: `device.reboot` over the cable with a TLS broker session | the broker logged `Received DISCONNECT` 2 s after the request and a clean disconnect, with no will published; the new boot connected 8 s later | 2026-12-13, bench run, broker log |
 
 Not run on a board for these releases: a signed update onto any of them; the Wi-Fi stack restart, reboot net and reboot-loop back-off; the compact report's `connectivity` field; `net.restart`, `device.reboot` over LoRa and `rf.request` on a Repeater; the loader in a release build; an image sent over LoRa into the Wio Tracker L1 stage.
 
