@@ -1901,6 +1901,7 @@ Status ConsoleIface::rawTransmit(OpContext& c) {
   if (!_jobs.persist()) { t->setState(j, JOB_FAILED); c.error = "storage"; return ST_BUSY; }
   _raw_p.active = true;
   _raw_p.submitted = false;
+  _raw_p.held = false;
   _raw_p.pkt = pkt;
   _raw_p.raw_len = (size_t)n;
   _raw_p.pkt.calculatePacketHash(_raw_p.hash);
@@ -1935,6 +1936,12 @@ void ConsoleIface::rawTick(uint32_t now) {
   rawDropCancelled();
   if (!_raw_p.active) return;
   if (_raw_p.submitted) {   // queued: logTx ends it; a queue that dropped it says nothing, so it ends unknown after a grace
+    // Never twice: a job ends only when its packet can no longer go on air. Past its deadline, or held for airtime beyond
+    // it, the packet is taken out of the send queue first and the job ends expired. A packet not in the queue is on the
+    // air now (logTx ends it) or was dropped without a word (unknown, after the grace).
+    const bool late = (int32_t)(now - _raw_p.deadline) >= 0;
+    const bool held_past = _raw_p.held && (int32_t)(_raw_p.held_until - _raw_p.deadline) > 0;
+    if ((late || held_past) && _raw.cancel && _raw.cancel(_raw.user, _raw_p.hash)) { rawFinish(JOB_FAILED, "expired"); return; }
     if ((int32_t)(now - _raw_p.deadline - RAW_SENT_GRACE_MS) >= 0) rawFinish(JOB_FAILED, "unknown");
     return;
   }
@@ -1946,6 +1953,16 @@ void ConsoleIface::rawTick(uint32_t now) {
   JobTable* t = _jobs.table();
   Job* j = nullptr;
   if (t && t->find(_raw_p.job, &j) == JobTable::FOUND) { t->setState(j, JOB_PROGRESS); _jobs.persist(); }
+}
+
+// The job stays progress while its packet waits for airtime; rawTick takes the packet out if the wait passes the deadline.
+void ConsoleIface::onRawHeld(const mesh::Packet* p, uint32_t wait_ms) {
+  if (!_raw_p.active || !_raw_p.submitted || !p) return;
+  uint8_t h[8];
+  const_cast<mesh::Packet*>(p)->calculatePacketHash(h);
+  if (memcmp(h, _raw_p.hash, 8) != 0) return;
+  _raw_p.held = true;
+  _raw_p.held_until = millis() + wait_ms;
 }
 
 void ConsoleIface::onRawTx(const mesh::Packet* p, bool ok) {
@@ -1968,6 +1985,7 @@ void ConsoleIface::rawFinish(uint8_t state, const char* outcome) {
   }
   _raw_p.active = false;
   _raw_p.submitted = false;
+  _raw_p.held = false;
   memset(&_raw_p.pkt, 0, sizeof(_raw_p.pkt));
 }
 
