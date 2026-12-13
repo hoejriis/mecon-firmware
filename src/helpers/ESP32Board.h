@@ -162,6 +162,7 @@ public:
   }
 
   void reboot() override {
+    runBeforeReboot();   // a planned reboot ends the MQTT session cleanly (#821)
     esp_restart();
   }
 

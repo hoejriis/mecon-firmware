@@ -56,6 +56,12 @@ public:
   virtual void onBeforeTransmit() { }
   virtual void onAfterTransmit() { }
   virtual void reboot() = 0;
+  // A planned reboot (every path that calls reboot()) first runs this hook, so a link can end cleanly: the MQTT session
+  // sends a DISCONNECT and the broker publishes no last will (#821). Boards call runBeforeReboot() at the top of reboot().
+  // An unplanned reset (watchdog, panic, power loss) never goes through here.
+  typedef void (*BeforeRebootFn)();
+  static BeforeRebootFn& beforeRebootHook() { static BeforeRebootFn fn = nullptr; return fn; }
+  static void runBeforeReboot() { BeforeRebootFn fn = beforeRebootHook(); if (fn) fn(); }
   virtual void powerOff() { /* no op */ }
   // Called by example setup() functions to signal that boot is complete.
   // Boards may override to stop a boot-indicator LED sequence or similar.

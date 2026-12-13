@@ -60,6 +60,10 @@ public:
   // then closes with a clean DISCONNECT (so the broker drops the last will) and stays off until the restart. False
   // with no session: nothing is sent.
   bool leave(const char* reason, const char* mode);
+  // Before a planned reboot (#821; run by the board's reboot() through MainBoard::runBeforeReboot): with a session up,
+  // a clean DISCONNECT and nothing else, so the broker publishes no last will and the retained status stands until the
+  // new boot reconnects. No session, or a connect attempt in flight: nothing to close.
+  void closeForReboot();
   // The broker of the session that is up, as a screen names it: the profile's host, or the address it reached when the
   // profile names none (a broker found on the LAN). False, and "" in out, while no session is up.
   bool connectedBroker(char* out, size_t cap) const;

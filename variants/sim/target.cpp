@@ -147,7 +147,7 @@ uint16_t SimBoard::getBattMilliVolts() {
   return v > 65535 ? 65535 : (uint16_t)v;
 }
 
-void SimBoard::reboot() { fflush(NULL); exit(75); }
+void SimBoard::reboot() { runBeforeReboot(); fflush(NULL); exit(75); }
 void SimBoard::powerOff() { fflush(NULL); exit(0); }
 
 SimRTCClock::SimRTCClock() { _base = 0; _set_at_us = 0; _init = false; _set = false; }
