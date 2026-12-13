@@ -24,6 +24,8 @@ permissions:
 
 jobs:
   check:
+    # GitHub only: it reads runs and releases through gh. On Forgejo there is no gh API.
+    if: github.server_url == 'https://github.com'
     runs-on: ubuntu-latest
     permissions:
       actions: read

@@ -110,8 +110,8 @@ class Dev:
         return self.c.cli("get name")
 
 
-def boot(nodes, name="da", seed=21):
-    return Dev(nodes("companion_standalone", name, seed=seed, rtc=RTC).start())
+def boot(nodes, name="da", seed=21, **kw):
+    return Dev(nodes("companion_standalone", name, seed=seed, rtc=RTC, **kw).start())
 
 
 # ------------------------------------------------------------------ provisioning
@@ -215,17 +215,18 @@ def test_a_signed_config_apply_runs_and_a_resend_runs_nothing(nodes):
     assert d.i.request("deployment.get")["result"]["members"][0]["mark"] == 257, "the reserved mark survived the reboot"
 
 
-def test_a_mark_that_cannot_be_written_runs_nothing_and_is_not_consumed(nodes):
-    d = boot(nodes, "wf")
+def test_a_mark_that_cannot_be_written_runs_nothing_and_is_not_consumed(nodes, tmp_path):
+    fail = tmp_path / "write-fail"   # the sim's write fault: file modes would not hold a test that runs as root
+    d = boot(nodes, "wf", extra=["--write-fail", str(fail)])
     d.provision()
     w = wrap(d.node_key, "config.apply", apply_name("Persisted"), job=1)
-    os.chmod(d.n.dir, 0o555)   # the file system refuses new files: the mark cannot be saved
+    fail.write_text("/mecon_depm")   # the mark files refuse writes: the mark cannot be saved
     try:
         r = d.send(w)
         assert r["status"] == "busy" and r["error"] == "storage", r
         assert d.name() != "> Persisted", "the request did not run"
     finally:
-        os.chmod(d.n.dir, 0o755)
+        fail.unlink()
     assert d.i.request("deployment.get")["result"]["members"][0]["mark"] == 0, "the mark stayed where it was"
     r = d.send(w)   # the same signed bytes, once storage works again
     assert r["status"] == "ok" and d.name() == "> Persisted", r
@@ -966,12 +967,13 @@ def test_a_stock_array_rescue_rebuild_puts_the_marker_back_before_anything_else(
     assert r["status"] == "refused" and r["error"] == "deployment_record_corrupt", r
 
 
-def test_a_rescue_rebuild_that_cannot_read_the_record_refuses_and_changes_nothing(nodes):
-    d = boot(nodes, "rbu")
+def test_a_rescue_rebuild_that_cannot_read_the_record_refuses_and_changes_nothing(nodes, tmp_path):
+    fail = tmp_path / "read-fail"   # the sim's read fault: file modes would not hold a test that runs as root
+    d = boot(nodes, "rbu", extra=["--read-fail", str(fail)])
     d.provision()
     d.n.stop()
-    victim = os.path.join(d.n.dir, "mecon_dep_a")
-    os.chmod(victim, 0o000)   # exists, cannot be read
+    assert os.path.exists(os.path.join(d.n.dir, "mecon_dep_a"))
+    fail.write_text("/mecon_dep_a")   # exists, cannot be read
     try:
         d.n.start()
         out = rescue(d.n, "rebuild", b"unreadable", timeout=10)
@@ -979,7 +981,7 @@ def test_a_rescue_rebuild_that_cannot_read_the_record_refuses_and_changes_nothin
         assert "rebuilt" not in out, "nothing was rebuilt"
     finally:
         d.n.stop()
-        os.chmod(victim, 0o644)
+        fail.unlink()
     revive(d)
     assert d.i.request("deployment.get")["result"]["state"] in ("provisioned", "corrupt"), "never silently unenrolled"
     assert d.i.request("deployment.get")["result"] != {"state": "none"}
