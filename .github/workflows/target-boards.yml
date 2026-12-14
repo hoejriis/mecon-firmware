@@ -29,8 +29,66 @@ concurrency:
 permissions:
   contents: read
 
+# The stack gate's eight nRF52 envs: built with GCC's call-graph files and checked by the build job's stack gate step
+env:
+  STACK_ENVS: '["t1000e_repeater","t1000e_room_server","t1000e_companion_radio_ble","t1000e_companion_radio_usb","WioTrackerL1_repeater","WioTrackerL1_room_server","WioTrackerL1_companion_radio_usb","WioTrackerL1_companion_radio_ble"]'
+
 jobs:
+  plan:
+    # Which envs build (#30: the runners are shared and limited). Every env on main, on a tag, by hand, on a ready pull request
+    # labelled full-ci, and on any pull request that changes what every build shares (platformio.ini, boards/, ci/, this
+    # workflow). Any other pull request builds the PR set below, plus every env defined in a variants directory it changes.
+    # The rest are built when the change reaches main.
+    runs-on: ubuntu-latest
+    outputs:
+      envs: ${{ steps.plan.outputs.envs }}
+      full: ${{ steps.plan.outputs.full }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0   # the pull request's changes against its base
+      - id: plan
+        env:
+          FULL: ${{ github.event_name != 'pull_request' || (github.event.pull_request.draft == false && contains(github.event.pull_request.labels.*.name, 'full-ci')) }}
+        run: |
+          if [ "${{ github.event_name }}" = pull_request ]; then git diff --name-only HEAD^1 HEAD > changed.txt; else : > changed.txt; fi
+          python3 - <<'PY'
+          import glob, json, os, re
+          ALL = [
+              "Heltec_v3_companion_radio_usb", "Heltec_v3_companion_radio_ble", "Heltec_v3_companion_radio_wifi",
+              "Heltec_v3_companion_radio_standalone", "Heltec_v3_repeater", "Heltec_v3_room_server",
+              "heltec_v4_companion_radio_usb", "heltec_v4_companion_radio_ble", "heltec_v4_companion_radio_wifi",
+              "heltec_v4_companion_radio_standalone", "heltec_v4_repeater", "heltec_v4_room_server",
+              "t1000e_companion_radio_usb", "t1000e_companion_radio_ble", "t1000e_repeater", "t1000e_room_server",
+              "WioTrackerL1_companion_radio_usb", "WioTrackerL1_companion_radio_ble", "WioTrackerL1_repeater",
+              "WioTrackerL1_room_server",
+              "WioTrackerL1_loader",                          # the nRF52 apply loader: no framework, 20 KB at most
+              "LilyGo_TLora_V2_1_1_6_companion_radio_ble",    # NimBLE, this board's default stack
+              # wio-e5-mini_companion_radio_usb is parked: with MeshCore 1.19.0 its image is larger than the STM32WLE5's
+              # 224 KB app area, and it has no release build until the builds each board gets are decided
+              # (ci/known-upstream-failures.txt).
+          ]
+          # A pull request's set: the stack gate's eight nRF52 envs (the gate guards every source change), the loader, and
+          # the ESP32 boards' released Companion and Repeater (ci/release-variants.json).
+          PR = json.loads(os.environ["STACK_ENVS"]) + ["WioTrackerL1_loader",
+              "Heltec_v3_companion_radio_standalone", "Heltec_v3_repeater",
+              "heltec_v4_companion_radio_standalone", "heltec_v4_repeater"]
+          changed = [l.strip() for l in open("changed.txt") if l.strip()]
+          shared = ("platformio.ini", "boards/", "ci/", ".github/workflows/target-boards.yml")
+          full = os.environ["FULL"] == "true" or any(c == s or (s.endswith("/") and c.startswith(s)) for c in changed for s in shared)
+          envs = set(ALL) if full else set(PR)
+          if not full:
+              for d in sorted({c.split("/")[1] for c in changed if c.startswith("variants/") and c.count("/") >= 2}):
+                  for ini in glob.glob("variants/%s/platformio.ini" % d):
+                      envs |= set(re.findall(r"^\[env:([^\]]+)\]", open(ini).read(), re.M)) & set(ALL)
+          out = [e for e in ALL if e in envs]
+          print("%s: %d of %d envs" % ("full" if full else "pull request", len(out), len(ALL)))
+          with open(os.environ["GITHUB_OUTPUT"], "a") as f:
+              f.write("envs=%s\nfull=%s\n" % (json.dumps(out), "true" if full else "false"))
+          PY
+
   build:
+    needs: plan
     # The worst-case static stack depth of the nRF52 builds that run the device interface (#158). The Adafruit core runs
     # loop() on a fixed 4 KB stack; a first deployment.provision overflowed it on hardware. Interface requests now run on an
     # 8 KB worker (src/helpers/NrfWorker.h), and so does the handling of every received packet (#162: a remote CLI `set`
@@ -39,8 +97,6 @@ jobs:
     # over 8,192 B less 256 B (tools/stack_callgraph.py). Indirect calls are followed only where --indirect names their
     # targets; the tool lists the rest, so the number is a lower bound on what it cannot see. The worker root follows the
     # receive job and, through NrfWorker::run's inline call, any job nested in it, so the gate checks their combined depth.
-    env:
-      STACK_ENVS: '["t1000e_repeater","t1000e_room_server","t1000e_companion_radio_ble","t1000e_companion_radio_usb","WioTrackerL1_repeater","WioTrackerL1_room_server","WioTrackerL1_companion_radio_usb","WioTrackerL1_companion_radio_ble"]'
     # The nRF52 envs overflow to the project's self-hosted runners (no keys, the mecon-public label), never for a pull request
     # from a fork; they use no ESP32 library set, so they share the runner's PlatformIO volume safely (docs/PLATFORM.md).
     # The repository variable SELF_HOSTED_OVERFLOW set to off keeps every env on GitHub's runners.
@@ -48,31 +104,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        env:
-          - Heltec_v3_companion_radio_usb
-          - Heltec_v3_companion_radio_ble
-          - Heltec_v3_companion_radio_wifi
-          - Heltec_v3_companion_radio_standalone
-          - Heltec_v3_repeater
-          - Heltec_v3_room_server
-          - heltec_v4_companion_radio_usb
-          - heltec_v4_companion_radio_ble
-          - heltec_v4_companion_radio_wifi
-          - heltec_v4_companion_radio_standalone
-          - heltec_v4_repeater
-          - heltec_v4_room_server
-          - t1000e_companion_radio_usb
-          - t1000e_companion_radio_ble
-          - t1000e_repeater
-          - t1000e_room_server
-          - WioTrackerL1_companion_radio_usb
-          - WioTrackerL1_companion_radio_ble
-          - WioTrackerL1_repeater
-          - WioTrackerL1_room_server
-          - WioTrackerL1_loader                                # the nRF52 apply loader: no framework, 20 KB at most
-          - LilyGo_TLora_V2_1_1_6_companion_radio_ble          # NimBLE, this board's default stack
-          # wio-e5-mini_companion_radio_usb is parked: with MeshCore 1.19.0 its image is larger than the STM32WLE5's 224 KB app
-          # area, and it has no release build until the builds each board gets are decided (ci/known-upstream-failures.txt).
+        env: ${{ fromJSON(needs.plan.outputs.envs) }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v6
@@ -202,7 +234,7 @@ jobs:
           path: memory.json
 
   memory:
-    needs: build
+    needs: [plan, build]
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -269,8 +301,10 @@ jobs:
                   if d[k][0] > budget[env][i]:
                       bad.append(f'{env}: {k} {d[k][0]:,} B is over its budget of {budget[env][i]:,} B '
                                  f'(+{d[k][0] - budget[env][i]:,} B)')
-          for env in sorted(set(budget) - set(now)):
-              bad.append(f'{env}: in ci/size-budget.txt but not built by this workflow')
+          # a pull request builds a subset (the plan job); every budgeted env must be built only on a full run
+          if '${{ needs.plan.outputs.full }}' == 'true':
+              for env in sorted(set(budget) - set(now)):
+                  bad.append(f'{env}: in ci/size-budget.txt but not built by this workflow')
           print()
           if bad:
               print('**Size budget: over** (raise the budget in this PR if the growth is intended)')
