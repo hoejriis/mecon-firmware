@@ -346,8 +346,15 @@ def test_no_release_build_defines_the_bench_offset():
     assert [f for f, _ in found] == ["variants/sim/platformio.ini"], found
     releases = json.load(open(os.path.join(ROOT, "ci", "release-variants.json")))["variants"]
     assert releases and all(not v["variant"].startswith("sim_") for v in releases)
+    # The one extra build flag a workflow may pass: Target boards builds the stack gate's envs with GCC's call-graph files,
+    # which write side files and add no define. This exact line, and nothing else, is allowed.
+    stack_gate = ("PLATFORMIO_BUILD_FLAGS: ${{ contains(fromJSON(env.STACK_ENVS), matrix.env) && "
+                  "'-fstack-usage -fcallgraph-info=su' || '' }}")
     for wf in ("signed-release.yml", "firmware-builder.yml", "target-boards.yml", "all-boards.yml"):
         p = os.path.join(ROOT, ".github", "workflows", wf)
         if os.path.exists(p):
             text = open(p, encoding="utf-8").read()
+            if wf == "target-boards.yml":
+                assert text.count(stack_gate) == 1, "the stack gate's flags line changed: check it adds no define"
+                text = text.replace(stack_gate, "")
             assert "MECON_BATTERY_TEST_OFFSET" not in text and "PLATFORMIO_BUILD_FLAGS" not in text, wf
