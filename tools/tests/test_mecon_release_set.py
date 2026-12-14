@@ -20,6 +20,17 @@ ROOT = rs.ROOT
 KEY_TOOL = os.path.join(TOOLS, "mecon_release_key.py")
 
 
+def make_factory(app, app0=0x10000, subtype=0x10):
+    """A full-flash image as tools/mecon_factory_image.py writes it: a bootloader at 0, a partition table at 0x8000 naming an
+    app slot at app0, and the app there."""
+    out = bytearray(b"\xff" * (app0 + len(app)))
+    out[0:4] = b"\xe9\x04\x02\x4f"
+    entry = b"\xaa\x50" + bytes([0, subtype]) + struct.pack("<II", app0, 0x330000) + b"app0".ljust(16, b"\0") + b"\0" * 4
+    out[0x8000:0x8000 + 32] = entry
+    out[app0:] = app
+    return bytes(out)
+
+
 def sign_all(seed, manifests, signed):
     """Signs every manifest the tool wrote, as the workflow's sign job does: each <name>.txt to <name>.json."""
     for m in sorted(os.listdir(manifests)):
@@ -79,6 +90,7 @@ def signed_set(tmp_path, monkeypatch):
     images, manifests, signed = tmp_path / "images", tmp_path / "manifests", tmp_path / "signed"
     images.mkdir(); signed.mkdir()
     (images / "x.bin").write_bytes(b"image bytes")
+    (images / "x.factory.bin").write_bytes(make_factory(b"image bytes"))
     rs.manifests(str(images), "v0.2.0", "c" * 40, kid, 1790000000, str(manifests))
     name = "x-v1.19.0-mecon.0.2.0"
     sign_all(seed, manifests, signed)
@@ -96,7 +108,7 @@ def test_a_properly_signed_set_passes_and_its_index_is_the_contracts(signed_set)
     e = idx["variants"][0]
     assert sorted(e) == sorted(["variant", "hardware", "role", "kind", "manifest", "image", "image_sha256", "image_size", "manifest_sha256",
                                 "deflate_manifest", "deflate_manifest_sha256", "deflate_transfer", "deflate_transfer_sha256",
-                                "deflate_transfer_size"])
+                                "deflate_transfer_size", "factory", "factory_sha256", "factory_size"])
     assert e["image"] == name + ".bin" and e["manifest"] == name + ".manifest.json" and (signed / e["image"]).is_file()
 
 
@@ -179,6 +191,7 @@ def dfu_set(tmp_path, monkeypatch):
     (images / "n.zip").write_bytes(make_zip())
     (images / "n.uf2").write_bytes(make_uf2(APP))
     (images / "e.bin").write_bytes(b"esp image")
+    (images / "e.factory.bin").write_bytes(make_factory(b"esp image"))
     rs.manifests(str(images), "v0.2.0", "c" * 40, kid, 1790000000, str(tmp_path / "man"))
     sign_all(seed, tmp_path / "man", signed)
     keys = tmp_path / "keys.json"
@@ -310,6 +323,7 @@ def deflate_set(tmp_path, monkeypatch):
     images, man, signed = tmp_path / "images", tmp_path / "man", tmp_path / "signed"
     images.mkdir(); signed.mkdir()
     (images / "e.bin").write_bytes(BIG)
+    (images / "e.factory.bin").write_bytes(make_factory(BIG))
     (images / "n.zip").write_bytes(make_zip())
     (images / "n.uf2").write_bytes(make_uf2(APP))
     rs.manifests(str(images), "v0.2.0", "c" * 40, kid, 1790000000, str(man))
@@ -498,6 +512,7 @@ def loader_set(tmp_path, monkeypatch):
     (images / "l.uf2").write_bytes(make_uf2(JOINED))
     (images / "l.stage.bin").write_bytes(STAGE)
     (images / "e.bin").write_bytes(b"esp image")
+    (images / "e.factory.bin").write_bytes(make_factory(b"esp image"))
     rs.manifests(str(images), "v0.2.0", "c" * 40, kid, 1790000000, str(tmp_path / "man"))
     sign_all(seed, tmp_path / "man", signed)
     keys = tmp_path / "keys.json"
@@ -572,3 +587,87 @@ def test_verify_refuses_a_changed_stage_a_missing_stage_and_a_stage_on_a_variant
         rs.verify(str(signed), str(keys))
     path.write_text(good)
     rs.verify(str(signed), str(keys))
+
+
+# The full-flash (factory) image of an ESP32 variant (UPDATES.md section 3; tools/mecon_factory_image.py)
+
+def test_an_esp32_variant_lists_its_factory_image_and_an_nrf52_variant_none(dfu_set):
+    images, signed, keys = dfu_set
+    rs.index(str(images), "v0.2.0", str(signed))
+    rs.verify(str(signed), str(keys))
+    idx = {e["variant"]: e for e in json.load(open(signed / "update-set.json"))["variants"]}
+    e = idx["e"]
+    factory = (images / "e.factory.bin").read_bytes()
+    assert e["factory"] == "e-v1.19.0-mecon.0.2.0.factory.bin" and (signed / e["factory"]).read_bytes() == factory
+    assert e["factory_sha256"] == hashlib.sha256(factory).hexdigest() and e["factory_size"] == len(factory)
+    assert not any(k.startswith("factory") for k in idx["n"])
+
+
+def test_app0_is_read_from_the_images_own_partition_table(dfu_set):
+    images, signed, keys = dfu_set
+    (images / "e.factory.bin").write_bytes(make_factory(b"esp image", app0=0x20000))
+    rs.index(str(images), "v0.2.0", str(signed))
+    rs.verify(str(signed), str(keys))
+
+
+@pytest.mark.parametrize("bad,match", [
+    ("missing", "no factory image"),
+    ("changed_app_byte", "does not hold the signed app image"),
+    ("app_elsewhere", "does not hold the signed app image"),
+    ("trailing_bytes", "does not hold the signed app image"),
+    ("no_partition_table", "no partition table with an app slot"),
+    ("no_bootloader", "does not start with an ESP32 image"),
+])
+def test_the_index_refuses_a_factory_image_that_is_not_the_signed_app(dfu_set, bad, match):
+    images, signed, _ = dfu_set
+    f = images / "e.factory.bin"
+    good = make_factory(b"esp image")
+    if bad == "missing":
+        f.unlink()
+    elif bad == "changed_app_byte":
+        f.write_bytes(good[:-1] + b"X")
+    elif bad == "app_elsewhere":   # the table names 0x10000, the app sits 0x1000 later
+        b = bytearray(good[:0x10000] + b"\xff" * 0x1000 + b"esp image")
+        f.write_bytes(bytes(b))
+    elif bad == "trailing_bytes":
+        f.write_bytes(good + b"\xff")
+    elif bad == "no_partition_table":
+        b = bytearray(good); b[0x8000:0x8002] = b"\xff\xff"; f.write_bytes(bytes(b))
+    else:
+        f.write_bytes(b"\x00" + good[1:])
+    with pytest.raises(SystemExit, match=match):
+        rs.index(str(images), "v0.2.0", str(signed))
+
+
+def test_verify_refuses_a_changed_or_unlisted_factory_image(dfu_set):
+    images, signed, keys = dfu_set
+    rs.index(str(images), "v0.2.0", str(signed))
+    asset = signed / "e-v1.19.0-mecon.0.2.0.factory.bin"
+    good = asset.read_bytes()
+    asset.write_bytes(good[:-1] + b"X")
+    with pytest.raises(SystemExit, match="factory image of e is not the one listed"):
+        rs.verify(str(signed), str(keys))
+    # the same change with the index's hash updated: the app0 check still refuses it
+    idx = json.load(open(signed / "update-set.json"))
+    e = next(v for v in idx["variants"] if v["variant"] == "e")
+    e["factory_sha256"] = hashlib.sha256(asset.read_bytes()).hexdigest()
+    json.dump(idx, open(signed / "update-set.json", "w"))
+    with pytest.raises(SystemExit, match="does not hold the signed app image"):
+        rs.verify(str(signed), str(keys))
+    asset.write_bytes(good)
+    for k in ("factory", "factory_sha256", "factory_size"):
+        del e[k]
+    json.dump(idx, open(signed / "update-set.json", "w"))
+    with pytest.raises(SystemExit, match="e lists no factory image"):
+        rs.verify(str(signed), str(keys))
+
+
+def test_the_builder_merges_at_the_offsets_and_refuses_an_overlap():
+    import mecon_factory_image as fi
+    img = fi.merge([(0, b"\xe9boot"), (0x8000, b"table")], b"app", 0x10000)
+    assert img[:5] == b"\xe9boot" and img[5:0x8000] == b"\xff" * (0x8000 - 5) and img[0x8000:0x8005] == b"table"
+    assert img[0x10000:] == b"app" and len(img) == 0x10003
+    with pytest.raises(SystemExit, match="overlap"):
+        fi.merge([(0, b"\xe9" * 0x9000), (0x8000, b"table")], b"app", 0x10000)
+    with pytest.raises(SystemExit, match="runs past the app"):
+        fi.merge([(0x10000, b"x" * 8)], b"", 0x10000)

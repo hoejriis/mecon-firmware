@@ -16,6 +16,9 @@
         For a kind app variant it makes the deflate transfer again, refuses it unless it is the signed deflate manifest's
         transfer_size and inflates to the image's digest, and writes it as <variant>-<version>.deflate; the entry lists it and
         the deflate manifest beside the raw ones.
+        A kind app variant also needs <images dir>/<variant>.factory.bin, its full-flash image (tools/mecon_factory_image.py):
+        refused unless the app image at its own partition table's app0 is exactly the variant's image; it is copied in as
+        <variant>-<version>.factory.bin and the entry lists its asset, hash and size.
         A bootloader-dfu variant also needs <images dir>/<variant>.uf2, the same application for the bootloader's USB drive. It
         is decoded and compared with the firmware.bin of that variant's zip, and refused unless they agree; it is copied in as
         <variant>-<version>.uf2 and the entry records its asset, hash and base address.
@@ -24,7 +27,7 @@
 
     mecon_release_set.py verify <signed dir>
         Checks every entry of the index: its signature against a production key in docs/contract/release-keys.json, and its
-        image and manifest hashes, and for a listed recovery UF2 its hash and that it decodes to its zip's firmware.bin. A kind
+        image and manifest hashes, a kind app entry's factory image (its hash, and the signed image at its app0), and for a listed recovery UF2 its hash and that it decodes to its zip's firmware.bin. A kind
         app entry must list a deflate manifest and transfer: the manifest's signature, that it is the raw manifest but for
         image.encoding and image.transfer_size, and that the transfer is that size and inflates to the image's digest.
         A variant with a `loader` must list its stage, checked the same way, and its stage image must be main within the
@@ -155,6 +158,39 @@ def stage_in_zip(stage, zip_bytes, what):
         fail("the stage image of %s is not main within its signed zip" % what)
 
 
+# An ESP32 build's full-flash image: the build's bootloader, partition table and boot_app0, with the app at its app0 offset,
+# written at 0 for a first flash or an erase-and-flash (UPDATES.md section 3). Not covered by a signature itself: the bytes
+# at app0 must be the signed app image, so a check here stands in for one.
+PARTITION_TABLE = 0x8000
+PART_MAGIC = b"\xaa\x50"
+
+
+def app0_offset(factory, what):
+    """The offset of the first OTA app slot (subtype ota_0, else factory) in the image's own partition table."""
+    table, found = factory[PARTITION_TABLE:PARTITION_TABLE + 0xc00], {}
+    for i in range(0, len(table), 32):
+        e = table[i:i + 32]
+        if e[:2] != PART_MAGIC:
+            break
+        if e[2] == 0:   # type app
+            found.setdefault(e[3], struct.unpack_from("<I", e, 4)[0])
+    off = found.get(0x10, found.get(0x00))
+    if off is None:
+        fail("the factory image of %s has no partition table with an app slot at 0x%x" % (what, PARTITION_TABLE))
+    return off
+
+
+def factory_checked(factory, image, what):
+    """Refuses a factory image unless it starts with a bootloader and holds exactly the signed app image at app0, with
+    nothing after it. Returns the app0 offset."""
+    if factory[:1] != b"\xe9":
+        fail("the factory image of %s does not start with an ESP32 image" % what)
+    off = app0_offset(factory, what)
+    if len(factory) != off + len(image) or factory[off:] != image:
+        fail("the factory image of %s does not hold the signed app image at app0 (0x%x)" % (what, off))
+    return off
+
+
 def has_deflate(v):
     """An ESP32 image (kind app) takes an update over LoRa (src/helpers/updates/UpdFeatures.h), so its variant gets a deflate
     manifest and transfer too. An nRF52 package (bootloader-dfu) never travels over LoRa."""
@@ -276,6 +312,17 @@ def index(images, tag, signed):
             extra = {"recovery_uf2": uf2_asset, "recovery_uf2_sha256": hashlib.sha256(uf2).hexdigest(), "recovery_uf2_base": "0x%x" % base}
         if has_deflate(v):
             extra = deflate_listing(signed, name, text, image, v["variant"])
+        if v["kind"] == "app":
+            fpath = os.path.join(images, v["variant"] + ".factory.bin")
+            if not os.path.isfile(fpath):
+                fail("no factory image for %s: %s" % (v["variant"], fpath))
+            with open(fpath, "rb") as f:
+                factory = f.read()
+            factory_checked(factory, image, v["variant"])
+            with open(os.path.join(signed, name + ".factory.bin"), "wb") as f:
+                f.write(factory)
+            extra.update({"factory": name + ".factory.bin", "factory_sha256": hashlib.sha256(factory).hexdigest(),
+                          "factory_size": len(factory)})
         sv = stage_of(v)
         if sv:
             stage = read_stage(images, v)
@@ -381,6 +428,14 @@ def verify(signed, keys_file=os.path.join(ROOT, "docs", "contract", "release-key
             stage_in_zip(stage, image, e["variant"])
             check_deflate(st, stext, what)
             deflated += 1
+        if (e["kind"] == "app") != ("factory" in e):
+            fail("%s lists %s factory image" % (e["variant"], "no" if e["kind"] == "app" else "a"))
+        if "factory" in e:
+            with open(os.path.join(signed, e["factory"]), "rb") as f:
+                factory = f.read()
+            if hashlib.sha256(factory).hexdigest() != e["factory_sha256"] or len(factory) != e["factory_size"]:
+                fail("the factory image of %s is not the one listed" % e["variant"])
+            factory_checked(factory, image, e["variant"])
         if e["kind"] == "bootloader-dfu" and "recovery_uf2" not in e:
             fail("%s lists no recovery UF2" % e["variant"])
         if "recovery_uf2" in e:
