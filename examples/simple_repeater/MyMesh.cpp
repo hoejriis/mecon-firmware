@@ -857,6 +857,28 @@ bool MyMesh::rawSend(const mesh::Packet& p) {
   return true;
 }
 
+// A raw packet in the send queue is found by its hash. Removed here it can never reach the radio; the one on the air
+// right now is no longer in the queue (Dispatcher::outbound) and is not touched.
+bool MyMesh::rawCancel(const uint8_t* hash) {
+  for (int i = 0; i < _mgr->getOutboundTotal(); i++) {
+    mesh::Packet* q = _mgr->getOutboundByIdx(i);
+    uint8_t h[8];
+    if (!q) continue;
+    q->calculatePacketHash(h);
+    if (memcmp(h, hash, 8) != 0) continue;
+    _mgr->removeOutboundByIdx(i);
+    _mgr->free(q);
+    return true;
+  }
+  return false;
+}
+
+void MyMesh::onDutyHold(mesh::Packet* packet, uint32_t wait_ms) {
+#ifdef ENABLE_MECON_IFACE
+  if (_raw_held) _raw_held(_raw_held_user, packet, wait_ms);
+#endif
+}
+
 bool MyMesh::reportSend(const uint8_t* to, int slot, const uint8_t* bytes, size_t n) {
   if (slot >= 0) {
     static const uint8_t ALL[Iface::LORA_CH_PREFIX] = {0};

@@ -148,12 +148,15 @@ public:
     uint32_t (*limit_ms)(void* user);    // the whole window's limit
     int (*free_packets)(void* user);
     bool (*send)(void* user, const mesh::Packet& p);
+    bool (*cancel)(void* user, const uint8_t* hash);   // take the queued packet with this hash out of the send queue and free it; false when it is not queued
     void* user;
   };
   void setRawTx(const RawTxHost& h) { _raw = h; }
   bool rawTxBuilt() const { return _raw.send != nullptr; }
   // From the role's logTx / logTxFail: a packet went on the air, or the radio refused it.
   void onRawTx(const mesh::Packet* p, bool ok);
+  // From the role's onDutyHold: the radio put this packet back in the queue to wait wait_ms for airtime.
+  void onRawHeld(const mesh::Packet* p, uint32_t wait_ms);
   Status rawTransmit(OpContext& c);   // the packet.transmit operation
   Status cliRunOp(OpContext& c);      // the cli.run operation (CliRunOps.h)
   // rf.request (OPERATIONS.md): an enrolled Repeater carries a manager's signed request to another node over LoRa, point to
@@ -350,6 +353,8 @@ private:
   RawTxHost _raw = {};
   struct RawPending {
     bool active = false, submitted = false;
+    bool held = false;       // the radio put the queued packet back to wait for airtime (onRawHeld)
+    uint32_t held_until = 0; // when that wait ends
     mesh::Packet pkt;
     uint8_t hash[8];
     size_t raw_len = 0;

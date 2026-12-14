@@ -4,6 +4,7 @@ captured bytes it cannot read, and a stock Companion receives them."""
 import base64
 import json
 import os
+import re
 import sys
 import time
 
@@ -43,10 +44,10 @@ def captured_channel_message(ether, sender, text):
     return captured_channel_message_from(ether, sender, "pta", text)
 
 
-def captured_channel_message_from(ether, sender, src, text):
+def captured_channel_message_from(ether, sender, src, text, wait=20):
     seen = len(ether.tx_log)
     assert sender.send_channel(0, text, RTC + 100)[0] == 0
-    end = time.time() + 20
+    end = time.time() + wait
     while time.time() < end:
         for t in ether.tx_log[seen:]:
             if t.src == src and (t.data[0] >> 2) & 0x0F == PAYLOAD_TYPE_GRP_TXT:
@@ -157,3 +158,68 @@ def test_a_cancelled_held_packet_never_goes_on_air_and_frees_the_slot(ether, nod
     assert st["state"] == "cancelled", st
     nxt = r.send(wrap(r.node_key, "packet.transmit", {"packet": base64.b64encode(other).decode(), "within_s": 5}, job=8), 10)
     assert nxt["status"] == "ok", "the slot is free once the held packet is dropped: %s" % nxt
+
+
+def duty_room_ms(r):
+    """The Repeater's remaining duty budget now, from `get dutycycle` (limit % of an hour, less what the window has used)."""
+    m = DUTY.match(r.cli.command("get dutycycle"))
+    assert m, "unparsed get dutycycle"
+    return int(float(m.group(1)) * 36000) - int(m.group(2))
+
+
+DUTY = re.compile(r"^> band \S+?(?: MHz)?, limit (\d+\.\d\d)%, floor \S+, user \d+\.\d\d%, used (\d+) ms")
+
+
+def job_state(r, job):
+    return r.i.request("job.get", {"job": job})["result"]
+
+
+def held_packet(ether, nodes, name, seed, within_s):
+    """A Repeater whose duty window has room for a packet.transmit at admission, and none a moment later: adverts queued just
+    ahead of it take the room before it reaches the radio, so the radio holds it. Returns (repeater, raw, answer)."""
+    a = companion(nodes, ether, "pta", seed + 1)
+    raw = captured_channel_message_from(ether, a, "pta", "held after queueing " + "x" * 60, wait=90)   # while nobody else is on air
+    r = Srv(nodes("repeater", name, seed=seed, rtc=RTC, ether_path=ether.path).start())
+    assert "OK" in r.cli.command("set dutycycle 2.5")
+    assert r.provision()["status"] == "ok"
+    # The packet is 714 ms on air and an advert 836 ms. With room for the packet but not for the packet after an advert, an
+    # advert on the air when the packet is queued uses the room first (airtime is booked when a send ends): the radio holds it.
+    end = time.time() + 300
+    while not 800 <= duty_room_ms(r) <= 1450 and time.time() < end:   # the window is seeded full at boot and frees a bin at a time
+        time.sleep(0.5)
+    assert 800 <= duty_room_ms(r) <= 1450, "the window never had the room"
+    seen = len(ether.tx_log)
+    adv = r.send(wrap(r.node_key, "cli.run", {"line": "advert"}, job=8), 10)   # a flood advert, on air 1.5 s on
+    assert adv["status"] == "ok", adv
+    end = time.time() + 20
+    while not [t for t in ether.tx_log[seen:] if t.src == name and (t.data[0] >> 2) & 0x0F == PAYLOAD_TYPE_ADVERT] and time.time() < end:
+        time.sleep(0.02)
+    w = wrap(r.node_key, "packet.transmit", {"packet": base64.b64encode(raw).decode(), "within_s": within_s}, job=9)
+    res = r.send(w, 10)
+    assert res["status"] == "ok" and res["result"]["duty_held"] is False, res   # it fitted when it was queued
+    return r, raw, res["result"]["job"]
+
+
+def test_a_packet_held_for_airtime_after_queueing_stays_in_progress_and_goes_out_once_within_its_deadline(ether, nodes):
+    r, raw, job = held_packet(ether, nodes, "pth", 51, within_s=120)
+    time.sleep(2)
+    st = job_state(r, job)
+    assert st["state"] == "progress", st   # held in the radio queue: not ended, not on air
+    assert not [t for t in ether.tx_log if t.src == "pth" and t.data == raw], "held, so not yet on air"
+    end = time.time() + 110
+    while job_state(r, job)["state"] in ("accepted", "progress") and time.time() < end:
+        time.sleep(1)
+    st = job_state(r, job)
+    assert st["state"] == "applied" and st["result"] == {"outcome": "transmitted"}, st
+    assert len([t for t in ether.tx_log if t.src == "pth" and t.data == raw]) == 1, "on air once"
+
+
+def test_a_packet_held_past_its_deadline_is_taken_out_at_once_and_never_goes_on_air(ether, nodes):
+    # The hold lasts to the next 30 s bin, past this 8 s deadline: the job ends expired as soon as the radio reports the hold
+    # (long before the deadline), with its packet out of the queue, so the packet never goes on air afterwards.
+    r, raw, job = held_packet(ether, nodes, "pte", 53, within_s=8)
+    time.sleep(3)
+    st = job_state(r, job)
+    assert st["state"] == "failed" and st["result"] == {"outcome": "expired"}, st   # not unknown, and not left to the deadline
+    time.sleep(45)   # past the next bin: a packet left in the queue would go now
+    assert not [t for t in ether.tx_log if t.src == "pte" and t.data == raw], "an expired job's packet never goes on air"
