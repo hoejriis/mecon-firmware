@@ -91,7 +91,7 @@ Release keys are listed in `docs/contract/release-keys.json`, and `tools/gen_rel
 | Native unit tests | `test/` | `sim/run.sh pio test -e native` |
 | Simulated boards: the real role code on a simulated LoRa channel, with fault-injecting storage, real MQTT brokers and simulated access points | `sim/` | `sim/build.sh`, then `sim/run.sh python3 -m pytest sim/tests -q` |
 | Mutation check: every mutant must make a test fail | `sim/mutants/` | `sim/mutate.sh` (needs a clean tree) |
-| Stack gate for the nRF52 loop task and worker | `tools/stack_callgraph.py` | see the `stack-gate` workflow |
+| Stack gate for the nRF52 loop task and worker | `tools/stack_callgraph.py` | the stack gate step of the `target-boards` workflow |
 | Size budgets per environment | `ci/size-budget.txt` | the `target-boards` workflow |
 | Locked library set | `ci/lib-lock.json`, `tools/lib_lock.py` | `tools/lib_lock.py check <env>` |
 | Tool tests | `tools/tests/` | `pytest tools/tests` |
