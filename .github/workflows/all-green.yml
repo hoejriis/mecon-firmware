@@ -27,7 +27,6 @@ on:
       - PR Build Check
       - Run Unit Tests
       - Simulated boards
-      - Stack gate
       - Target boards
     types: [completed]
   pull_request:

@@ -68,9 +68,11 @@ jobs:
           if [ "$FULL" = true ]; then
             echo "mode: full"; python3 sim/mutate_select.py full > mutants.txt
           else
-            # a PR is checked out as its merge commit (parent 1 is the base); a push to main diffs from the previous head
+            # a PR diffs from where it left its base: GitHub checks a PR out as its merge commit, Forgejo as its head, so
+            # HEAD^1 is the base only on GitHub (on Forgejo it was the PR's previous commit); a push to main diffs from the
+            # previous head
             BASE=
-            if [ "${{ github.event_name }}" = pull_request ]; then BASE=HEAD^1
+            if [ "${{ github.event_name }}" = pull_request ]; then BASE=$(git merge-base "${{ github.event.pull_request.base.sha }}" HEAD || true)
             elif git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then BASE=$BEFORE; fi
             if [ -n "$BASE" ]; then git diff --name-only "$BASE" HEAD > changed.txt
             else echo sim/mutate.sh > changed.txt; fi   # no usable base: the smoke set
