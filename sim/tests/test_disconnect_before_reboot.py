@@ -5,6 +5,7 @@ import json
 import os
 import re
 import sys
+import time
 
 import pytest
 
@@ -19,6 +20,12 @@ def session_ends_cleanly(b):
     ids = set(re.findall(r"New client connected from \S+ as (mecon-\S+) ", log))
     assert len(ids) == 1, log   # the device's one client id
     me = ids.pop()
+    # The broker writes its log on its own time: on a loaded host the line can come a moment after the device's process
+    # has exited. Wait for it; a device that sent no DISCONNECT never gets the line and still fails here.
+    end = time.time() + 5
+    while "Client %s disconnected." % me not in log and time.time() < end:
+        time.sleep(0.2)
+        log = b.log()
     assert "Client %s disconnected." % me in log, "a clean DISCONNECT: %s" % log
     assert "Client %s closed its connection" % me not in log, log
     assert "Client %s has exceeded timeout" % me not in log, log
@@ -57,7 +64,6 @@ def test_an_unplanned_stop_still_leaves_the_will(nodes, tmp_path, broker):
     b = broker()
     d, _ = mqtt_boot(nodes, tmp_path, "dbrkill", b)
     d.n.stop()   # a killed process: no reboot path runs
-    import time
     end = time.time() + 15
     while time.time() < end and json.loads(b.retained_status(5))["online"]:
         time.sleep(0.3)
