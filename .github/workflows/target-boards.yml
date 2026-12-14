@@ -51,7 +51,12 @@ jobs:
         env:
           FULL: ${{ github.event_name != 'pull_request' || (github.event.pull_request.draft == false && contains(github.event.pull_request.labels.*.name, 'full-ci')) }}
         run: |
-          if [ "${{ github.event_name }}" = pull_request ]; then git diff --name-only HEAD^1 HEAD > changed.txt; else : > changed.txt; fi
+          # from where the PR left its base (GitHub checks a PR out as its merge commit, Forgejo as its head); no base found: every env
+          : > changed.txt
+          if [ "${{ github.event_name }}" = pull_request ]; then
+            if BASE=$(git merge-base "${{ github.event.pull_request.base.sha }}" HEAD); then git diff --name-only "$BASE" HEAD > changed.txt
+            else echo platformio.ini > changed.txt; fi
+          fi
           python3 - <<'PY'
           import glob, json, os, re
           ALL = [
