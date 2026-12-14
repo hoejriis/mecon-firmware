@@ -51,9 +51,11 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     # workflow_run: only runs of pull requests (not pushes to main). pull_request: same-repository pull requests.
+    # GitHub only: it writes a GitHub check run. On Forgejo the commit's combined status is the gate.
     if: >-
+      github.server_url == 'https://github.com' && (
       (github.event_name == 'workflow_run' && github.event.workflow_run.event == 'pull_request')
-      || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)
+      || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository))
     env:
       GH_TOKEN: ${{ github.token }}
       REPO: ${{ github.repository }}

@@ -457,6 +457,24 @@ def test_the_workflow_signs_every_manifest_the_tool_writes_and_checks_the_set_be
     assert "release create \"$GITHUB_REF_NAME\" signed/*" in wf, "every asset the index lists goes out"
 
 
+def test_only_githubs_sign_job_holds_a_key_and_the_hand_signing_path_signs_and_verifies_the_same_set():
+    wf = source(".github/workflows/signed-release.yml")
+    jobs = re.split(r"\n  (?=[a-z][\w-]*:\n)", wf.split("\njobs:\n", 1)[1])
+    by = {j.split(":", 1)[0].strip(): j for j in jobs}
+    assert "if: github.server_url == 'https://github.com'" in by["sign"] and "f1-mecon-sign" in by["sign"]
+    assert "if: github.server_url == 'https://github.com'" in by["publish"]
+    stage = by["stage-for-hand-signing"]
+    assert "if: github.server_url != 'https://github.com'" in stage and "needs: build" in stage
+    for name, job in by.items():
+        if name != "sign":
+            assert "seed" not in job.lower() and "f1-mecon-sign" not in job, name + " must not reach a key"
+    sh = source("tools/sign_release_by_hand.sh")
+    assert 'for m in "$W"/manifests/*.manifest.txt; do' in sh and 'signed/$(basename "$m" .txt).json' in sh
+    assert 'mecon_release_set.py index "$W/images" "$TAG" "$W/signed"' in sh
+    assert 'mecon_release_set.py verify "$W/signed"' in sh, "the set is verified before it is attached"
+    assert sh.index("verify") < sh.index('-F "attachment=@$f"'), "nothing is attached before the set verifies"
+
+
 # --- a variant above the nRF52 apply loader: its stage manifest and image ---
 
 STAGE = bytes((i * 13 + 5) % 251 + 1 for i in range(3000))       # main alone

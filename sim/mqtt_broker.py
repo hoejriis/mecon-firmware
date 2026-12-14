@@ -152,6 +152,10 @@ class Broker:
         self.conf = os.path.join(self.dir, name + ".conf")
         lines = ["listener %d %s" % (port, ip), "persistence false", "log_dest file " + self.log_path,
                  "log_type error", "log_type warning", "log_type notice", "log_type information", "log_type subscribe"]
+        if os.geteuid() == 0:
+            # Started as root (a CI job container), Mosquitto drops to its own user and then cannot read the 600 certificate,
+            # key and log files the tests wrote under root's temporary directory. A normal user never drops, so nothing changes.
+            lines += ["user root"]
         if cert:
             lines += ["certfile " + cert, "keyfile " + key]
         if users:

@@ -66,7 +66,7 @@ jobs:
           else
             cp "$B/firmware.bin" image/${{ matrix.env }}.bin
           fi
-      - uses: actions/upload-artifact@v4
+      - uses: https://code.forgejo.org/forgejo/upload-artifact@v4
         with:
           name: image-${{ matrix.env }}
           path: image
@@ -75,11 +75,14 @@ jobs:
   sign:
     needs: build
     # Holds release key 1. Its runner's job-started hook (ci/signing-runner-hook.sh) refuses anything but this job on a version tag.
+    # On GitHub only: Forgejo's runner has no job-started hook, so there the set is signed by hand on the signing host
+    # (stage-for-hand-signing below, docs/RELEASE_KEYS.md).
+    if: github.server_url == 'https://github.com'
     runs-on: [f1-mecon-sign]
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
+      - uses: https://code.forgejo.org/forgejo/download-artifact@v4
         with:
           pattern: image-*
           merge-multiple: true
@@ -96,7 +99,7 @@ jobs:
             python3 tools/mecon_release_key.py sign "$SEED" "$m" "signed/$(basename "$m" .txt).json"
           done
           python3 tools/mecon_release_set.py index images "$GITHUB_REF_NAME" signed
-      - uses: actions/upload-artifact@v4
+      - uses: https://code.forgejo.org/forgejo/upload-artifact@v4
         with:
           name: update-set
           path: signed
@@ -104,12 +107,13 @@ jobs:
 
   publish:
     needs: sign
+    if: github.server_url == 'https://github.com'
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
+      - uses: https://code.forgejo.org/forgejo/download-artifact@v4
         with:
           name: update-set
           path: signed
@@ -123,3 +127,30 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh release create "$GITHUB_REF_NAME" signed/* --draft --prerelease --verify-tag --title "mecon-firmware ${GITHUB_REF_NAME#v}" --notes "Notes to follow."
+
+  stage-for-hand-signing:
+    # Forgejo: no runner holds a key. The unsigned images go on a draft pre-release; the signing host writes and signs the
+    # manifests by hand (tools/sign_release_by_hand.sh) and attaches the update set. Nothing here can sign.
+    needs: build
+    if: github.server_url != 'https://github.com'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: https://code.forgejo.org/forgejo/download-artifact@v4
+        with:
+          pattern: image-*
+          merge-multiple: true
+          path: images
+      - name: A draft pre-release with the unsigned images, for signing by hand
+        env:
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          API="$GITHUB_SERVER_URL/api/v1/repos/$GITHUB_REPOSITORY"
+          body=$(python3 -c 'import json,os; t=os.environ["GITHUB_REF_NAME"]; print(json.dumps({"tag_name": t, "name": "mecon-firmware " + t[1:], "draft": True, "prerelease": True, "body": "Unsigned images, staged for signing by hand (docs/RELEASE_KEYS.md). Not for devices until the signed update set is attached."}))')
+          id=$(curl -sfS -X POST -H "Authorization: token $TOKEN" -H "Content-Type: application/json" -d "$body" "$API/releases" | python3 -c 'import json,sys; print(json.load(sys.stdin)["id"])')
+          for f in images/*; do
+            curl -sfS -X POST -H "Authorization: token $TOKEN" -F "attachment=@$f" "$API/releases/$id/assets?name=$(basename "$f")" > /dev/null
+          done
+          echo "draft $id: $(ls images | wc -l) images"

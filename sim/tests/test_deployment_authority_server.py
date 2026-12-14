@@ -129,17 +129,18 @@ def test_a_signed_config_apply_runs_once_and_its_duplicate_and_replay_run_nothin
     assert d.i.request("deployment.get")["result"]["members"][0]["mark"] == 257, "the reserved mark survived the reboot"
 
 
-def test_persist_before_run_a_mark_that_cannot_be_written_runs_nothing(nodes):
-    d = boot(nodes, "repeater", "wf")
+def test_persist_before_run_a_mark_that_cannot_be_written_runs_nothing(nodes, tmp_path):
+    fail = tmp_path / "write-fail"   # the sim's write fault: file modes would not hold a test that runs as root
+    d = boot(nodes, "repeater", "wf", extra=["--write-fail", str(fail)])
     d.provision()
     w = wrap(d.node_key, "config.apply", apply_name("Persisted"), job=1)
-    os.chmod(d.n.dir, 0o555)
+    fail.write_text("/mecon_depm")
     try:
         r = d.send(w)
         assert r["status"] == "busy" and r["error"] == "storage", r
         assert d.name() != "> Persisted", "the request did not run"
     finally:
-        os.chmod(d.n.dir, 0o755)
+        fail.unlink()
     assert d.i.request("deployment.get")["result"]["members"][0]["mark"] == 0, "the mark stayed where it was"
     r = d.send(w)
     assert r["status"] == "ok" and d.name() == "> Persisted", r

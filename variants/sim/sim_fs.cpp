@@ -64,6 +64,8 @@ std::string FS::hostPath(const char* path) const {
   return _root + p;
 }
 
+static bool prefix_file_matches(const std::string& file, const std::string& path);   // below, beside write_fails
+
 File FS::open(const char* path, const char* mode, const bool create) {
   count_call(1);
   std::string hp = hostPath(path);
@@ -82,6 +84,9 @@ File FS::open(const char* path, const char* mode, const bool create) {
     }
     return File(impl);
   }
+  // A read error the test can switch on and off (--read-fail FILE): the file exists, but opening it to read fails, as
+  // an unreadable flash file does. Independent of host file modes, which a test running as root would not be held to.
+  if (!writing && prefix_file_matches(g_sim.read_fail, path ? path : "")) return File();
   if (writing) {
     mkdirs(hp);
     if (stat(hp.c_str(), &st) != 0) count_create(path);
@@ -135,9 +140,9 @@ size_t File::write(uint8_t b) { return write(&b, 1); }
 
 // A write error that the test can switch on and off (--write-fail FILE): while FILE exists, a write to a file whose
 // path starts with the prefix FILE holds writes nothing and returns 0, as a failing flash write does.
-static bool write_fails(const std::string& path) {
-  if (g_sim.write_fail.empty()) return false;
-  FILE* fp = fopen(g_sim.write_fail.c_str(), "r");
+static bool prefix_file_matches(const std::string& file, const std::string& path) {
+  if (file.empty()) return false;
+  FILE* fp = fopen(file.c_str(), "r");
   if (!fp) return false;
   char prefix[128] = {0};
   bool got = fgets(prefix, sizeof(prefix), fp) != nullptr;
@@ -146,6 +151,7 @@ static bool write_fails(const std::string& path) {
   prefix[strcspn(prefix, "\r\n")] = 0;
   return prefix[0] && path.compare(0, strlen(prefix), prefix) == 0;
 }
+static bool write_fails(const std::string& path) { return prefix_file_matches(g_sim.write_fail, path); }
 
 size_t File::write(const uint8_t* buf, size_t n) {
   if (!_p || !_p->fp) return 0;

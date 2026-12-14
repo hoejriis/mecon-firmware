@@ -24,6 +24,16 @@ Pushing a tag `vX.Y.Z` runs [`signed-release.yml`](https://github.com/hoejriis/m
 
 **What it does not cover.** Anyone who can push a version tag to this repository gets a signature on that tag's code. Protecting tags is the repository's write access, not this guard.
 
+### Signing by hand (Forgejo)
+
+The repository's Forgejo runners have no job-started hook, so none of them holds a key, and the `sign` and `publish` jobs run only on GitHub. On Forgejo, a version tag runs `build` and then `stage-for-hand-signing`, which leaves a draft pre-release with the unsigned images and nothing else. Then, on the signing host, in a checkout of the tag:
+
+```
+tools/sign_release_by_hand.sh vX.Y.Z <seed file> <token file>
+```
+
+It downloads the draft's images, writes and signs every manifest, writes the index with the deflate transfers, checks the whole set against the published keys, and only then attaches it to the draft. It prints no seed or token. The draft stays a draft until a person writes its notes and publishes it. A tag still gets a signature only when that person runs the script, so a pushed tag alone signs nothing.
+
 ## The drill
 
 ### Key 1 leaks, or may have

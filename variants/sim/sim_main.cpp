@@ -60,6 +60,7 @@ int main(int argc, char** argv) {
     else if (a == "--tx-hold-file") g_sim.tx_hold_file = next();
     else if (a == "--fs-write-ms") g_sim.fs_write_ms = strtoul(next(), nullptr, 10);
     else if (a == "--write-fail") g_sim.write_fail = next();
+    else if (a == "--read-fail") g_sim.read_fail = next();
     else if (a == "--rtc") g_sim.rtc_epoch = strtoul(next(), nullptr, 10);
     else if (a == "--rtc-unset") g_sim.rtc_unset = true;
     else if (a == "--millis-start") g_sim.millis_start = strtoul(next(), nullptr, 10);
