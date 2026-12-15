@@ -65,6 +65,9 @@ jobs:
             python3 bin/uf2conv/uf2conv.py -c -f 0xADA52840 -o image/${{ matrix.env }}.uf2 "$B/firmware.hex"
           else
             cp "$B/firmware.bin" image/${{ matrix.env }}.bin
+            # and its full-flash image, written at 0 for a first flash or an erase-and-flash: the build's bootloader,
+            # partition table and boot_app0 with the app at app0. The update set's index refuses it unless app0 holds the image.
+            python3 tools/mecon_factory_image.py ${{ matrix.env }} image/${{ matrix.env }}.factory.bin
           fi
       - uses: https://code.forgejo.org/forgejo/upload-artifact@v4
         with:
