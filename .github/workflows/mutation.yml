@@ -96,7 +96,7 @@ jobs:
     if: needs.list.outputs.mutants != '[]'   # a change that touches no mutant: nothing to run (the check shows skipped)
     runs-on: ${{ matrix.mutant.lane == 'self-hosted' && fromJSON('["self-hosted", "mecon-public", "X64"]') || 'ubuntu-latest' }}
     # A batch takes 4.5 min typically and 9.7 min at the most (198 batches on main, 2026-10-30). A job that runs
-    # three times that long is stuck or has lost its runner: it fails, and on main the alarm says so, rather than
+    # three times that long is stuck or has lost its runner: it fails, and main's run goes red, rather than
     # sitting with no result. Batches have grown since: a full run on 2026-12-06 took 11 to 29 min a batch on the hosted
     # runners (median 17), and five batches of the run before were cut at 30. Hosted gets 45. A self-hosted overflow runner
     # has 2 CPUs on a shared host, where a batch ran over 27 min that day, so it gets 60.
@@ -157,18 +157,3 @@ jobs:
           exit $status
       - if: always()
         run: for m in ${{ matrix.mutant.m }}; do echo "== $m"; tail -15 ".sim-logs/mut_$m.log" 2>/dev/null; done
-
-  alarm:
-    # The weekly run is the only place the whole set runs, and a merge's spot run is main's verdict on that merge: a failed
-    # or cancelled run of either is as silent as a red weekly run, so it opens or comments on one tracking Issue.
-    needs: [list, mutant]
-    if: >-
-      always() && github.server_url == 'https://github.com' && (github.event_name == 'push' || github.event_name == 'schedule') && github.ref == 'refs/heads/main' &&
-      (contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled'))
-    permissions:
-      contents: read
-      issues: write
-      actions: read
-    uses: ./.github/workflows/main-alarm.yml
-    with:
-      title: Mutation check failed or cancelled on main
