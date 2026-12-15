@@ -141,18 +141,3 @@ jobs:
           if [ -n "$fixed" ]; then echo "::error::Listed as failing but now compiles (remove from ci/known-upstream-failures.txt):"; echo "$fixed"; status=1; fi
           if [ "${{ needs.build.result }}" != "success" ]; then echo "::error::A shard did not complete (${{ needs.build.result }})"; status=1; fi
           exit $status
-
-  alarm:
-    # The nightly on main, or a forced failure by hand, that did not pass: one tracking Issue, opened or commented on.
-    needs: [plan, build, verdict]
-    if: >-
-      always() && github.server_url == 'https://github.com' && github.ref == 'refs/heads/main' &&
-      (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.force_fail)) &&
-      (contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled'))
-    permissions:
-      contents: read
-      issues: write
-      actions: read
-    uses: ./.github/workflows/main-alarm.yml
-    with:
-      title: Nightly All boards failing on main
