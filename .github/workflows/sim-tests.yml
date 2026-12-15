@@ -37,22 +37,46 @@ permissions:
 
 env:
   # every PlatformIO build in a job uses at most this many compiler processes: the runners share one host (#30)
-  PIO_JOBS: '2'
+  PIO_JOBS: '3'
 
 jobs:
-  sim:
+  plan:
+    # What this run tests (#30: the runners are shared and limited). main, a dispatch and a ready pull request labelled
+    # full-ci run every test. Any other pull request asks ci/sim_plan.py: a change to what the simulated boards are built from
+    # or run on runs every test; anything else runs the test files that name a changed file, or none.
     runs-on: ubuntu-latest
-    # The suite takes about 2.5 hours of tests in one job, so it runs in six shards split by test on measured times
-    # (sim/shard.py, sim/shard_times.json): about 25 minutes of tests each. sim/tests/test_shard.py fails if a test could
-    # be dropped. Lock-step nodes wait on a broker barrier, so a deadlock would otherwise hold the runner for GitHub's 6 h
-    # default before anyone saw a result.
-    # a shard runs about 25 to 30 min of tests (2026-12-08); on a shared self-hosted runner with 2 CPUs under load a shard ran
-    # past 75 min with no test hung (2026-12-16), so the limit covers a slow host, not only the build and drift
-    timeout-minutes: 120
-    strategy:
-      fail-fast: false   # a failure in one shard says nothing about the others
-      matrix:
-        shard: [0, 1, 2, 3, 4, 5]
+    outputs:
+      mode: ${{ steps.plan.outputs.mode }}
+      files: ${{ steps.plan.outputs.files }}
+      shards: ${{ steps.plan.outputs.shards }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0   # the pull request's changes against its base
+      - id: plan
+        env:
+          PR: ${{ github.event_name == 'pull_request' && !(github.event.pull_request.draft == false && contains(github.event.pull_request.labels.*.name, 'full-ci')) }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          p=full
+          if [ "$PR" = true ]; then
+            # from where the PR left its base (GitHub checks a PR out as its merge commit, Forgejo as its head)
+            if BASE=$(git merge-base "$BASE_SHA" HEAD); then git diff --name-only "$BASE" HEAD > changed.txt; p=$(python3 ci/sim_plan.py changed.txt); fi
+          fi
+          echo "plan: $p"
+          case "$p" in
+            full)  echo "mode=full" >> "$GITHUB_OUTPUT"; echo 'shards=[0, 1, 2, 3, 4, 5]' >> "$GITHUB_OUTPUT" ;;
+            none)  echo "mode=none" >> "$GITHUB_OUTPUT"; echo 'shards=[]' >> "$GITHUB_OUTPUT" ;;
+            files\ *) echo "mode=files" >> "$GITHUB_OUTPUT"; echo "files=${p#files }" >> "$GITHUB_OUTPUT"; echo 'shards=[0]' >> "$GITHUB_OUTPUT" ;;
+            *) echo "unexpected plan: $p"; exit 1 ;;
+          esac
+
+  build:
+    # The sim_* environments, built once for every shard: the shards take the programs from here.
+    needs: plan
+    if: needs.plan.outputs.mode != 'none'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v6
@@ -63,6 +87,46 @@ jobs:
           path: ~/.platformio
           key: pio-6.2.0-sim-${{ hashFiles('platformio.ini', 'variants/sim/**') }}
           restore-keys: pio-6.2.0-sim-
+      - name: libssl-dev, which the sim builds link
+        timeout-minutes: 8
+        run: |
+          command -v openssl >/dev/null && dpkg -s libssl-dev >/dev/null 2>&1 && exit 0
+          sudo find /etc/apt/sources.list.d -maxdepth 1 \( -name '*.list' -o -name '*.sources' \) ! -name 'ubuntu*' -print -delete
+          APT="sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30"
+          timeout 180 $APT update && timeout 180 $APT install -y --no-install-recommends libssl-dev
+      - run: pip install "platformio==6.2.0"
+      - name: Build every sim_* environment
+        run: |
+          envs=$(pio project config --json-output | python3 -c "import json,sys; print(' '.join('-e '+s[0][4:] for s in json.load(sys.stdin) if s[0].startswith('env:sim_')))")
+          echo "$envs"
+          pio run ${PIO_JOBS:+-j $PIO_JOBS} $envs
+          # an artifact drops the executable bit: the programs travel in a tar
+          tar -cf sim-programs.tar .pio/build/sim_*/program
+          tar -tf sim-programs.tar | wc -l
+      - uses: https://code.forgejo.org/forgejo/upload-artifact@v4
+        with:
+          name: sim-programs
+          path: sim-programs.tar
+          retention-days: 1
+
+  sim:
+    needs: [plan, build]
+    if: needs.plan.outputs.mode != 'none'
+    runs-on: ubuntu-latest
+    # The suite takes about 2.5 hours of tests in one job, so it runs in six shards split by test on measured times
+    # (sim/shard.py, sim/shard_times.json): about 25 minutes of tests each. sim/tests/test_shard.py fails if a test could
+    # be dropped. Lock-step nodes wait on a broker barrier, so a deadlock would otherwise hold the runner for GitHub's 6 h
+    # default before anyone saw a result. A pull request whose plan is a list of files runs them in one job.
+    timeout-minutes: 75   # a shard runs about 25 min of tests (2026-12-08); the limit leaves room for drift
+    strategy:
+      fail-fast: false   # a failure in one shard says nothing about the others
+      matrix:
+        shard: ${{ fromJSON(needs.plan.outputs.shards) }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
       - name: Broker and TLS tools for the MQTT tests
         # A hung Ubuntu mirror once held this step for the job's whole 30 min (#232): bound it, time apt out, retry once.
         timeout-minutes: 8
@@ -85,18 +149,21 @@ jobs:
             sudo ln -sf /etc/apparmor.d/mosquitto /etc/apparmor.d/disable/mosquitto
             sudo apparmor_parser -R /etc/apparmor.d/mosquitto || true
           fi
-      - run: pip install "platformio==6.2.0" pytest
-      - name: Build every sim_* environment
-        run: |
-          envs=$(pio project config --json-output | python3 -c "import json,sys; print(' '.join('-e '+s[0][4:] for s in json.load(sys.stdin) if s[0].startswith('env:sim_')))")
-          echo "$envs"
-          pio run ${PIO_JOBS:+-j $PIO_JOBS} $envs
-      - name: Run this shard (or, on a dispatch with arguments, those arguments on the first shard only)
+      - run: pip install pytest
+      - uses: https://code.forgejo.org/forgejo/download-artifact@v4
+        with:
+          name: sim-programs
+      - run: tar -xf sim-programs.tar && ls .pio/build/*/program | wc -l
+      - name: Run this shard, the planned files, or on a dispatch with arguments those arguments on the first shard only
         env:
           PYTEST_ARGS: ${{ github.event.inputs.pytest_args }}
+          MODE: ${{ needs.plan.outputs.mode }}
+          FILES: ${{ needs.plan.outputs.files }}
         run: |
           if [ -n "$PYTEST_ARGS" ]; then
             if [ "${{ matrix.shard }}" = 0 ]; then python3 -m pytest $PYTEST_ARGS -v; fi
+          elif [ "$MODE" = files ]; then
+            python3 -m pytest $FILES -v
           else
             python3 -m pytest sim/tests --shard ${{ matrix.shard }}/6 -v
           fi
