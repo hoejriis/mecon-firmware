@@ -29,7 +29,9 @@ jobs:
   # Which environments: on main and dev, the whole list (#463). The shorter list (one per platform family) served pull
   # requests, which no longer run this workflow (Issue #45); it stays for a pull_request trigger a fork may add back.
   plan:
-    runs-on: ubuntu-latest
+    # a short job: the short lane (one slot, 15 min at most) keeps it from queueing behind multi-hour builds (Issue #48)
+    runs-on: ${{ github.server_url == 'https://github.com' && 'ubuntu-latest' || 'short' }}
+    timeout-minutes: 15
     outputs:
       envs: ${{ steps.plan.outputs.envs }}
     steps:

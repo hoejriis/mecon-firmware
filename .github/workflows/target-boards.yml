@@ -41,7 +41,9 @@ jobs:
     # labelled full-ci, and on any pull request that changes what every build shares (platformio.ini, boards/, ci/, this
     # workflow). Any other pull request builds the PR set below, plus every env defined in a variants directory it changes.
     # The rest are built when the change reaches main.
-    runs-on: ubuntu-latest
+    # a short job: the short lane (one slot, 15 min at most) keeps it from queueing behind multi-hour builds (Issue #48)
+    runs-on: ${{ github.server_url == 'https://github.com' && 'ubuntu-latest' || 'short' }}
+    timeout-minutes: 15
     outputs:
       envs: ${{ steps.plan.outputs.envs }}
       full: ${{ steps.plan.outputs.full }}

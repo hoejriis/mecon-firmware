@@ -43,7 +43,9 @@ jobs:
   list:
     # Every run but one that another label fired (adding a label other than full-ci changes no code).
     if: ${{ !(github.event_name == 'pull_request' && github.event.action == 'labeled' && github.event.label.name != 'full-ci') }}
-    runs-on: ubuntu-latest
+    # a short job: the short lane (one slot, 15 min at most) keeps it from queueing behind multi-hour builds (Issue #48)
+    runs-on: ${{ github.server_url == 'https://github.com' && 'ubuntu-latest' || 'short' }}
+    timeout-minutes: 15
     outputs:
       mutants: ${{ steps.list.outputs.mutants }}
     steps:
