@@ -85,7 +85,9 @@ jobs:
     # On GitHub only: Forgejo's runner has no job-started hook, so there the set is signed by hand on the signing host
     # (stage-for-hand-signing below, docs/RELEASE_KEYS.md).
     if: github.server_url == 'https://github.com'
-    runs-on: [f1-mecon-sign]
+    # Forgejo decides a job's `if` only once a runner carrying its label takes it, and no Forgejo runner carries this one:
+    # off GitHub the job asks for an ordinary runner, which skips it at once (and with it publish), instead of waiting forever.
+    runs-on: ${{ github.server_url == 'https://github.com' && fromJSON('["f1-mecon-sign"]') || 'ubuntu-latest' }}
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
