@@ -15,12 +15,15 @@ mutants the change adds or edits always run, and the rest of the spot set is thi
 The weekly full run still runs every one.
 
 When the mutation machinery itself changed (the paths in SMOKE_TRIGGERS), the spot set also takes a smoke set: the first
-mutant of every topic file, so a broken driver or harness shows on the PR rather than in the weekly run."""
+mutant of SMOKE_MAX topic files spread evenly over them, so a broken driver or harness shows on the PR rather than in the
+weekly run. Not of every topic file: that was 134 mutants, 34 jobs and about 8 runner-hours for a pull request that
+changed only the workflow (#30); a broken driver breaks any mutant, and the weekly run still runs every one."""
 import re
 import subprocess
 import sys
 
 SPOT_MAX = 40
+SMOKE_MAX = 8   # two batches
 
 # Only the mutation machinery itself: a change to the simulator build or harness (platformio.ini, variants/sim/, the
 # harness) is run by the Simulated boards workflow on the same pull request, and the weekly full run covers the rest.
@@ -40,6 +43,18 @@ def touched(changed, path):
     return any(c == path or (path.endswith("/") and c.startswith(path)) for c in changed)
 
 
+def smoke_set(rows):
+    """The first mutant of SMOKE_MAX topic files, an even spread from the first topic to the last."""
+    firsts, seen = [], set()
+    for name, topic, _, _ in rows:
+        if topic not in seen:
+            seen.add(topic)
+            firsts.append(name)
+    if len(firsts) <= SMOKE_MAX:
+        return set(firsts)
+    return {firsts[round(i * (len(firsts) - 1) / (SMOKE_MAX - 1))] for i in range(SMOKE_MAX)}
+
+
 def main():
     mode = sys.argv[1]
     rows = list(mutants())
@@ -50,12 +65,10 @@ def main():
         new = None
         if len(sys.argv) > 3:
             new = set(re.findall(r"^\+mutate (\S+)", open(sys.argv[3]).read(), re.M))
-        always, by_source, seen_topics = [], [], set()
-        smoke = any(c.startswith(SMOKE_TRIGGERS) for c in changed)
+        always, by_source = [], []
+        smoke = smoke_set(rows) if any(c.startswith(SMOKE_TRIGGERS) for c in changed) else set()
         for name, topic, path, targets in rows:
-            first_of_topic = topic not in seen_topics
-            seen_topics.add(topic)
-            if (new is not None and name in new) or (smoke and first_of_topic) or (new is None and touched(changed, topic)):
+            if (new is not None and name in new) or name in smoke or (new is None and touched(changed, topic)):
                 always.append(name)
             elif touched(changed, path):
                 by_source.append(name)
