@@ -37,7 +37,7 @@ permissions:
 
 env:
   # every PlatformIO build in a job uses at most this many compiler processes: the runners share one host (#30)
-  PIO_JOBS: '3'
+  PIO_JOBS: '2'
 
 jobs:
   plan:
