@@ -62,13 +62,15 @@ jobs:
         run: |
           p=full
           if [ "$PR" = true ]; then
+            # --no-renames: a file moved out of a FULL path lists its old path too
             # from where the PR left its base (GitHub checks a PR out as its merge commit, Forgejo as its head)
-            if BASE=$(git merge-base "$BASE_SHA" HEAD); then git diff --name-only "$BASE" HEAD > changed.txt; p=$(python3 ci/sim_plan.py changed.txt); fi
+            if BASE=$(git merge-base "$BASE_SHA" HEAD); then git diff --name-only --no-renames "$BASE" HEAD > changed.txt; p=$(python3 ci/sim_plan.py changed.txt); fi
           fi
           echo "plan: $p"
           case "$p" in
             full)  echo "mode=full" >> "$GITHUB_OUTPUT"; echo 'shards=[0, 1, 2, 3, 4, 5]' >> "$GITHUB_OUTPUT" ;;
-            none)  echo "mode=none" >> "$GITHUB_OUTPUT"; echo 'shards=[]' >> "$GITHUB_OUTPUT" ;;
+            # never an empty matrix: the sim job's `if` skips it, and an empty vector can fail instead of skipping
+            none)  echo "mode=none" >> "$GITHUB_OUTPUT"; echo 'shards=[0]' >> "$GITHUB_OUTPUT" ;;
             files\ *) echo "mode=files" >> "$GITHUB_OUTPUT"; echo "files=${p#files }" >> "$GITHUB_OUTPUT"; echo 'shards=[0]' >> "$GITHUB_OUTPUT" ;;
             *) echo "unexpected plan: $p"; exit 1 ;;
           esac

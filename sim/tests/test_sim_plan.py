@@ -59,3 +59,57 @@ def test_the_script_on_this_repository(tmp_path):
     assert run([]) == "full"   # no list of changes: every test
     assert run(["src/main.cpp"]) == "full"
     assert run(["sim/tests/test_sim_plan.py"]) == "files sim/tests/test_sim_plan.py"
+
+
+def test_a_module_the_harness_imports_through_another_runs_everything():
+    # the real chain: the harness imports meshcore_companion, which imports mecon_iface; mecon_iface is never named in
+    # the harness itself
+    modules = {"meshcore_companion": "import mecon_iface\n", "mecon_iface": "import struct\n", "unrelated": "x = 1\n"}
+    shared = sim_plan.shared_closure("import meshcore_companion\n", modules)
+    assert sim_plan.plan(["tools/mecon_iface.py"], TESTS, shared) == "full"
+    assert sim_plan.plan(["tools/bench/meshcore_companion.py"], TESTS, shared) == "full"
+    assert "x = 1" not in shared   # a module nothing imports stays out
+
+
+def test_the_closure_matches_whole_names_only():
+    assert sim_plan.shared_closure("import mecon_iface_v2\n", {"mecon_iface": "secret\n"}) == "import mecon_iface_v2\n"
+
+
+def test_the_real_tree_runs_everything_for_a_module_the_harness_reaches():
+    # the repository's own harness, conftest.py and tools/: a change to mecon_iface.py must plan full
+    import tempfile
+    with tempfile.NamedTemporaryFile("w", suffix=".txt", delete=False) as f:
+        f.write("tools/mecon_iface.py\n")
+    try:
+        out = subprocess.run([sys.executable, os.path.join(HERE, "..", "..", "ci", "sim_plan.py"), f.name],
+                             capture_output=True, text=True, check=True).stdout.strip()
+    finally:
+        os.unlink(f.name)
+    assert out == "full"
+
+
+def test_a_data_file_runs_the_tests_that_read_its_directory():
+    tests = {"sim/tests/test_w.py": "glob.glob('.github/workflows/*.yml')", "sim/tests/test_x.py": "nothing"}
+    assert sim_plan.plan([".github/workflows/other.yml"], tests, "") == ["sim/tests/test_w.py"]
+
+
+def test_a_data_file_the_harness_text_mentions_is_not_a_module():
+    # a comment in a harness module names README.md; only a Python module is imported, by its whole name
+    shared = "see README.md\nimport mecon_iface\n"
+    assert sim_plan.plan(["README.md"], TESTS, shared) == "none"
+    assert sim_plan.plan(["tools/mecon_iface_hw.py"], {}, shared) == "none"
+    assert sim_plan.plan(["tools/mecon_iface.py"], {}, shared) == "full"
+
+
+def test_the_estimate_sums_each_files_measured_tests():
+    times = {"test_a.py::t1": 30.0, "test_a.py::t2": 45.0, "test_ab.py::t": 999.0}
+    assert sim_plan.estimate(["sim/tests/test_a.py"], times) == 75.0
+    assert sim_plan.estimate(["sim/tests/test_new.py"], times, unknown=60.0) == 60.0
+
+
+def test_a_files_set_longer_than_one_shard_runs_full_on_the_shards():
+    # a set above one shard's time would run serially in one job, past the six shards and the job's limit
+    times = {"test_slow.py::t": 1000.0, "test_fast.py::t": 10.0}
+    assert sim_plan.capped(["sim/tests/test_slow.py", "sim/tests/test_fast.py"], times, limit=1000.0) == "full"
+    assert sim_plan.capped(["sim/tests/test_slow.py"], times, limit=1000.0) == ["sim/tests/test_slow.py"]
+    assert sim_plan.capped("none", times) == "none" and sim_plan.capped("full", times) == "full"

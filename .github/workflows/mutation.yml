@@ -80,7 +80,7 @@ jobs:
             BASE=
             if [ "${{ github.event_name }}" = pull_request ]; then BASE=$(git merge-base "${{ github.event.pull_request.base.sha }}" HEAD || true)
             elif git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then BASE=$BEFORE; fi
-            if [ -n "$BASE" ]; then git diff --name-only "$BASE" HEAD > changed.txt
+            if [ -n "$BASE" ]; then git diff --name-only --no-renames "$BASE" HEAD > changed.txt
             else echo sim/mutate.sh > changed.txt; fi   # no usable base: the smoke set
             echo "mode: spot, $(wc -l < changed.txt) changed paths"
             : > mutants.diff; [ -z "$BASE" ] || git diff "$BASE" HEAD -- sim/mutants > mutants.diff

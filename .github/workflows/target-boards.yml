@@ -58,7 +58,7 @@ jobs:
           # from where the PR left its base (GitHub checks a PR out as its merge commit, Forgejo as its head); no base found: every env
           : > changed.txt
           if [ "${{ github.event_name }}" = pull_request ]; then
-            if BASE=$(git merge-base "${{ github.event.pull_request.base.sha }}" HEAD); then git diff --name-only "$BASE" HEAD > changed.txt
+            if BASE=$(git merge-base "${{ github.event.pull_request.base.sha }}" HEAD); then git diff --name-only --no-renames "$BASE" HEAD > changed.txt
             else echo platformio.ini > changed.txt; fi
           fi
           python3 - <<'PY'
