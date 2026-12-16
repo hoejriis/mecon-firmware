@@ -667,8 +667,15 @@ Status withContacts(OpContext& c, Status (*op)(OpContext&)) {
 }
 Status opContList(OpContext& c) { return mayReadPrivate(c) ? withContacts(c, opContactList) : ST_REFUSED; }
 Status opContGet(OpContext& c) { return mayReadPrivate(c) ? withContacts(c, opContactGet) : ST_REFUSED; }
-Status opContPut(OpContext& c) { return withContacts(c, opContactPut); }
-Status opContRemove(OpContext& c) { return withContacts(c, opContactRemove); }
+// A confirmed write to the contact or channel table is followed by a fresh inventory snapshot now, not at the next
+// period (#826). Only ST_OK counts: a refused or failed write leaves the table, and so the stored list, as it was.
+// Writes close together schedule the same stream slot: one snapshot, and one more if the build in progress is still running.
+Status inventoryAfterWrite(OpContext& c, Status st) {
+  if (st == ST_OK) self(c)->scheduleStream(SID_INVENTORY, millis());
+  return st;
+}
+Status opContPut(OpContext& c) { return inventoryAfterWrite(c, withContacts(c, opContactPut)); }
+Status opContRemove(OpContext& c) { return inventoryAfterWrite(c, withContacts(c, opContactRemove)); }
 Status opContProtect(OpContext& c) { return withContacts(c, opContactProtect); }
 
 __attribute__((noinline)) Status withMessages(OpContext& c, Status (*op)(OpContext&), bool create) {
@@ -709,11 +716,11 @@ Status opChanGet(OpContext& c) { return mayReadPrivate(c) ? withChannels(c, opCh
 // A write to the management channel's own slot goes through the binding: confirm-or-revert for a remote caller.
 Status opChanPut(OpContext& c) {
   MgmtHost h = self(c)->mgmtHost();
-  return mgmtGuardChannel(c, h, opChannelPut, "channel.put");
+  return inventoryAfterWrite(c, mgmtGuardChannel(c, h, opChannelPut, "channel.put"));
 }
 Status opChanRemove(OpContext& c) {
   MgmtHost h = self(c)->mgmtHost();
-  return mgmtGuardChannel(c, h, opChannelRemove, "channel.remove");
+  return inventoryAfterWrite(c, mgmtGuardChannel(c, h, opChannelRemove, "channel.remove"));
 }
 
 Status withMgmt(OpContext& c, Status (*op)(OpContext&)) {
@@ -726,8 +733,16 @@ Status withMgmt(OpContext& c, Status (*op)(OpContext&)) {
 }
 Status opMgmtGetW(OpContext& c) { return withMgmt(c, opMgmtGet); }
 Status opMgmtBindW(OpContext& c) { return withMgmt(c, opMgmtBind); }
-Status opMgmtRotateW(OpContext& c) { return withMgmt(c, opMgmtRotate); }
-Status opMgmtUnbindW(OpContext& c) { return withMgmt(c, opMgmtUnbind); }
+// rotate may rename the slot, so it changes what the inventory lists; unbind does only when it removes the slot's channel.
+// bind records the binding and leaves the channel table as it was. A change that is later reverted schedules again (jobRevert).
+Status opMgmtRotateW(OpContext& c) { return inventoryAfterWrite(c, withMgmt(c, opMgmtRotate)); }
+Status opMgmtUnbindW(OpContext& c) {
+  bool remove = false;
+  const int rt = c.req->args >= 0 ? jsonFind(*c.doc, c.req->args, "remove") : -1;
+  if (rt >= 0) jsonGetBool(*c.doc, rt, &remove);
+  const Status st = withMgmt(c, opMgmtUnbind);
+  return remove ? inventoryAfterWrite(c, st) : st;
+}
 Status withScope(OpContext& c, Status (*op)(OpContext&, ScopeHost&)) {
   ScopeHost h = self(c)->scopeHost();
   return op(c, h);
