@@ -76,7 +76,7 @@ jobs:
     needs: plan
     if: needs.plan.outputs.mode != 'none'
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 90   # one build of every sim env; slow on a loaded 2-CPU runner
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v6
@@ -117,7 +117,9 @@ jobs:
     # (sim/shard.py, sim/shard_times.json): about 25 minutes of tests each. sim/tests/test_shard.py fails if a test could
     # be dropped. Lock-step nodes wait on a broker barrier, so a deadlock would otherwise hold the runner for GitHub's 6 h
     # default before anyone saw a result. A pull request whose plan is a list of files runs them in one job.
-    timeout-minutes: 75   # a shard runs about 25 min of tests (2026-12-08); the limit leaves room for drift
+    # a shard runs about 25 to 30 min of tests (2026-12-08); on a shared self-hosted runner with 2 CPUs under load a shard ran
+    # past 75 min with no test hung (2026-12-16), so the limit covers a slow host, not only drift
+    timeout-minutes: 120
     strategy:
       fail-fast: false   # a failure in one shard says nothing about the others
       matrix:
