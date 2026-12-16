@@ -35,6 +35,10 @@ concurrency:
 permissions:
   contents: read
 
+env:
+  # every PlatformIO build in a job uses at most this many compiler processes: the runners share one host (#30)
+  PIO_JOBS: '2'
+
 jobs:
   list:
     # Every run but one that another label fired (adding a label other than full-ci changes no code).
@@ -99,8 +103,10 @@ jobs:
     # three times that long is stuck or has lost its runner: it fails, and main's run goes red, rather than
     # sitting with no result. Batches have grown since: a full run on 2026-12-06 took 11 to 29 min a batch on the hosted
     # runners (median 17), and five batches of the run before were cut at 30. Hosted gets 45. A self-hosted overflow runner
-    # has 2 CPUs on a shared host, where a batch ran over 27 min that day, so it gets 60.
-    timeout-minutes: ${{ matrix.mutant.lane == 'self-hosted' && 60 || 45 }}
+    # has 2 CPUs on a shared host, where a batch ran over 27 min that day, so it got 60. On Forgejo every runner is
+    # self-hosted with 2 CPUs per job on a shared host, and on 2026-12-16 a batch on a loaded host passed 60 min with nothing
+    # stuck (Issue #30): self-hosted gets 120, hosted 90.
+    timeout-minutes: ${{ matrix.mutant.lane == 'self-hosted' && 120 || 90 }}
     strategy:
       fail-fast: false
       matrix:

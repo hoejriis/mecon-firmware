@@ -8,5 +8,5 @@ if [ "${1:-}" = "--envs" ]; then echo "$DEFAULT_ENVS"; exit 0; fi   # for tools/
 ENVS=${*:-$DEFAULT_ENVS}
 ARGS=""; for e in $ENVS; do ARGS="$ARGS -e $e"; done
 mkdir -p .sim-logs
-sim/run.sh pio run $ARGS > .sim-logs/build.log 2>&1; echo "exit=$?"
+sim/run.sh pio run ${PIO_JOBS:+-j $PIO_JOBS} $ARGS > .sim-logs/build.log 2>&1; echo "exit=$?"
 grep -E "error|Error|SUCCESS|FAILED" .sim-logs/build.log | head -25

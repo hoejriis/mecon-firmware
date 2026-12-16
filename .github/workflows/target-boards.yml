@@ -31,6 +31,8 @@ permissions:
 
 # The stack gate's eight nRF52 envs: built with GCC's call-graph files and checked by the build job's stack gate step
 env:
+  # every PlatformIO build in a job uses at most this many compiler processes: the runners share one host (#30)
+  PIO_JOBS: '2'
   STACK_ENVS: '["t1000e_repeater","t1000e_room_server","t1000e_companion_radio_ble","t1000e_companion_radio_usb","WioTrackerL1_repeater","WioTrackerL1_room_server","WioTrackerL1_companion_radio_usb","WioTrackerL1_companion_radio_ble"]'
 
 jobs:
@@ -136,7 +138,7 @@ jobs:
           PLATFORMIO_BUILD_FLAGS: ${{ contains(fromJSON(env.STACK_ENVS), matrix.env) && '-fstack-usage -fcallgraph-info=su' || '' }}
         run: |
           set -o pipefail   # a failed build must fail the step, not be hidden by tee
-          pio run -e ${{ matrix.env }} | tee build.log
+          pio run ${PIO_JOBS:+-j $PIO_JOBS} -e ${{ matrix.env }} | tee build.log
       - name: Worst-case stack depth (the stack gate, formerly stack-gate.yml)
         if: contains(fromJSON(env.STACK_ENVS), matrix.env)
         # The --indirect pairs name the targets of the virtual and function-pointer calls on the paths that matter:

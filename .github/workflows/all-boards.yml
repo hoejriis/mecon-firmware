@@ -31,6 +31,8 @@ permissions:
   contents: read
 
 env:
+  # every PlatformIO build in a job uses at most this many compiler processes: the runners share one host (#30)
+  PIO_JOBS: '2'
   PLATFORMIO_VERSION: '6.2.0'
   SHARDS: 24
 
@@ -103,7 +105,7 @@ jobs:
             case "$env" in *C6*|*c6*) export PLATFORMIO_CORE_DIR="$HOME/.platformio-stock" ;; heltec_v4_*) export PLATFORMIO_CORE_DIR="$HOME/.platformio-v4" ;; *) unset PLATFORMIO_CORE_DIR ;; esac
             # Packages first, with retries: a download outage is infrastructure, not a failed board (#258).
             if ! python3 tools/pio_fetch.py "$env"; then infra=1; echo "::endgroup::"; continue; fi
-            if bin/idf5_libs.sh "$env" && pio run -e "$env"; then echo "OK $env" >> results.txt; else echo "FAIL $env" >> results.txt; failed+=("$env"); fi
+            if bin/idf5_libs.sh "$env" && pio run ${PIO_JOBS:+-j $PIO_JOBS} -e "$env"; then echo "OK $env" >> results.txt; else echo "FAIL $env" >> results.txt; failed+=("$env"); fi
             # A shard builds about 20 envs, and some runner images have too little disk to keep them all.
             rm -rf ".pio/build/$env" ".pio/libdeps/$env"
             echo "::endgroup::"

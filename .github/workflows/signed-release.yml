@@ -13,6 +13,10 @@ on:
 permissions:
   contents: read
 
+env:
+  # every PlatformIO build in a job uses at most this many compiler processes: the runners share one host (#30)
+  PIO_JOBS: '2'
+
 jobs:
   list:
     runs-on: ubuntu-latest
@@ -44,7 +48,7 @@ jobs:
       - run: python3 tools/lib_lock.py install ${{ matrix.env }} ${{ steps.v.outputs.loader }}
       - run: python3 tools/pio_fetch.py ${{ matrix.env }} ${{ steps.v.outputs.loader }}
       - run: bin/idf5_libs.sh ${{ matrix.env }}
-      - run: pio run -e ${{ matrix.env }} ${{ steps.v.outputs.loader && format('-e {0}', steps.v.outputs.loader) || '' }}
+      - run: pio run ${PIO_JOBS:+-j $PIO_JOBS} -e ${{ matrix.env }} ${{ steps.v.outputs.loader && format('-e {0}', steps.v.outputs.loader) || '' }}
       - name: The image, under its variant's name
         env:
           LOADER: ${{ steps.v.outputs.loader }}

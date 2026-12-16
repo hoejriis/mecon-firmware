@@ -28,4 +28,4 @@ PY=$(pio system info --json-output 2>/dev/null | python3 -c "import json,sys; pr
 # A sdkconfig.<stub> left by an earlier rebuild keeps its old values over a changed custom_sdkconfig. It is generated, and
 # read only by a rebuild, so a run that finds the libraries in place does not miss it.
 rm -f "sdkconfig.$STUB"
-exec pio run -e "$STUB"
+exec pio run ${PIO_JOBS:+-j $PIO_JOBS} -e "$STUB"

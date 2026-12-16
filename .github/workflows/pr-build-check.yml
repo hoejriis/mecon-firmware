@@ -25,6 +25,10 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
+env:
+  # every PlatformIO build in a job uses at most this many compiler processes: the runners share one host (#30)
+  PIO_JOBS: '2'
+
 jobs:
   # Which environments: on a pull request not labelled full-ci, one per platform family (ESP32-S3, nRF52, RP2040, STM32),
   # enough to catch a change that breaks a platform; on full-ci, on main and dev, the whole list (#463). The label is read
@@ -66,4 +70,4 @@ jobs:
           bin/idf5_libs.sh ${{ matrix.environment }}
 
       - name: Build ${{ matrix.environment }}
-        run: pio run -e ${{ matrix.environment }}
+        run: pio run ${PIO_JOBS:+-j $PIO_JOBS} -e ${{ matrix.environment }}
