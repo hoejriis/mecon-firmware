@@ -7,6 +7,9 @@
         A kind app variant (an ESP32 image, which takes an update over LoRa) also gets <variant>-<version>.deflate.manifest.txt:
         the same manifest with image.encoding "deflate" and the transfer_size of the image's deflate transfer
         (docs/contract/LORA_UPDATES.md section 6), made here with tools/mecon_lora_bulk.py and checked to inflate to the image.
+        A kind app variant also gets <variant>-<version>.factory.manifest.txt: the same manifest with kind "factory" and the
+        image of <images dir>/<variant>.factory.bin (its full-flash image, checked to hold the app image at app0). No encoding
+        or transfer_size: a factory image is flashed by cable, never staged or sent over LoRa.
         A variant with a `loader` (the nRF52 apply loader below main) also gets <variant>-<version>.stage.manifest.txt and
         <variant>-<version>.stage.deflate.manifest.txt: kind app, for <images dir>/<variant>.stage.bin, main alone, the image a
         running image stages and the loader programs (LORA_UPDATES.md, "The nRF52 apply loader").
@@ -18,7 +21,9 @@
         the deflate manifest beside the raw ones.
         A kind app variant also needs <images dir>/<variant>.factory.bin, its full-flash image (tools/mecon_factory_image.py):
         refused unless the app image at its own partition table's app0 is exactly the variant's image; it is copied in as
-        <variant>-<version>.factory.bin and the entry lists its asset, hash and size.
+        <variant>-<version>.factory.bin and the entry lists its asset, hash and size. If the signed set holds the factory manifest
+        (<variant>-<version>.factory.manifest.json) the entry also lists factory_manifest and factory_manifest_sha256, after
+        the index checks the manifest is for that factory image.
         A bootloader-dfu variant also needs <images dir>/<variant>.uf2, the same application for the bootloader's USB drive. It
         is decoded and compared with the firmware.bin of that variant's zip, and refused unless they agree; it is copied in as
         <variant>-<version>.uf2 and the entry records its asset, hash and base address.
@@ -29,7 +34,9 @@
         Checks every entry of the index: its signature against a production key in docs/contract/release-keys.json, and its
         image and manifest hashes, a kind app entry's factory image (its hash, and the signed image at its app0), and for a listed recovery UF2 its hash and that it decodes to its zip's firmware.bin. A kind
         app entry must list a deflate manifest and transfer: the manifest's signature, that it is the raw manifest but for
-        image.encoding and image.transfer_size, and that the transfer is that size and inflates to the image's digest.
+        image.encoding and image.transfer_size, and that the transfer is that size and inflates to the image's digest. A listed factory manifest (optional: older releases have none) must
+        verify against a production key, have kind factory, an image of size and sha256 only, the factory image's size and sha256,
+        and be the app manifest in every other field but issued_at; an entry listing only one of its two fields is refused.
         A variant with a `loader` must list its stage, checked the same way, and its stage image must be main within the
         zip's firmware.bin, at the offset of main above the loader.
         A test key does not pass.
@@ -191,6 +198,25 @@ def factory_checked(factory, image, what):
     return off
 
 
+def read_factory(images, v):
+    path = os.path.join(images, v["variant"] + ".factory.bin")
+    if not os.path.isfile(path):
+        fail("no factory image for %s: %s" % (v["variant"], path))
+    with open(path, "rb") as f:
+        return f.read()
+
+
+def same_but_factory(app_text, factory_text):
+    """The factory manifest's fields, once it is shown to be a plain factory manifest (kind "factory", image of size and
+    sha256 only) and the app manifest in everything but the image, the kind and the issue time; None otherwise."""
+    app, f = json.loads(app_text), json.loads(factory_text)
+    if f.get("kind") != "factory" or sorted(f.get("image") or {}) != ["sha256", "size"]:
+        return None
+    if {**f, "image": None, "kind": None, "issued_at": None} != {**app, "image": None, "kind": None, "issued_at": None}:
+        return None
+    return f
+
+
 def has_deflate(v):
     """An ESP32 image (kind app) takes an update over LoRa (src/helpers/updates/UpdFeatures.h), so its variant gets a deflate
     manifest and transfer too. An nRF52 package (bootloader-dfu) never travels over LoRa."""
@@ -214,12 +240,13 @@ def deflate_transfer(image, what):
     return transfer
 
 
-def manifest_text(v, image, version, commit, key_id, issued_at, transfer=None):
-    """The manifest of an image; with `transfer`, the one that names its deflate transfer."""
+def manifest_text(v, image, version, commit, key_id, issued_at, transfer=None, kind=None):
+    """The manifest of an image; with `transfer`, the one that names its deflate transfer; with `kind`, one of that kind
+    ("factory": the full-flash image, which no running image stages)."""
     m = {"v": 1, "key_id": key_id, "line": "public", "version": version, "build": commit, "upstream": UPSTREAM, "interface": INTERFACE,
          "hardware": v["hardware"], "hardware_rev": [HARDWARE_REV], "role": v["role"], "variant": v["variant"], "layout": LAYOUT,
          "bootloader_min": None, "data_format": DATA_FORMAT, "security_version": SECURITY_VERSION,
-         "image": {"size": len(image), "sha256": hashlib.sha256(image).hexdigest()}, "kind": v["kind"], "min_from": MIN_FROM,
+         "image": {"size": len(image), "sha256": hashlib.sha256(image).hexdigest()}, "kind": kind or v["kind"], "min_from": MIN_FROM,
          "downgrade": False, "issued_at": issued_at}
     if transfer is not None:
         m["image"].update({"encoding": "deflate", "transfer_size": len(transfer)})
@@ -241,6 +268,11 @@ def manifests(images, tag, commit, key_id, issued_at, out):
             transfer = deflate_transfer(image, v["variant"])
             with open(os.path.join(out, name + ".deflate.manifest.txt"), "w") as f:
                 f.write(manifest_text(v, image, version, commit, key_id, int(issued_at), transfer))
+        if v["kind"] == "app":
+            factory = read_factory(images, v)
+            factory_checked(factory, image, v["variant"])
+            with open(os.path.join(out, name + ".factory.manifest.txt"), "w") as f:
+                f.write(manifest_text(v, factory, version, commit, key_id, int(issued_at), kind="factory"))
         sv = stage_of(v)
         if sv:
             stage = read_stage(images, v)
@@ -323,6 +355,16 @@ def index(images, tag, signed):
                 f.write(factory)
             extra.update({"factory": name + ".factory.bin", "factory_sha256": hashlib.sha256(factory).hexdigest(),
                           "factory_size": len(factory)})
+            fm_path = os.path.join(signed, name + ".factory.manifest.json")
+            if os.path.isfile(fm_path):
+                with open(fm_path, "rb") as f:
+                    ftext = json.loads(f.read())["manifest"]
+                fm = same_but_factory(text, ftext)
+                if (fm is None or fm["image"]["sha256"] != hashlib.sha256(factory).hexdigest()
+                        or fm["image"]["size"] != len(factory)):
+                    fail("the signed factory manifest of %s is not for its factory image" % v["variant"])
+                extra.update({"factory_manifest": name + ".factory.manifest.json",
+                              "factory_manifest_sha256": hashlib.sha256(ftext.encode()).hexdigest()})
         sv = stage_of(v)
         if sv:
             stage = read_stage(images, v)
@@ -391,7 +433,7 @@ def verify(signed, keys_file=os.path.join(ROOT, "docs", "contract", "release-key
 
     deflate_keys = ("deflate_manifest", "deflate_manifest_sha256", "deflate_transfer", "deflate_transfer_sha256", "deflate_transfer_size")
     by_variant = {v["variant"]: v for v in variants()}
-    deflated = 0
+    deflated = factory_manifests = 0
     for e in entries:
         text = signed_text(e["manifest"], e["variant"])
         if sorted(json.loads(text)["image"]) != ["sha256", "size"]:
@@ -436,6 +478,18 @@ def verify(signed, keys_file=os.path.join(ROOT, "docs", "contract", "release-key
             if hashlib.sha256(factory).hexdigest() != e["factory_sha256"] or len(factory) != e["factory_size"]:
                 fail("the factory image of %s is not the one listed" % e["variant"])
             factory_checked(factory, image, e["variant"])
+            if ("factory_manifest" in e) != ("factory_manifest_sha256" in e):
+                fail("%s lists its factory manifest only in part" % e["variant"])
+            if "factory_manifest" in e:
+                ftext = signed_text(e["factory_manifest"], e["variant"] + " (factory)")
+                if hashlib.sha256(ftext).hexdigest() != e["factory_manifest_sha256"]:
+                    fail("the index's hash of the factory manifest of %s is wrong" % e["variant"])
+                fm = same_but_factory(text.decode(), ftext.decode())
+                if fm is None:
+                    fail("the factory manifest of %s is not its manifest with kind factory and the factory image" % e["variant"])
+                if fm["image"]["sha256"] != hashlib.sha256(factory).hexdigest() or fm["image"]["size"] != len(factory):
+                    fail("the factory manifest of %s is not for the factory image" % e["variant"])
+                factory_manifests += 1
         if e["kind"] == "bootloader-dfu" and "recovery_uf2" not in e:
             fail("%s lists no recovery UF2" % e["variant"])
         if "recovery_uf2" in e:
@@ -445,7 +499,7 @@ def verify(signed, keys_file=os.path.join(ROOT, "docs", "contract", "release-key
                 fail("the recovery UF2 of %s is not the one listed" % e["variant"])
             if "0x%x" % uf2_checked(uf2, image, e["recovery_uf2"]) != e["recovery_uf2_base"]:
                 fail("the recovery UF2 of %s is at another address than listed" % e["variant"])
-    print("%d variants verified, %d with a deflate transfer" % (len(entries), deflated))
+    print("%d variants verified, %d with a deflate transfer, %d with a factory manifest" % (len(entries), deflated, factory_manifests))
 
 
 def main(argv):

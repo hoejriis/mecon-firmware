@@ -108,7 +108,8 @@ def test_a_properly_signed_set_passes_and_its_index_is_the_contracts(signed_set)
     e = idx["variants"][0]
     assert sorted(e) == sorted(["variant", "hardware", "role", "kind", "manifest", "image", "image_sha256", "image_size", "manifest_sha256",
                                 "deflate_manifest", "deflate_manifest_sha256", "deflate_transfer", "deflate_transfer_sha256",
-                                "deflate_transfer_size", "factory", "factory_sha256", "factory_size"])
+                                "deflate_transfer_size", "factory", "factory_sha256", "factory_size", "factory_manifest",
+                                "factory_manifest_sha256"])
     assert e["image"] == name + ".bin" and e["manifest"] == name + ".manifest.json" and (signed / e["image"]).is_file()
 
 
@@ -344,8 +345,9 @@ def manifest_of(signed, asset):
 
 def test_an_esp32_variant_gets_a_second_manifest_naming_its_deflate_transfer_and_the_raw_one_is_unchanged(deflate_set):
     images, man, signed, keys, _ = deflate_set
-    assert sorted(os.listdir(man)) == ["e-v1.19.0-mecon.0.2.0.deflate.manifest.txt", "e-v1.19.0-mecon.0.2.0.manifest.txt",
-                                       "n-v1.19.0-mecon.0.2.0.manifest.txt"], "no deflate manifest for an nRF52 package"
+    assert sorted(os.listdir(man)) == ["e-v1.19.0-mecon.0.2.0.deflate.manifest.txt", "e-v1.19.0-mecon.0.2.0.factory.manifest.txt",
+                                       "e-v1.19.0-mecon.0.2.0.manifest.txt",
+                                       "n-v1.19.0-mecon.0.2.0.manifest.txt"], "no deflate or factory manifest for an nRF52 package"
     rs.verify(str(signed), str(keys))
     e, n = entries(signed)["e"], entries(signed)["n"]
     raw = manifest_of(signed, e["manifest"])
@@ -606,6 +608,8 @@ def test_an_esp32_variant_lists_its_factory_image_and_an_nrf52_variant_none(dfu_
 def test_app0_is_read_from_the_images_own_partition_table(dfu_set):
     images, signed, keys = dfu_set
     (images / "e.factory.bin").write_bytes(make_factory(b"esp image", app0=0x20000))
+    for f in signed.glob("e-*.factory.manifest.json"):
+        f.unlink()   # signed for the other factory image
     rs.index(str(images), "v0.2.0", str(signed))
     rs.verify(str(signed), str(keys))
 
@@ -671,3 +675,136 @@ def test_the_builder_merges_at_the_offsets_and_refuses_an_overlap():
         fi.merge([(0, b"\xe9" * 0x9000), (0x8000, b"table")], b"app", 0x10000)
     with pytest.raises(SystemExit, match="runs past the app"):
         fi.merge([(0x10000, b"x" * 8)], b"", 0x10000)
+
+
+# --- the signed manifest of a factory image (UPDATES.md section 3.1) ---
+
+FNAME = "e-v1.19.0-mecon.0.2.0"
+
+
+def factory_listing(signed):
+    return next(e for e in json.load(open(signed / "update-set.json"))["variants"] if e["variant"] == "e")
+
+
+def test_a_factory_manifest_is_the_app_manifest_with_kind_factory_and_the_factory_images_size_and_hash(dfu_set, tmp_path):
+    images, signed, keys = dfu_set
+    man = tmp_path / "man"
+    assert sorted(f for f in os.listdir(man) if "factory" in f) == [FNAME + ".factory.manifest.txt"], "an nRF52 package has none"
+    factory = (images / "e.factory.bin").read_bytes()
+    f = json.loads((man / (FNAME + ".factory.manifest.txt")).read_text())
+    app = json.loads((man / (FNAME + ".manifest.txt")).read_text())
+    assert f["kind"] == "factory" and f["image"] == {"size": len(factory), "sha256": hashlib.sha256(factory).hexdigest()}
+    assert {**f, "image": None, "kind": None} == {**app, "image": None, "kind": None}, "nothing else differs"
+    assert "encoding" not in f["image"] and "transfer_size" not in f["image"]
+    assert len(json.dumps(f, separators=(",", ":"))) <= 640
+
+
+def test_the_index_lists_the_signed_factory_manifest_and_verify_passes(dfu_set):
+    images, signed, keys = dfu_set
+    rs.index(str(images), "v0.2.0", str(signed))
+    rs.verify(str(signed), str(keys))
+    e = factory_listing(signed)
+    text = json.loads((signed / (FNAME + ".factory.manifest.json")).read_text())["manifest"]
+    assert e["factory_manifest"] == FNAME + ".factory.manifest.json"
+    assert e["factory_manifest_sha256"] == hashlib.sha256(text.encode()).hexdigest()
+    assert not any(k.startswith("factory") for k in next(v for v in json.load(open(signed / "update-set.json"))["variants"] if v["variant"] == "n"))
+
+
+def test_a_release_without_factory_manifests_still_verifies(dfu_set):
+    images, signed, keys = dfu_set
+    (signed / (FNAME + ".factory.manifest.json")).unlink()
+    rs.index(str(images), "v0.2.0", str(signed))
+    assert "factory_manifest" not in factory_listing(signed)
+    rs.verify(str(signed), str(keys))
+
+
+def test_the_index_refuses_a_factory_manifest_for_another_factory_image(dfu_set):
+    images, signed, _ = dfu_set
+    (images / "e.factory.bin").write_bytes(make_factory(b"esp image", app0=0x20000))
+    with pytest.raises(SystemExit, match="factory manifest of e is not for its factory image"):
+        rs.index(str(images), "v0.2.0", str(signed))
+
+
+def test_verify_refuses_a_tampered_factory_file_and_a_wrong_hash_in_the_manifest(dfu_set):
+    images, signed, keys = dfu_set
+    rs.index(str(images), "v0.2.0", str(signed))
+    asset = signed / (FNAME + ".factory.bin")
+    good = asset.read_bytes()
+    # a flipped byte in the factory file (the bootloader region): the listing's hash no longer holds
+    asset.write_bytes(b"\xe9" + bytes([good[1] ^ 1]) + good[2:])
+    with pytest.raises(SystemExit, match="factory image of e is not the one listed"):
+        rs.verify(str(signed), str(keys))
+    # the same change relisted by hash and size: the signed factory manifest still refuses it
+    idx = json.load(open(signed / "update-set.json"))
+    e = next(v for v in idx["variants"] if v["variant"] == "e")
+    e["factory_sha256"] = hashlib.sha256(asset.read_bytes()).hexdigest()
+    json.dump(idx, open(signed / "update-set.json", "w"))
+    with pytest.raises(SystemExit, match="factory manifest of e is not for the factory image"):
+        rs.verify(str(signed), str(keys))
+
+
+@pytest.mark.parametrize("field,value", [("sha", None), ("size", 1)])
+def test_verify_refuses_a_signed_factory_manifest_with_a_wrong_hash_or_size(dfu_set, field, value):
+    images, signed, keys = dfu_set
+    rs.index(str(images), "v0.2.0", str(signed))
+    path = signed / (FNAME + ".factory.manifest.json")
+    m = json.loads(json.loads(path.read_text())["manifest"])
+    if field == "sha":
+        m["image"]["sha256"] = "0" * 64
+    else:
+        m["image"]["size"] = value
+    text = json.dumps(m, separators=(",", ":"))
+    seed = signed.parent / "seed"
+    h = resign(seed, signed, FNAME + ".factory.manifest.json", text)
+    idx = json.load(open(signed / "update-set.json"))
+    next(v for v in idx["variants"] if v["variant"] == "e")["factory_manifest_sha256"] = h
+    json.dump(idx, open(signed / "update-set.json", "w"))
+    with pytest.raises(SystemExit, match="factory manifest of e is not for the factory image"):
+        rs.verify(str(signed), str(keys))
+
+
+@pytest.mark.parametrize("change", [{"variant": "other"}, {"version": "v1.19.0-mecon.0.2.1"}, {"hardware": "H2"}, {"role": "repeater"},
+                                    {"kind": "app"}, {"build": "d" * 40}])
+def test_verify_refuses_a_factory_manifest_that_differs_from_the_app_manifest_or_is_not_kind_factory(dfu_set, change):
+    images, signed, keys = dfu_set
+    rs.index(str(images), "v0.2.0", str(signed))
+    path = signed / (FNAME + ".factory.manifest.json")
+    m = {**json.loads(json.loads(path.read_text())["manifest"]), **change}
+    h = resign(signed.parent / "seed", signed, FNAME + ".factory.manifest.json", json.dumps(m, separators=(",", ":")))
+    idx = json.load(open(signed / "update-set.json"))
+    next(v for v in idx["variants"] if v["variant"] == "e")["factory_manifest_sha256"] = h
+    json.dump(idx, open(signed / "update-set.json", "w"))
+    with pytest.raises(SystemExit, match="is not its manifest with kind factory"):
+        rs.verify(str(signed), str(keys))
+
+
+def test_verify_refuses_a_factory_manifest_with_a_bad_signature_or_a_wrong_listed_hash_or_a_half_listing(dfu_set):
+    images, signed, keys = dfu_set
+    rs.index(str(images), "v0.2.0", str(signed))
+    path = signed / (FNAME + ".factory.manifest.json")
+    good = path.read_text()
+    bad = json.loads(good)
+    bad["manifest"] = bad["manifest"].replace('"issued_at":1790000000', '"issued_at":1790000001')
+    path.write_text(json.dumps(bad))
+    with pytest.raises(SystemExit, match="signature of e \\(factory\\) does not verify"):
+        rs.verify(str(signed), str(keys))
+    bad = json.loads(good)
+    bad["manifest_sig"] = json.loads((signed / (FNAME + ".manifest.json")).read_text())["manifest_sig"]   # another manifest's signature
+    path.write_text(json.dumps(bad))
+    with pytest.raises(SystemExit, match="does not verify"):
+        rs.verify(str(signed), str(keys))
+    path.write_text(good)
+    idx = json.load(open(signed / "update-set.json"))
+    e = next(v for v in idx["variants"] if v["variant"] == "e")
+    keep = e["factory_manifest_sha256"]
+    e["factory_manifest_sha256"] = "0" * 64
+    json.dump(idx, open(signed / "update-set.json", "w"))
+    with pytest.raises(SystemExit, match="hash of the factory manifest of e is wrong"):
+        rs.verify(str(signed), str(keys))
+    del e["factory_manifest_sha256"]
+    json.dump(idx, open(signed / "update-set.json", "w"))
+    with pytest.raises(SystemExit, match="factory manifest only in part"):
+        rs.verify(str(signed), str(keys))
+    e["factory_manifest_sha256"] = keep
+    json.dump(idx, open(signed / "update-set.json", "w"))
+    rs.verify(str(signed), str(keys))

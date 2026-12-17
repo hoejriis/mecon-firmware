@@ -124,6 +124,17 @@ TEST(UpdManifest, StrictParsing) {
   EXPECT_TRUE(refused(norevs)) << "an image supports at least one board revision";
 }
 
+TEST(UpdManifest, AFactoryManifestIsNotOneAnImageStages) {
+  // The release's factory manifest (a full-flash image, written by cable) is the app manifest with kind "factory". A running
+  // image stages only an app or a bootloader-dfu manifest, so the same manifest with that kind is refused, not parsed as an app.
+  std::string t = UPD_VALID.manifest;
+  Manifest m;
+  EXPECT_TRUE(parseManifest(t.c_str(), t.size(), &m));
+  std::string factory = t;
+  factory.replace(factory.find("\"kind\":\"app\""), 12, "\"kind\":\"factory\"");
+  EXPECT_FALSE(parseManifest(factory.c_str(), factory.size(), &m));
+}
+
 TEST(UpdVersion, OrderAndDevelopmentBuilds) {
   Version a, b;
   ASSERT_TRUE(parseVersion("v1.18.0-mecon.0.1.2", &a));
