@@ -66,5 +66,6 @@ def test_the_table_names_only_tests_that_exist():
 
 def test_the_workflow_runs_every_shard():
     wf = open(os.path.join(HERE, "..", "..", ".github", "workflows", "sim-tests.yml")).read()
-    assert "shard: [%s]" % ", ".join(str(i) for i in range(SHARDS)) in wf
+    # a full run's plan (the plan job) lists every shard
+    assert "shards=[%s]" % ", ".join(str(i) for i in range(SHARDS)) in wf
     assert re.search(r"pytest sim/tests --shard \$\{\{ matrix\.shard \}\}/%d\b" % SHARDS, wf)
