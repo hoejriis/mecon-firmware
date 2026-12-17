@@ -240,6 +240,8 @@ jobs:
           pattern: memory-*
           path: now
       - name: Fetch the latest main run's figures for comparison
+        # gh reaches only GitHub; on the forge the table has no comparison column and the budget check below still runs
+        if: github.server_url == 'https://github.com'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
