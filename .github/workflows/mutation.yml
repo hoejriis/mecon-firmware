@@ -10,24 +10,19 @@ name: Mutation check
 #   per topic when the mutation machinery itself changed. A change that touches no mutant runs none.
 
 on:
-  pull_request:
-    # Not `opened`: a PR created with full-ci fires `labeled` as well, and two runs for one commit cancelled each other.
-    types: [opened, synchronize, reopened, ready_for_review, labeled]
-    paths: ['src/**', 'examples/**', 'variants/sim/**', 'sim/**', 'test/**', 'platformio.ini', 'tools/pio_fetch.py', 'ci/all_green_gate.py', '.github/workflows/mutation.yml']
+  # Called by the CI workflow (ci.yml), which decides from the changed paths whether this has work (Issue #50).
+  workflow_call:
   schedule:
     # GitHub starts scheduled runs hours late, so this is set for a Sunday evening, to be done by Monday morning.
     - cron: '47 20 * * 0'   # weekly, after that evening's All boards nightly (19:17), so the two do not share the runners
   workflow_dispatch:
 
-# On a pull request a newer push makes this run obsolete: cancel it rather than queue behind it. On main (the weekly run
-# and a run by hand) every run finishes and gets a verdict (#146): a newer one waits, and GitHub keeps only the newest
-# pending run in the group.
-# The group is the run's mode, full or spot, so a spot run (a PR opened with full-ci fires `opened` and `labeled`) never
-# cancels a full one, and a run that only skips (another label added) has a group of its own and cancels nothing: a
-# cancelled run stays on the PR as a failed check that blocks the merge.
+# The weekly run and a run by hand finish and get a verdict (#146): a newer one waits, and GitHub keeps only the newest
+# pending run in the group. A spot check called from the CI workflow is cancelled with its caller, so it gets a group of
+# its own run.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}-${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && github.event.pull_request.draft == false && contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.action != 'labeled' || github.event.label.name == 'full-ci'))) && 'full' || ((github.event_name == 'pull_request' && github.event.action == 'labeled' && github.event.label.name != 'full-ci') && format('skip-{0}', github.run_id) || 'spot') }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: ${{ github.event_name == 'pull_request' && format('mutation-call-{0}', github.run_id) || format('mutation-{0}', github.ref) }}
+  cancel-in-progress: false
 
 permissions:
   contents: read
