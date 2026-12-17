@@ -106,3 +106,12 @@ def test_token_never_printed(monkeypatch, capsys):
     assert fa.main(["watch"]) == 1                      # an API error is red, not silent
     out = capsys.readouterr()
     assert "SECRET-TOKEN-VALUE" not in out.out + out.err
+
+
+def test_another_workflows_scheduled_run_does_not_count_as_the_nightly():
+    from datetime import datetime, timezone
+    now = datetime(2026, 12, 17, 12, 0, tzinfo=timezone.utc)
+    runs = [{"trigger_event": "schedule", "workflow_id": "forge-watch.yml", "started": "2026-12-17T11:00:00Z"},
+            {"trigger_event": "schedule", "workflow_id": "all-boards.yml", "started": "2026-12-15T19:00:00Z"}]
+    late, _ = fa.nightly_late(runs, now)
+    assert late

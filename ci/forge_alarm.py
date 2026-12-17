@@ -64,6 +64,11 @@ def nightly_late(runs, now, limit_h=NIGHTLY_LIMIT_H):
     for r in runs:
         if r.get("trigger_event") not in ("schedule", "workflow_dispatch"):
             continue
+        # the query filters by workflow; if a forge ever ignored that filter, another scheduled workflow (this watch
+        # itself) must not count as the nightly
+        wf = r.get("workflow_id") or r.get("path")
+        if wf and "all-boards.yml" not in str(wf):
+            continue
         t = r.get("started") or r.get("created") or r.get("created_at") or r.get("run_started_at")
         if not t or str(t).startswith("0001-"):
             continue
