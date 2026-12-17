@@ -210,7 +210,7 @@ def same_but_factory(app_text, factory_text):
     """The factory manifest's fields, once it is shown to be a plain factory manifest (kind "factory", image of size and
     sha256 only) and the app manifest in everything but the image, the kind and the issue time; None otherwise."""
     app, f = json.loads(app_text), json.loads(factory_text)
-    if f.get("kind") != "factory" or sorted(f.get("image") or {}) != ["sha256", "size"]:
+    if f.get("kind") != "factory" or not isinstance(f.get("image"), dict) or sorted(f["image"]) != ["sha256", "size"]:
         return None
     if {**f, "image": None, "kind": None, "issued_at": None} != {**app, "image": None, "kind": None, "issued_at": None}:
         return None
@@ -356,15 +356,18 @@ def index(images, tag, signed):
             extra.update({"factory": name + ".factory.bin", "factory_sha256": hashlib.sha256(factory).hexdigest(),
                           "factory_size": len(factory)})
             fm_path = os.path.join(signed, name + ".factory.manifest.json")
-            if os.path.isfile(fm_path):
-                with open(fm_path, "rb") as f:
-                    ftext = json.loads(f.read())["manifest"]
-                fm = same_but_factory(text, ftext)
-                if (fm is None or fm["image"]["sha256"] != hashlib.sha256(factory).hexdigest()
-                        or fm["image"]["size"] != len(factory)):
-                    fail("the signed factory manifest of %s is not for its factory image" % v["variant"])
-                extra.update({"factory_manifest": name + ".factory.manifest.json",
-                              "factory_manifest_sha256": hashlib.sha256(ftext.encode()).hexdigest()})
+            # a new set signs every factory image: a missing manifest is refused here, so no release ships a factory
+            # image without one (a reader treats a set without it, from before this, as having no signed factory image)
+            if not os.path.isfile(fm_path):
+                fail("no signed factory manifest for %s" % v["variant"])
+            with open(fm_path, "rb") as f:
+                ftext = json.loads(f.read())["manifest"]
+            fm = same_but_factory(text, ftext)
+            if (fm is None or fm["image"]["sha256"] != hashlib.sha256(factory).hexdigest()
+                    or fm["image"]["size"] != len(factory)):
+                fail("the signed factory manifest of %s is not for its factory image" % v["variant"])
+            extra.update({"factory_manifest": name + ".factory.manifest.json",
+                          "factory_manifest_sha256": hashlib.sha256(ftext.encode()).hexdigest()})
         sv = stage_of(v)
         if sv:
             stage = read_stage(images, v)

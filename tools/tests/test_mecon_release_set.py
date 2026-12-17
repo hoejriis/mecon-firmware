@@ -605,11 +605,13 @@ def test_an_esp32_variant_lists_its_factory_image_and_an_nrf52_variant_none(dfu_
     assert not any(k.startswith("factory") for k in idx["n"])
 
 
-def test_app0_is_read_from_the_images_own_partition_table(dfu_set):
+def test_app0_is_read_from_the_images_own_partition_table(dfu_set, tmp_path):
     images, signed, keys = dfu_set
     (images / "e.factory.bin").write_bytes(make_factory(b"esp image", app0=0x20000))
-    for f in signed.glob("e-*.factory.manifest.json"):
-        f.unlink()   # signed for the other factory image
+    # the factory manifest is signed again for this factory image, as a release would sign it
+    kid = json.loads(keys.read_text())["keys"][0]["key_id"]
+    rs.manifests(str(images), "v0.2.0", "c" * 40, kid, 1790000000, str(tmp_path / "man2"))
+    sign_all(tmp_path / "seed", tmp_path / "man2", signed)
     rs.index(str(images), "v0.2.0", str(signed))
     rs.verify(str(signed), str(keys))
 
@@ -710,12 +712,33 @@ def test_the_index_lists_the_signed_factory_manifest_and_verify_passes(dfu_set):
     assert not any(k.startswith("factory") for k in next(v for v in json.load(open(signed / "update-set.json"))["variants"] if v["variant"] == "n"))
 
 
-def test_a_release_without_factory_manifests_still_verifies(dfu_set):
-    images, signed, keys = dfu_set
+def test_the_index_refuses_a_factory_image_with_no_signed_manifest(dfu_set):
+    images, signed, _ = dfu_set
     (signed / (FNAME + ".factory.manifest.json")).unlink()
+    with pytest.raises(SystemExit, match="no signed factory manifest for e"):
+        rs.index(str(images), "v0.2.0", str(signed))
+
+
+def test_a_set_from_before_factory_manifests_still_verifies(dfu_set):
+    # a published set from before this lists the factory image with no manifest: it still verifies (a reader then has
+    # no signed factory image to serve)
+    images, signed, keys = dfu_set
     rs.index(str(images), "v0.2.0", str(signed))
+    idx_path = signed / "update-set.json"
+    idx = json.loads(idx_path.read_text())
+    for e in idx["variants"]:
+        e.pop("factory_manifest", None)
+        e.pop("factory_manifest_sha256", None)
+    idx_path.write_text(json.dumps(idx))
+    (signed / (FNAME + ".factory.manifest.json")).unlink()
     assert "factory_manifest" not in factory_listing(signed)
     rs.verify(str(signed), str(keys))
+
+
+def test_a_factory_manifest_whose_image_is_not_an_object_is_refused():
+    app = json.dumps({"kind": "app", "image": {"size": 1, "sha256": "a"}, "v": 1})
+    bad = json.dumps({"kind": "factory", "image": ["sha256", "size"], "v": 1})
+    assert rs.same_but_factory(app, bad) is None
 
 
 def test_the_index_refuses_a_factory_manifest_for_another_factory_image(dfu_set):
