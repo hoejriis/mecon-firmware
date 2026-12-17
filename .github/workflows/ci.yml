@@ -8,6 +8,9 @@ name: CI
 # Order: the unit tests run first; the simulator, the target boards and the mutation spot check start only once they
 # pass, so a change that breaks a unit test spends no build or simulator time.
 #
+# A push to main whose tree equals its pull request's head tree runs the unit tests only (sim, boards and floor are
+# skipped and count as passed): that tree was gated in full by the pull request's run (ci/main_inherit.py).
+#
 # Not gating, and still started on their own: the All boards nightly, the weekly mutation run and runs by hand
 # (workflow_dispatch on each called workflow), PR Build Check on main, and the release workflows.
 #
@@ -41,11 +44,14 @@ jobs:
       code: ${{ steps.paths.outputs.code }}
       floor: ${{ steps.paths.outputs.floor }}
       mutation: ${{ steps.paths.outputs.mutation }}
+      inherited: ${{ steps.paths.outputs.inherited }}
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0   # the pull request's changes against its base
       - id: paths
+        env:
+          FORGE_TOKEN: ${{ github.token }}
         run: |
           : > changed.txt
           all=true
@@ -55,7 +61,15 @@ jobs:
               git diff --name-only --no-renames "$BASE" HEAD > changed.txt; all=false
             fi
           fi
-          python3 ci/ci_paths.py changed.txt "$all" >> "$GITHUB_OUTPUT"
+          python3 ci/ci_paths.py changed.txt "$all" > plan.txt
+          # A push to main on the forge whose tree equals its pull request's head tree was already gated in full by
+          # that pull request's run: it runs the unit tests only. Any other case (different tree, no pull request, an
+          # API error, a run by hand, github.com) runs the full set. The rule is ci/main_inherit.py.
+          python3 ci/main_inherit.py "${{ github.event_name }}" "${{ github.server_url }}" "${{ github.repository }}" \
+            "${{ github.sha }}" > inherit.txt
+          cat inherit.txt >> plan.txt
+          if grep -qx inherited=true inherit.txt; then sed -i '/^floor=/d' plan.txt; echo floor=false >> plan.txt; fi
+          cat plan.txt >> "$GITHUB_OUTPUT"
           cat "$GITHUB_OUTPUT"
 
   unit:
@@ -72,13 +86,13 @@ jobs:
 
   sim:
     needs: [changes, unit]
-    if: needs.changes.outputs.code == 'true'
+    if: needs.changes.outputs.code == 'true' && needs.changes.outputs.inherited != 'true'
     uses: ./.github/workflows/sim-tests.yml
     secrets: inherit
 
   boards:
     needs: [changes, unit]
-    if: needs.changes.outputs.code == 'true'
+    if: needs.changes.outputs.code == 'true' && needs.changes.outputs.inherited != 'true'
     uses: ./.github/workflows/target-boards.yml
     secrets: inherit
 
@@ -99,6 +113,7 @@ jobs:
       - env:
           RESULTS: ${{ toJSON(needs) }}
         run: |
+          echo "full set inherited from the pull request: ${{ needs.changes.outputs.inherited == 'true' && 'yes' || 'no' }}"
           echo "$RESULTS" | python3 -c '
           import json, sys
           needs = json.load(sys.stdin)

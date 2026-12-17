@@ -5,13 +5,13 @@ The rules are the path filters each workflow had as its own pull_request trigger
   read count as code: the CLI reference, the UI captures and everything under docs/contract.
 - floor (Floor layout): the board definitions and the floor-layout check itself.
 - mutation (the mutation spot check): the firmware and simulator sources the mutants live in.
-A change to the CI workflow or to this file runs everything.
+A change to the CI workflow or to this file (or ci/main_inherit.py) runs everything.
 
 Usage: ci_paths.py <changed-file-list> <all: true|false>; prints code=, floor= and mutation= lines for GITHUB_OUTPUT.
 """
 import sys
 
-SELF = (".github/workflows/ci.yml", "ci/ci_paths.py")
+SELF = (".github/workflows/ci.yml", "ci/ci_paths.py", "ci/main_inherit.py")
 DOCS_READ_BY_TESTS = ("docs/CLI_REFERENCE.md", "docs/UI.md", "docs/ui/", "docs/contract/")
 FLOOR = ("platformio.ini", "variants/", "boards/", "ci/floor_layout.py", ".github/workflows/floor-layout.yml")
 MUTATION = ("src/", "examples/", "variants/sim/", "sim/", "test/", "platformio.ini", "tools/pio_fetch.py",
