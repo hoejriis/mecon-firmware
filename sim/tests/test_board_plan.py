@@ -113,3 +113,23 @@ def test_real_repo_lists_are_consistent(tmp_path, monkeypatch):
         bp.main()
         got = dict(l.split("=", 1) for l in out.read_text().split("\n") if l)
         assert set(json.loads(got["envs"])) == want and got["full"] == "false"
+
+
+def test_every_repo_path_the_workflow_runs_is_a_build_input():
+    import re
+    root = os.path.join(os.path.dirname(__file__), "..", "..")
+    wf = open(os.path.join(root, ".github", "workflows", "target-boards.yml")).read()
+    paths = {p.rstrip(".") for p in re.findall(r"\b(?:tools|bin|ci|scripts)/[A-Za-z0-9_./-]+", wf)}
+    assert paths, "no repo paths found in the workflow"
+    for p in sorted(paths):
+        assert os.path.exists(os.path.join(root, p)), p
+        is_input = p.startswith(bp.FIRMWARE_DIRS) or p in bp.FIRMWARE_FILES
+        assert is_input, "%s is used by the workflow but is not a firmware input" % p
+        if p.startswith("tools/"):
+            assert p in bp.SHARED_FILES, "%s builds every env, so it must be shared" % p
+
+
+def test_a_build_tool_change_builds_every_env():
+    for tool in bp.BUILD_TOOLS:
+        envs, full = bp.plan([tool], False, ["a", "b"], ["a"], {})
+        assert full and envs == ["a", "b"], tool
