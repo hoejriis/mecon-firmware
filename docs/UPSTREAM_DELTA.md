@@ -117,7 +117,7 @@ This register lists **every change this repository makes to a file that exists u
 | `src/helpers/ESP32Board.h`, `ESP32Board.cpp` | The clock's set mark (`_rtc_set_magic`) is defined once in `ESP32Board.cpp` beside upstream's backup time and magic (1.19.0 moved those out of the header) | One copy of the RTC memory in every translation unit. |
 | `src/helpers/sensors/LocationProvider.h`, `MicroNMEALocationProvider.h` | `fixAgeMs()` kept beside upstream's `isActive()` (renamed from `isEnabled()` in 1.19.0); the NMEA provider answers it from upstream's saved fix | The location stream's `age_s`. |
 | `.github/workflows/pr-build-check.yml` | The full-ci list also builds upstream's new Nucleo WL55 repeater. Upstream's four LilyGo T3 STM32 environments are left out: with this firmware's additions their image is larger than the part's flash | As upstream's own list, where it builds. |
-Upstream's `stale-bot.yml` is kept unchanged; it only runs in the upstream repository.
+Upstream's `stale-bot.yml` is removed: its job runs only in the upstream repository, and the forge would hold each scheduled run waiting for its `ubuntu-latest` runner label.
 
 ## Offered upstream
 
