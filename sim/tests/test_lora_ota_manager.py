@@ -179,8 +179,10 @@ def test_the_manager_moves_an_image_through_loss_reordering_a_lost_and_a_stale_a
     # came through before the wait ended, exactly the frames that genuine answer lacked and the block's last frame. In both
     # cases the stale answer's word (block 1 is complete) decides nothing: frames 8 to 10 are never skipped on it.
     assert len(sent) == 6 and sent[4] == [8, 9, 10], sent
-    b2 = [a for a in gw.heard if struct.unpack_from("<I", a, 5)[0] == 8]
-    genuine = [bulk.check_answer(m.keys, m.job_no, a) for a in b2[1:-1]]   # between the replaced answer and the last one
+    # Every well-formed answer the target gave for block 2 (the tap's stale stand-in is an answer for block 1, so it is
+    # not among them): a resend of what any of them lacked is a resend on the target's own word.
+    answers = [bulk.check_answer(m.keys, m.job_no, a) for a in gw.heard]
+    genuine = [a for a in answers if a and a[0] == 8]
     ok = [[8, 9, 10]]
     for g_ in genuine:
         lacked = [8 + o for o in range(3) if not g_[2] >> o & 1]
