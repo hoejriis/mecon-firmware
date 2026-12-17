@@ -45,7 +45,8 @@ def main(argv):
             try:
                 head_tree = git("rev-parse", head + "^{tree}")
             except subprocess.CalledProcessError:
-                git("fetch", "--no-tags", "origin", head)
+                # the PR's branch is usually deleted at merge; the forge keeps its head under refs/pull/<n>/head
+                git("fetch", "--no-tags", "origin", "refs/pull/%s/head" % number)
                 head_tree = git("rev-parse", head + "^{tree}")
             push_tree = git("rev-parse", "HEAD^{tree}")
             if decide(event, on_forge, head_tree, push_tree, True) == "subset":
