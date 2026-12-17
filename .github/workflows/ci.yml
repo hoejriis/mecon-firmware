@@ -1,0 +1,111 @@
+name: CI
+
+# The one check branch protection requires: the `gate` job of this workflow (Issue #50). It calls every workflow that
+# decides whether a change may merge, as jobs of this one run, and fails when any of them failed or was cancelled.
+# A called workflow that had nothing to do (its plan found no work, or the change does not touch its paths) counts as
+# passed.
+#
+# Order: the unit tests run first; the simulator, the target boards and the mutation spot check start only once they
+# pass, so a change that breaks a unit test spends no build or simulator time.
+#
+# Not gating, and still started on their own: the All boards nightly, the weekly mutation run and runs by hand
+# (workflow_dispatch on each called workflow), PR Build Check on main, and the release workflows.
+#
+# No `labeled` trigger: a run for a label event would post its own gate result for the same commit while the real run is
+# still going. A `full-ci` label takes effect on the next push (or a re-run).
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+# On a pull request a newer push makes this run obsolete: cancel it. On main every merge's run finishes, so each merge
+# gets a verdict; a newer one waits.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  changes:
+    # Which called workflows have work. A push to main and a run by hand run everything; a pull request runs a workflow
+    # only when it changes that workflow's inputs (the path filters each workflow had as its own trigger before).
+    runs-on: ${{ github.server_url == 'https://github.com' && 'ubuntu-latest' || 'short' }}
+    timeout-minutes: 15
+    outputs:
+      code: ${{ steps.paths.outputs.code }}
+      floor: ${{ steps.paths.outputs.floor }}
+      mutation: ${{ steps.paths.outputs.mutation }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0   # the pull request's changes against its base
+      - id: paths
+        run: |
+          : > changed.txt
+          all=true
+          if [ "${{ github.event_name }}" = pull_request ]; then
+            # from where the PR left its base (GitHub checks a PR out as its merge commit, Forgejo as its head)
+            if BASE=$(git merge-base "${{ github.event.pull_request.base.sha }}" HEAD); then
+              git diff --name-only --no-renames "$BASE" HEAD > changed.txt; all=false
+            fi
+          fi
+          python3 ci/ci_paths.py changed.txt "$all" >> "$GITHUB_OUTPUT"
+          cat "$GITHUB_OUTPUT"
+
+  unit:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    uses: ./.github/workflows/run-unit-tests.yml
+    secrets: inherit
+
+  floor:
+    needs: changes
+    if: needs.changes.outputs.floor == 'true'
+    uses: ./.github/workflows/floor-layout.yml
+    secrets: inherit
+
+  sim:
+    needs: [changes, unit]
+    if: needs.changes.outputs.code == 'true'
+    uses: ./.github/workflows/sim-tests.yml
+    secrets: inherit
+
+  boards:
+    needs: [changes, unit]
+    if: needs.changes.outputs.code == 'true'
+    uses: ./.github/workflows/target-boards.yml
+    secrets: inherit
+
+  mutation:
+    needs: [changes, unit]
+    if: needs.changes.outputs.mutation == 'true' && github.event_name == 'pull_request'
+    uses: ./.github/workflows/mutation.yml
+    secrets: inherit
+
+  gate:
+    # Runs whatever happened above (always()), and fails on any failure or cancellation. `skipped` passes: a job that
+    # had no work is skipped, and so is one after a failed `unit` (the failure is already counted there).
+    needs: [changes, unit, floor, sim, boards, mutation]
+    if: always()
+    runs-on: ${{ github.server_url == 'https://github.com' && 'ubuntu-latest' || 'short' }}
+    timeout-minutes: 15
+    steps:
+      - env:
+          RESULTS: ${{ toJSON(needs) }}
+        run: |
+          echo "$RESULTS" | python3 -c '
+          import json, sys
+          needs = json.load(sys.stdin)
+          bad = {k: v["result"] for k, v in needs.items() if v["result"] not in ("success", "skipped")}
+          for k, v in sorted(needs.items()):
+              print("%-9s %s" % (k, v["result"]))
+          if bad:
+              print("::error::not passed: " + ", ".join("%s=%s" % kv for kv in sorted(bad.items())))
+              sys.exit(1)
+          '
