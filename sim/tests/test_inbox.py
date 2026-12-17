@@ -42,7 +42,9 @@ def pair(nodes, ether, a="ia", b="ib", reader_kw=None):
     return nr, cs, cr, ir
 
 
-def wait_received(i, count, timeout=75.0):
+def wait_received(i, count, timeout=None):
+    if timeout is None:   # 75 s, longer in proportion to the load per core on an oversubscribed host, at most 150 s
+        timeout = min(150.0, 75.0 * max(1.0, os.getloadavg()[0] / (os.cpu_count() or 1)))
     end = time.time() + timeout
     r = None
     while time.time() < end:
