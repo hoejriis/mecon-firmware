@@ -18,7 +18,7 @@ from sim.tests.test_companion_mqtt import PLAIN, TLS, RTC, static, wait_status, 
 SECRET = bytes(range(16))
 MAX_GAP_MS = 200   # the main loop may be late by this much while a connect is in flight; it used to be ~6000 per attempt
 
-HARD_CAP_MS = 2500   # whatever the host does, a stall this long is a blocked connect (a blocked attempt is ~6000)
+HARD_CAP_MS = 1000   # whatever the host does, a stall this long fails: a blocked attempt is ~6000, the worst loaded-host pause seen 628
 
 
 class HostJitter(threading.Thread):

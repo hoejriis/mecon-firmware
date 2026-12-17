@@ -129,8 +129,16 @@ def test_an_image_crosses_the_radio_through_the_gateway_is_resent_where_a_frame_
     while True:
         g.wait_budget(len(frames) * 250)
         assert g.bulk(to, frames)["status"] == "ok"
-        (a,) = g.answers(to, 1)
-        base, nxt, have = bulk.check_answer(t.k, t.no, a)
+        heard = g.answers(to, 1)
+        ans = bulk.check_answer(t.k, t.no, heard[0]) if heard else None
+        if ans is None:
+            # The answer itself met a frame in the air: send the block's last frame again for a fresh answer.
+            nxt, have = None, None
+            assert tries < 3, "no answer to the last block after %d sends" % (tries + 1)
+            frames = [t.frames[10]]
+            tries += 1
+            continue
+        base, nxt, have = ans
         assert base == 8, (base, nxt, bin(have))
         if (nxt, have) == (11, 0b111):
             break
