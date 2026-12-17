@@ -1,0 +1,135 @@
+"""ci/board_plan.py: which boards a pull request builds (.github/workflows/target-boards.yml, job plan; #56)."""
+import glob
+import json
+import os
+import re
+import sys
+
+ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+sys.path.insert(0, os.path.join(ROOT, "ci"))
+import board_plan as bp  # noqa: E402
+
+ALL = ["a_usb", "a_repeater", "b_usb", "b_repeater", "c_loader", "stack1"]
+PR = ["stack1", "c_loader", "a_repeater"]
+VARIANTS = {"a": {"a_usb", "a_repeater", "not_in_all"}, "b": {"b_usb", "b_repeater"}, "sim": {"sim_x"}}
+
+
+def run(changed, full=False, extra=frozenset()):
+    return bp.plan(changed, full, ALL, PR, VARIANTS, extra)
+
+
+def in_order(envs):
+    return [e for e in ALL if e in envs]
+
+
+def test_nothing_that_is_firmware_builds_nothing():
+    for path in ["docs/UI.md", "README.md", "ci/sim_plan.py", "tools/foo.py", "sim/tests/x.py",
+                 ".github/workflows/sim-tests.yml", "ci/all_green_gate.py"]:
+        assert run([path]) == ([], False), path
+
+
+def test_no_changed_files_builds_nothing():
+    assert run([]) == ([], False)
+
+
+def test_source_change_builds_the_pr_set():
+    assert run(["src/x.cpp"]) == (in_order(PR), False)
+    assert run(["bin/foo.sh"]) == (in_order(PR), False)
+    assert run(["arch/stm32/x.cpp"]) == (in_order(PR), False)
+
+
+def test_variant_only_builds_that_variant_only():
+    assert run(["variants/a/target.cpp"]) == (["a_usb", "a_repeater"], False)
+    assert run(["variants/a/x.h", "variants/b/y.h"]) == (in_order(VARIANTS["a"] | VARIANTS["b"]), False)
+
+
+def test_variant_with_no_envs_builds_nothing():
+    assert run(["variants/sim/x.cpp"]) == ([], False)
+
+
+def test_variant_plus_source_is_pr_set_and_variant():
+    envs, full = run(["variants/b/x.cpp", "src/y.cpp"])
+    assert (envs, full) == (in_order(set(PR) | {"b_usb", "b_repeater"}), False)
+
+
+def test_shared_inputs_build_everything():
+    for path in ["platformio.ini", "ci/lib-lock.json", "ci/release-variants.json", "ci/size-budget.txt",
+                 "ci/known-upstream-failures.txt", "ci/board_plan.py", "boards/x.json",
+                 ".github/workflows/target-boards.yml"]:
+        assert run([path]) == (ALL, True), path
+
+
+def test_full_flag_builds_everything():
+    assert run([], full=True) == (ALL, True)
+    assert run(["docs/UI.md"], full=True) == (ALL, True)
+
+
+def test_extra_scripts_parse():
+    ini = """[base]
+extra_scripts =
+  pre:bin/one.py
+  two.py   ; trailing comment
+  ${other.extra_scripts}
+  post:arch/x/three.py
+build_flags = -D X
+[env:y]
+extra_scripts = ${base.extra_scripts}
+  post:variants/y/four.py
+extra_scripts_not = nope.py
+"""
+    assert bp.extra_scripts_of(ini) == {"bin/one.py", "two.py", "arch/x/three.py", "variants/y/four.py"}
+
+
+def test_extra_scripts_file_is_a_firmware_input():
+    extra = bp.extra_scripts_of("[b]\nextra_scripts =\n  pre:two.py\n")
+    assert run(["two.py"]) == ([], False)
+    assert run(["two.py"], extra=extra) == (in_order(PR), False)
+
+
+def test_real_repo_lists_are_consistent(tmp_path, monkeypatch):
+    stack = json.loads(re.search(r"^  STACK_ENVS: '([^']*)'", open(os.path.join(ROOT, ".github/workflows/target-boards.yml")).read(), re.M).group(1))
+    assert set(stack + bp.PR_EXTRA) <= set(bp.ALL)
+    assert len(set(bp.ALL)) == len(bp.ALL)
+    # the real variants directories define every env in ALL that a variant-only change could name
+    defined = set()
+    for ini in glob.glob(os.path.join(ROOT, "variants/*/platformio.ini")) + [os.path.join(ROOT, "platformio.ini")]:
+        defined |= set(re.findall(r"^\[env:([^\]]+)\]", open(ini).read(), re.M))
+    assert set(bp.ALL) <= defined
+    # main() against the real repository, for a source change and a docs change
+    monkeypatch.chdir(ROOT)
+    monkeypatch.setenv("STACK_ENVS", json.dumps(stack))
+    monkeypatch.setenv("FULL", "false")
+    for changed, want in (("src/x.cpp\n", set(stack + bp.PR_EXTRA)), ("docs/x.md\n", set())):
+        out = tmp_path / "out"
+        out.write_text("")
+        ch = tmp_path / "changed.txt"
+        ch.write_text(changed)
+        monkeypatch.setenv("GITHUB_OUTPUT", str(out))
+        # main() reads changed.txt from the working directory: run it from tmp_path with the repo's variants linked in
+        monkeypatch.chdir(tmp_path)
+        for name in ("variants", "platformio.ini"):
+            if not os.path.lexists(tmp_path / name):
+                os.symlink(os.path.join(ROOT, name), tmp_path / name)
+        bp.main()
+        got = dict(l.split("=", 1) for l in out.read_text().split("\n") if l)
+        assert set(json.loads(got["envs"])) == want and got["full"] == "false"
+
+
+def test_every_repo_path_the_workflow_runs_is_a_build_input():
+    import re
+    root = os.path.join(os.path.dirname(__file__), "..", "..")
+    wf = open(os.path.join(root, ".github", "workflows", "target-boards.yml")).read()
+    paths = {p.rstrip(".") for p in re.findall(r"\b(?:tools|bin|ci|scripts)/[A-Za-z0-9_./-]+", wf)}
+    assert paths, "no repo paths found in the workflow"
+    for p in sorted(paths):
+        assert os.path.exists(os.path.join(root, p)), p
+        is_input = p.startswith(bp.FIRMWARE_DIRS) or p in bp.FIRMWARE_FILES
+        assert is_input, "%s is used by the workflow but is not a firmware input" % p
+        if p.startswith("tools/"):
+            assert p in bp.SHARED_FILES, "%s builds every env, so it must be shared" % p
+
+
+def test_a_build_tool_change_builds_every_env():
+    for tool in bp.BUILD_TOOLS:
+        envs, full = bp.plan([tool], False, ["a", "b"], ["a"], {})
+        assert full and envs == ["a", "b"], tool
