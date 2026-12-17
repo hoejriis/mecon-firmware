@@ -19,7 +19,9 @@ env:
 
 jobs:
   list:
-    runs-on: ubuntu-latest
+    # a short job: the short lane (one slot, 15 min at most) keeps it from queueing behind multi-hour builds (Issue #48)
+    runs-on: ${{ github.server_url == 'https://github.com' && 'ubuntu-latest' || 'short' }}
+    timeout-minutes: 15
     outputs:
       envs: ${{ steps.list.outputs.envs }}
     steps:
@@ -29,7 +31,7 @@ jobs:
 
   build:
     needs: list
-    runs-on: ubuntu-latest
+    runs-on: ${{ github.server_url == 'https://github.com' && 'ubuntu-latest' || 'mecon-fw-ci' }}
     strategy:
       fail-fast: true
       matrix:
@@ -39,9 +41,11 @@ jobs:
         with:
           fetch-depth: 0   # bin/mecon_version.py names the build from the tag
       - uses: actions/setup-python@v6
+        if: github.server_url == 'https://github.com'
         with:
           python-version: '3.13'
-      - run: pip install "platformio==6.2.0" PyYAML
+      - if: github.server_url == 'https://github.com'
+        run: pip install "platformio==6.2.0" PyYAML
       - id: v
         # The env of the nRF52 apply loader the variant runs above, if any (ci/release-variants.json `loader`).
         run: echo "loader=$(jq -r --arg e '${{ matrix.env }}' '.variants[] | select(.variant == $e) | .loader // ""' ci/release-variants.json)" >> "$GITHUB_OUTPUT"
@@ -87,7 +91,7 @@ jobs:
     if: github.server_url == 'https://github.com'
     # Forgejo decides a job's `if` only once a runner carrying its label takes it, and no Forgejo runner carries this one:
     # off GitHub the job asks for an ordinary runner, which skips it at once (and with it publish), instead of waiting forever.
-    runs-on: ${{ github.server_url == 'https://github.com' && fromJSON('["f1-mecon-sign"]') || 'ubuntu-latest' }}
+    runs-on: ${{ github.server_url == 'https://github.com' && fromJSON('["f1-mecon-sign"]') || 'mecon-fw-ci' }}
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
@@ -117,7 +121,7 @@ jobs:
   publish:
     needs: sign
     if: github.server_url == 'https://github.com'
-    runs-on: ubuntu-latest
+    runs-on: ${{ github.server_url == 'https://github.com' && 'ubuntu-latest' || 'short' }}
     permissions:
       contents: write
     steps:
@@ -142,7 +146,7 @@ jobs:
     # manifests by hand (tools/sign_release_by_hand.sh) and attaches the update set. Nothing here can sign.
     needs: build
     if: github.server_url != 'https://github.com'
-    runs-on: ubuntu-latest
+    runs-on: ${{ github.server_url == 'https://github.com' && 'ubuntu-latest' || 'short' }}
     permissions:
       contents: write
     steps:

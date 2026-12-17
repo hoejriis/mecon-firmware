@@ -6,22 +6,16 @@ name: Floor layout
 # The check reads only platformio.ini and the linker scripts, so it runs in seconds; its self-test runs first.
 
 on:
-  pull_request:
-    paths: ['platformio.ini', 'variants/**', 'boards/**', 'ci/floor_layout.py', '.github/workflows/floor-layout.yml']
-  push:
-    branches: [main]
+  # Called by the CI workflow (ci.yml), which decides from the changed paths whether this has work (Issue #50).
+  workflow_call:
   workflow_dispatch:
-
-concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
 
 jobs:
   floor-layout:
-    runs-on: ubuntu-latest
+    runs-on: ${{ github.server_url == 'https://github.com' && 'ubuntu-latest' || 'short' }}
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v4
