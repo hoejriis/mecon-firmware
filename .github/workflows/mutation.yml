@@ -5,7 +5,7 @@ name: Mutation check
 #
 # Maintainer's rule, 2026-12-07 (before it, a nightly): the full set runs once a week on main; every other run is a spot check.
 # - full: the weekly run, a run by hand, and a pull request that is ready and labelled full-ci (an opt-in for a risky change).
-# - spot: every other pull request and every merge to main. Only the mutants that the change touches run
+# - spot: every other pull request. Only the mutants that the change touches run
 #   (sim/mutate_select.py: the file they mutate, their topic file or a test they name), plus a smoke set of one mutant
 #   per topic when the mutation machinery itself changed. A change that touches no mutant runs none.
 
@@ -14,16 +14,13 @@ on:
     # Not `opened`: a PR created with full-ci fires `labeled` as well, and two runs for one commit cancelled each other.
     types: [opened, synchronize, reopened, ready_for_review, labeled]
     paths: ['src/**', 'examples/**', 'variants/sim/**', 'sim/**', 'test/**', 'platformio.ini', 'tools/pio_fetch.py', 'ci/all_green_gate.py', '.github/workflows/mutation.yml']
-  push:
-    branches: [main]
-    paths: ['src/**', 'examples/**', 'variants/sim/**', 'sim/**', 'test/**', 'platformio.ini', 'ci/all_green_gate.py', '.github/workflows/mutation.yml']
   schedule:
     # GitHub starts scheduled runs hours late, so this is set for a Sunday evening, to be done by Monday morning.
     - cron: '47 20 * * 0'   # weekly, after that evening's All boards nightly (19:17), so the two do not share the runners
   workflow_dispatch:
 
-# On a pull request a newer push makes this run obsolete: cancel it rather than queue behind it. On main every run
-# finishes, so each merge and each weekly run gets a verdict (#146): a newer one waits, and GitHub keeps only the newest
+# On a pull request a newer push makes this run obsolete: cancel it rather than queue behind it. On main (the weekly run
+# and a run by hand) every run finishes and gets a verdict (#146): a newer one waits, and GitHub keeps only the newest
 # pending run in the group.
 # The group is the run's mode, full or spot, so a spot run (a PR opened with full-ci fires `opened` and `labeled`) never
 # cancels a full one, and a run that only skips (another label added) has a group of its own and cancels nothing: a
@@ -66,7 +63,6 @@ jobs:
         # (a matrix that is too large makes the whole run fail before any mutant job starts).
         env:
           FULL: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && github.event.pull_request.draft == false && contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.action != 'labeled' || github.event.label.name == 'full-ci'))) }}
-          BEFORE: ${{ github.event.before }}
           # Every third batch overflows to the project's self-hosted runners (no keys, the mecon-public label), never for a
           # pull request from a fork. The repository variable SELF_HOSTED_OVERFLOW set to off keeps every batch on GitHub's runners.
           SELF_HOSTED_OK: ${{ vars.SELF_HOSTED_OVERFLOW != 'off' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
@@ -75,11 +71,9 @@ jobs:
             echo "mode: full"; python3 sim/mutate_select.py full > mutants.txt
           else
             # a PR diffs from where it left its base: GitHub checks a PR out as its merge commit, Forgejo as its head, so
-            # HEAD^1 is the base only on GitHub (on Forgejo it was the PR's previous commit); a push to main diffs from the
-            # previous head
-            BASE=
-            if [ "${{ github.event_name }}" = pull_request ]; then BASE=$(git merge-base "${{ github.event.pull_request.base.sha }}" HEAD || true)
-            elif git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then BASE=$BEFORE; fi
+            # HEAD^1 is the base only on GitHub (on Forgejo it was the PR's previous commit). A push to main runs no spot
+            # check (Issue #30): the pull request ran it on the same change.
+            BASE=$(git merge-base "${{ github.event.pull_request.base.sha }}" HEAD || true)
             if [ -n "$BASE" ]; then git diff --name-only --no-renames "$BASE" HEAD > changed.txt
             else echo sim/mutate.sh > changed.txt; fi   # no usable base: the smoke set
             echo "mode: spot, $(wc -l < changed.txt) changed paths"

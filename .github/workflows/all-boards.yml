@@ -45,14 +45,40 @@ jobs:
     runs-on: ${{ github.server_url == 'https://github.com' && 'ubuntu-latest' || 'short' }}
     timeout-minutes: 15
     outputs:
-      shards: ${{ steps.plan.outputs.shards }}
+      # a nightly that builds nothing still names one empty shard: a matrix is never expanded from an empty value
+      shards: '${{ steps.plan.outputs.shards || ''[{"id": 0, "envs": ""}]'' }}'
+      run: ${{ steps.moved.outputs.run }}
     steps:
+      - id: moved
+        # Issue #30: a nightly on a commit that already had a green nightly builds nothing (main has not moved), except on
+        # Sundays. Only the forge's run list is asked; any error, a dispatch or a pull request builds.
+        env:
+          TOKEN: ${{ github.token }}
+          API: ${{ github.server_url }}/api/v1/repos/${{ github.repository }}/actions/runs?workflow_id=all-boards.yml&limit=50
+          SCHEDULED: ${{ github.event_name == 'schedule' && github.server_url != 'https://github.com' }}
+        run: |
+          run=true
+          # Sundays always build: a dependency fetched by version range can break an unchanged commit
+          if [ "$SCHEDULED" = true ] && [ "$(date -u +%u)" != 7 ]; then
+            green=$(curl -fsS --max-time 30 -H "Authorization: token $TOKEN" "$API" | python3 -c '
+          import json, sys
+          runs = json.load(sys.stdin).get("workflow_runs", [])
+          print(" ".join(r["commit_sha"] for r in runs if r.get("workflow_id") == "all-boards.yml"
+                         and r.get("trigger_event") == "schedule" and r.get("status") == "success"))
+          ') || green=""
+            case " $green " in *" $GITHUB_SHA "*) run=false; echo "main has not moved since the green nightly on $GITHUB_SHA: nothing to build" ;; esac
+          fi
+          echo "run=$run" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@v4
+        if: steps.moved.outputs.run == 'true'
       - uses: actions/setup-python@v6
+        if: steps.moved.outputs.run == 'true'
         with:
           python-version: '3.13'
       - run: pip install "platformio==${PLATFORMIO_VERSION}"
+        if: steps.moved.outputs.run == 'true'
       - id: plan
+        if: steps.moved.outputs.run == 'true'
         env:
           FORCE_FAIL: ${{ github.event_name == 'workflow_dispatch' && inputs.force_fail }}
         run: |
@@ -73,6 +99,7 @@ jobs:
 
   build:
     needs: plan
+    if: needs.plan.outputs.run == 'true'
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -123,9 +150,10 @@ jobs:
           path: results.txt
 
   verdict:
-    needs: build
-    # Only where the plan ran: a skipped plan skips the build, and the verdict would fail on it.
-    if: always() && (github.event_name != 'pull_request' || (github.event.pull_request.draft == false && contains(github.event.pull_request.labels.*.name, 'full-ci')))
+    needs: [plan, build]
+    # Only where the plan ran: a skipped plan skips the build, and the verdict would fail on it. A nightly on a commit
+    # that already had a green nightly built nothing and has no verdict.
+    if: always() && needs.plan.outputs.run == 'true' && (github.event_name != 'pull_request' || (github.event.pull_request.draft == false && contains(github.event.pull_request.labels.*.name, 'full-ci')))
     # a short job: the short lane (one slot, 15 min at most) keeps it from queueing behind multi-hour builds (Issue #48)
     runs-on: ${{ github.server_url == 'https://github.com' && 'ubuntu-latest' || 'short' }}
     timeout-minutes: 15
