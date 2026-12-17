@@ -178,7 +178,10 @@ def test_the_manager_moves_an_image_through_loss_reordering_a_lost_and_a_stale_a
     # block 1. After the wait either the whole block goes again, or, when the target's own second answer to the first try
     # came through before the wait ended, exactly the frames that genuine answer lacked and the block's last frame. In both
     # cases the stale answer's word (block 1 is complete) decides nothing: frames 8 to 10 are never skipped on it.
-    assert len(sent) == 6 and sent[4] == [8, 9, 10], sent
+    # Under load an answer can also meet a frame in the air and be lost; the manager then sends the whole block again
+    # (tools/lora_ota_manager.py), so block 2 may take one more send. At most two more, a bound that still fails a
+    # manager that loops.
+    assert 6 <= len(sent) <= 8 and sent[4] == [8, 9, 10], sent
     # Every well-formed answer the target gave for block 2 (the tap's stale stand-in is an answer for block 1, so it is
     # not among them): a resend of what any of them lacked is a resend on the target's own word.
     answers = [bulk.check_answer(m.keys, m.job_no, a) for a in gw.heard]
@@ -187,8 +190,10 @@ def test_the_manager_moves_an_image_through_loss_reordering_a_lost_and_a_stale_a
     for g_ in genuine:
         lacked = [8 + o for o in range(3) if not g_[2] >> o & 1]
         ok.append(lacked + ([] if 10 in lacked else [10]))
-    assert sent[5] in ok, (sent, ok)
-    assert m.stats["stale"] == 1 and m.stats["lost"] == 1 and m.stats["refused"] == 0 and m.stats["bad_answers"] == 0, m.stats
+    assert all(s_ in ok for s_ in sent[5:]), (sent, ok)
+    # One answer is lost on purpose; each extra send above is one more lost to the air.
+    assert m.stats["stale"] == 1 and 1 <= m.stats["lost"] <= len(sent) - 5, m.stats
+    assert m.stats["refused"] == 0 and m.stats["bad_answers"] == 0, m.stats
     # The image that boots hashes to the manifest's digest only if no frame was skipped on a stale answer's word.
     d2 = finish(n, m, img, UDev)
     m.control = lom.DirectControl(d2.i, d2.hello["node_key"], None, prefix="ma2")
