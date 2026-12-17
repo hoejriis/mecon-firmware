@@ -114,6 +114,10 @@ jobs:
     timeout-minutes: 120
     strategy:
       fail-fast: false   # a failure in one shard says nothing about the others
+      # Two shards at a time: runners from other runs share the host, and six shards of one run starting together
+      # put a load average of 22 to 30 on 8 cores, where frames collide in simulated time and real-time waits time out (#28).
+      # Six shards in pairs take three rounds of about 25 minutes of tests each, inside the job timeout.
+      max-parallel: 2
       matrix:
         shard: ${{ fromJSON(needs.plan.outputs.shards) }}
     steps:
@@ -157,6 +161,8 @@ jobs:
           MODE: ${{ needs.plan.outputs.mode }}
           FILES: ${{ needs.plan.outputs.files }}
         run: |
+          echo "host at start: $(nproc) CPUs, load $(cut -d' ' -f1-3 /proc/loadavg 2>/dev/null || echo unknown)"
+          trap 'echo "host at end: $(nproc) CPUs, load $(cut -d" " -f1-3 /proc/loadavg 2>/dev/null || echo unknown)"' EXIT
           if [ -n "$PYTEST_ARGS" ]; then
             if [ "${{ matrix.shard }}" = 0 ]; then python3 -m pytest $PYTEST_ARGS -v; fi
           elif [ "$MODE" = files ]; then
