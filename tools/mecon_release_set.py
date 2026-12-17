@@ -208,11 +208,11 @@ def read_factory(images, v):
 
 def same_but_factory(app_text, factory_text):
     """The factory manifest's fields, once it is shown to be a plain factory manifest (kind "factory", image of size and
-    sha256 only) and the app manifest in everything but the image, the kind and the issue time; None otherwise."""
+    sha256 only) and the app manifest in everything but the image and the kind (issued_at included: both are written in one run); None otherwise."""
     app, f = json.loads(app_text), json.loads(factory_text)
     if f.get("kind") != "factory" or not isinstance(f.get("image"), dict) or sorted(f["image"]) != ["sha256", "size"]:
         return None
-    if {**f, "image": None, "kind": None, "issued_at": None} != {**app, "image": None, "kind": None, "issued_at": None}:
+    if {**f, "image": None, "kind": None} != {**app, "image": None, "kind": None}:
         return None
     return f
 

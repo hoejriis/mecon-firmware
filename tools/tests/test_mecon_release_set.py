@@ -786,7 +786,7 @@ def test_verify_refuses_a_signed_factory_manifest_with_a_wrong_hash_or_size(dfu_
         rs.verify(str(signed), str(keys))
 
 
-@pytest.mark.parametrize("change", [{"variant": "other"}, {"version": "v1.19.0-mecon.0.2.1"}, {"hardware": "H2"}, {"role": "repeater"},
+@pytest.mark.parametrize("change", [{"variant": "other"}, {"issued_at": 1}, {"version": "v1.19.0-mecon.0.2.1"}, {"hardware": "H2"}, {"role": "repeater"},
                                     {"kind": "app"}, {"build": "d" * 40}])
 def test_verify_refuses_a_factory_manifest_that_differs_from_the_app_manifest_or_is_not_kind_factory(dfu_set, change):
     images, signed, keys = dfu_set
