@@ -79,26 +79,30 @@ jobs:
     # The sim_* environments, built once for every shard: the shards take the programs from here.
     needs: plan
     if: needs.plan.outputs.mode != 'none'
-    runs-on: ubuntu-latest
+    runs-on: ${{ github.server_url == 'https://github.com' && 'ubuntu-latest' || 'mecon-fw-ci' }}
     timeout-minutes: 90   # one build of every sim env; slow on a loaded 2-CPU runner
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v6
+        if: github.server_url == 'https://github.com'
         with:
           python-version: '3.13'
       - uses: actions/cache@v5
+        if: github.server_url == 'https://github.com'
         with:
           path: ~/.platformio
           key: pio-6.2.0-sim-${{ hashFiles('platformio.ini', 'variants/sim/**') }}
           restore-keys: pio-6.2.0-sim-
       - name: libssl-dev, which the sim builds link
+        if: github.server_url == 'https://github.com'
         timeout-minutes: 8
         run: |
           command -v openssl >/dev/null && dpkg -s libssl-dev >/dev/null 2>&1 && exit 0
           sudo find /etc/apt/sources.list.d -maxdepth 1 \( -name '*.list' -o -name '*.sources' \) ! -name 'ubuntu*' -print -delete
           APT="sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30"
           timeout 180 $APT update && timeout 180 $APT install -y --no-install-recommends libssl-dev
-      - run: pip install "platformio==6.2.0"
+      - if: github.server_url == 'https://github.com'
+        run: pip install "platformio==6.2.0"
       - name: Build every sim_* environment
         run: |
           envs=$(pio project config --json-output | python3 -c "import json,sys; print(' '.join('-e '+s[0][4:] for s in json.load(sys.stdin) if s[0].startswith('env:sim_')))")
@@ -118,7 +122,7 @@ jobs:
   sim:
     needs: [plan, build]
     if: needs.plan.outputs.mode != 'none'
-    runs-on: ubuntu-latest
+    runs-on: ${{ github.server_url == 'https://github.com' && 'ubuntu-latest' || 'mecon-fw-ci' }}
     # The suite takes about 2.5 hours of tests in one job, so it runs in six shards split by test on measured times
     # (sim/shard.py, sim/shard_times.json): about 25 minutes of tests each. sim/tests/test_shard.py fails if a test could
     # be dropped. Lock-step nodes wait on a broker barrier, so a deadlock would otherwise hold the runner for GitHub's 6 h
@@ -133,9 +137,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v6
+        if: github.server_url == 'https://github.com'
         with:
           python-version: '3.13'
       - name: Broker and TLS tools for the MQTT tests
+        if: github.server_url == 'https://github.com'
         # A hung Ubuntu mirror once held this step for the job's whole 30 min (#232): bound it, time apt out, retry once.
         timeout-minutes: 8
         run: |
@@ -157,7 +163,8 @@ jobs:
             sudo ln -sf /etc/apparmor.d/mosquitto /etc/apparmor.d/disable/mosquitto
             sudo apparmor_parser -R /etc/apparmor.d/mosquitto || true
           fi
-      - run: pip install pytest
+      - if: github.server_url == 'https://github.com'
+        run: pip install pytest
       - uses: https://code.forgejo.org/forgejo/download-artifact@v4
         with:
           name: sim-programs

@@ -50,13 +50,14 @@ jobs:
         with:
           fetch-depth: 0   # the spot set diffs the change against its base
       - uses: actions/setup-python@v6   # a job image's own Python may refuse pip installs (PEP 668)
+        if: github.server_url == 'https://github.com'
         with:
           python-version: '3.13'
       - name: Every mutant's target and test still exist
         # A spot run sees only the mutants a change selects, so a change that moved another's target stayed silent until the full run.
         # pytest collects the test ids the mutants name, so a renamed test or parameter id fails here, not in the weekly run.
         run: |
-          pip install -q pytest
+          if [ "${{ github.server_url }}" = 'https://github.com' ]; then pip install -q pytest; fi
           sh sim/mutate.sh --dry
       - id: list
         # Mutants run in batches: GitHub allows at most 256 jobs per matrix, and the suite has more mutants than that
@@ -94,7 +95,7 @@ jobs:
   mutant:
     needs: list
     if: needs.list.outputs.mutants != '[]'   # a change that touches no mutant: nothing to run (the check shows skipped)
-    runs-on: ${{ matrix.mutant.lane == 'self-hosted' && fromJSON('["self-hosted", "mecon-public", "X64"]') || 'ubuntu-latest' }}
+    runs-on: ${{ matrix.mutant.lane == 'self-hosted' && fromJSON('["self-hosted", "mecon-public", "X64"]') || (github.server_url == 'https://github.com' && 'ubuntu-latest' || 'mecon-fw-ci') }}
     # A batch takes 4.5 min typically and 9.7 min at the most (198 batches on main, 2026-10-30). A job that runs
     # three times that long is stuck or has lost its runner: it fails, and main's run goes red, rather than
     # sitting with no result. Batches have grown since: a full run on 2026-12-06 took 11 to 29 min a batch on the hosted
@@ -112,15 +113,17 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v6
+        if: github.server_url == 'https://github.com'
         with:
           python-version: '3.13'
       - uses: actions/cache@v5
-        if: runner.environment == 'github-hosted'   # a self-hosted runner keeps its PlatformIO directory on a volume
+        if: github.server_url == 'https://github.com' && runner.environment == 'github-hosted'   # a self-hosted runner keeps its PlatformIO directory on a volume
         with:
           path: ~/.platformio
           key: pio-6.2.0-sim-${{ hashFiles('platformio.ini', 'variants/sim/**') }}
           restore-keys: pio-6.2.0-sim-
       - name: Broker and TLS tools for the MQTT tests
+        if: github.server_url == 'https://github.com'
         # A hung Ubuntu mirror once held this step for the job's whole 30 min (#232): bound it, time apt out, retry once.
         timeout-minutes: 8
         run: |
@@ -146,7 +149,8 @@ jobs:
             sudo ln -sf /etc/apparmor.d/mosquitto /etc/apparmor.d/disable/mosquitto
             sudo apparmor_parser -R /etc/apparmor.d/mosquitto || true
           fi
-      - run: pip install "platformio==6.2.0" pytest cryptography   # tools/tests sign a throwaway release set
+      - if: github.server_url == 'https://github.com'
+        run: pip install "platformio==6.2.0" pytest cryptography   # tools/tests sign a throwaway release set
       - name: PlatformIO packages, with retries
         # Before the first build, so a download outage fails here as infrastructure, not as "does not build" (#258).
         run: python3 tools/pio_fetch.py $(sim/build.sh --envs) native native_kiss_modem

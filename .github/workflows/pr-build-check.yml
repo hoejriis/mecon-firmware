@@ -47,7 +47,7 @@ jobs:
 
   build:
     needs: plan
-    runs-on: ubuntu-latest
+    runs-on: ${{ github.server_url == 'https://github.com' && 'ubuntu-latest' || 'mecon-fw-ci' }}
     strategy:
       fail-fast: false
       matrix:
@@ -62,7 +62,7 @@ jobs:
 
       - name: Rebuild the Arduino IDF libraries (Heltec V3 and V4 envs only)
         run: |
-          pip install PyYAML
+          if [ "${{ github.server_url }}" = 'https://github.com' ]; then pip install PyYAML; fi
           bin/idf5_libs.sh ${{ matrix.environment }}
 
       - name: Build ${{ matrix.environment }}

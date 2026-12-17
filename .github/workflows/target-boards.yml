@@ -109,7 +109,7 @@ jobs:
     # The nRF52 envs overflow to the project's self-hosted runners (no keys, the mecon-public label), never for a pull request
     # from a fork; they use no ESP32 library set, so they share the runner's PlatformIO volume safely (docs/PLATFORM.md).
     # The repository variable SELF_HOSTED_OVERFLOW set to off keeps every env on GitHub's runners.
-    runs-on: ${{ (startsWith(matrix.env, 't1000e_') || startsWith(matrix.env, 'WioTrackerL1_')) && vars.SELF_HOSTED_OVERFLOW != 'off' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted", "mecon-public", "X64"]') || 'ubuntu-latest' }}
+    runs-on: ${{ (startsWith(matrix.env, 't1000e_') || startsWith(matrix.env, 'WioTrackerL1_')) && vars.SELF_HOSTED_OVERFLOW != 'off' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted", "mecon-public", "X64"]') || (github.server_url == 'https://github.com' && 'ubuntu-latest' || 'mecon-fw-ci') }}
     strategy:
       fail-fast: false
       matrix:
@@ -117,15 +117,17 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v6
+        if: github.server_url == 'https://github.com'
         with:
           python-version: '3.13'
       - uses: actions/cache@v5
-        if: runner.environment == 'github-hosted'   # a self-hosted runner keeps its PlatformIO directory on a volume
+        if: github.server_url == 'https://github.com' && runner.environment == 'github-hosted'   # a self-hosted runner keeps its PlatformIO directory on a volume
         with:
           path: ~/.platformio
           key: pio-6.2.0-${{ matrix.env }}-${{ hashFiles('platformio.ini', 'variants/**/platformio.ini') }}
           restore-keys: pio-6.2.0-${{ matrix.env }}-
-      - run: pip install "platformio==6.2.0" PyYAML   # PyYAML: the hybrid IDF library compile (docs/PLATFORM.md)
+      - if: github.server_url == 'https://github.com'
+        run: pip install "platformio==6.2.0" PyYAML   # PyYAML: the hybrid IDF library compile (docs/PLATFORM.md)
       # The locked library set first (ci/lib-lock.json, tools/lib_lock.py): PlatformIO keeps an installed library that
       # satisfies a lib_deps range, so the build links exactly these, whatever the registry offers today.
       - name: Libraries from the lock
@@ -244,7 +246,7 @@ jobs:
 
   memory:
     needs: [plan, build]
-    runs-on: ubuntu-latest
+    runs-on: ${{ github.server_url == 'https://github.com' && 'ubuntu-latest' || 'short' }}
     permissions:
       contents: read
       actions: read
