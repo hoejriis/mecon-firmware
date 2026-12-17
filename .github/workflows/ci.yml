@@ -21,10 +21,10 @@ on:
     branches: [main]
   workflow_dispatch:
 
-# On a pull request a newer push makes this run obsolete: cancel it. On main every merge's run finishes, so each merge
-# gets a verdict; a newer one waits.
+# On a pull request a newer push makes this run obsolete: cancel it. On main every merge gets its own group (by commit), so
+# each merge's run finishes with a verdict: one shared group would let a third merge's run replace a second's pending one.
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ${{ github.event_name == 'pull_request' && format('ci-{0}', github.ref) || format('ci-{0}-{1}', github.ref, github.sha) }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
