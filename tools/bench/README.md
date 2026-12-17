@@ -9,6 +9,7 @@ person's sitting: what the device sends and receives over the native Companion p
 | `meshcore_companion.py` | transport-agnostic Companion protocol: `open()`, `sync_messages()`, `send_dm()`, `send_channel()`, pushes, interface frames and events. `sim/harness.py` decodes messages with the same `parse_message()` |
 | `ble_transport.py` | `bleak` transport (Nordic UART service) and the PIN pairing helper |
 | `companion_checks.py` | the three assertions, each one `PASS`/`FAIL` line plus evidence |
+| `flash_app_private_radio.py` | writes a released app image over an ESP32 bench board without letting it boot on the public radio preset: checks the MAC, saves the private radio first and refuses to write unless it reads back, then checks the radio again right after boot and sets it back at once if it is not private (see its docstring) |
 
 ## Framing
 
