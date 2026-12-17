@@ -111,7 +111,9 @@ jobs:
         with:
           name: sim-programs
           path: sim-programs.tar
-          retention-days: 1
+          # the forge rounds the retention down to whole days against its own clock:
+          # 1 day can come out as 0 and the artifact is deleted at the next cleanup
+          retention-days: 3
 
   sim:
     needs: [plan, build]
