@@ -109,7 +109,9 @@ jobs:
     # The nRF52 envs overflow to the project's self-hosted runners (no keys, the mecon-public label), never for a pull request
     # from a fork; they use no ESP32 library set, so they share the runner's PlatformIO volume safely (docs/PLATFORM.md).
     # The repository variable SELF_HOSTED_OVERFLOW set to off keeps every env on GitHub's runners.
-    runs-on: ${{ (startsWith(matrix.env, 't1000e_') || startsWith(matrix.env, 'WioTrackerL1_')) && vars.SELF_HOSTED_OVERFLOW != 'off' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted", "mecon-public", "X64"]') || (github.server_url == 'https://github.com' && 'ubuntu-latest' || 'mecon-fw-ci') }}
+    # on the forge every build runs in the CI image (the self-hosted labels there map to a bare image with no tools);
+    # on github.com the nRF52 builds may overflow to the self-hosted runners as before
+    runs-on: ${{ github.server_url != 'https://github.com' && 'mecon-fw-ci' || ((startsWith(matrix.env, 't1000e_') || startsWith(matrix.env, 'WioTrackerL1_')) && vars.SELF_HOSTED_OVERFLOW != 'off' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted", "mecon-public", "X64"]') || 'ubuntu-latest') }}
     strategy:
       fail-fast: false
       matrix:

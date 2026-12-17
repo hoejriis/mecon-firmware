@@ -95,7 +95,8 @@ jobs:
   mutant:
     needs: list
     if: needs.list.outputs.mutants != '[]'   # a change that touches no mutant: nothing to run (the check shows skipped)
-    runs-on: ${{ matrix.mutant.lane == 'self-hosted' && fromJSON('["self-hosted", "mecon-public", "X64"]') || (github.server_url == 'https://github.com' && 'ubuntu-latest' || 'mecon-fw-ci') }}
+    # on the forge every batch runs in the CI image (the self-hosted labels there map to a bare image with no tools)
+    runs-on: ${{ github.server_url != 'https://github.com' && 'mecon-fw-ci' || (matrix.mutant.lane == 'self-hosted' && fromJSON('["self-hosted", "mecon-public", "X64"]') || 'ubuntu-latest') }}
     # A batch takes 4.5 min typically and 9.7 min at the most (198 batches on main, 2026-10-30). A job that runs
     # three times that long is stuck or has lost its runner: it fails, and main's run goes red, rather than
     # sitting with no result. Batches have grown since: a full run on 2026-12-06 took 11 to 29 min a batch on the hosted
