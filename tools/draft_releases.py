@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The releases left as drafts too long (.github/workflows/release-drafts.yml).
+"""The releases left as drafts too long (ci/forge_alarm.py, run by .github/workflows/forge-watch.yml).
 
 The signed release ends with a draft pre-release, so its notes can be written before anyone sees it. GitHub answers 404 by
 tag for a draft, so a manager that looks a release up by tag cannot see it until it is published. This reads the

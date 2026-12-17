@@ -1,0 +1,31 @@
+name: Forge watch
+
+# Two things no run reports by itself, checked every two hours on the forge (ci/forge_alarm.py watch):
+# - a release left as a draft for more than 6 h (the signed release ends with a draft pre-release; a manager that looks a
+#   release up by tag cannot see a draft, tools/draft_releases.py decides which are stale);
+# - an All boards nightly that never started (no scheduled or by-hand run started within 26 h).
+# Each raises one tracking Issue, or comments on the open one. An error reading the forge fails the job.
+# An ordinary job: the forge fails a job that calls a workflow even when its `if` is false. On GitHub the job is skipped.
+
+on:
+  schedule:
+    - cron: '17 */2 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  watch:
+    if: github.server_url != 'https://github.com'
+    runs-on: short
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: Stale drafts and a nightly that did not start
+        env:
+          FORGE_TOKEN: ${{ github.token }}
+        run: python3 ci/forge_alarm.py watch
