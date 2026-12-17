@@ -1,14 +1,9 @@
 name: PR Build Check
 
+# Not on pull requests (Issue #45): Target boards builds the Heltec V3 Repeater on every pull request, and the nightly
+# All boards run builds every environment, the nRF52, RP2040 and STM32 families included, against
+# ci/known-upstream-failures.txt. A pull request that breaks only one of those families shows in the next nightly.
 on:
-  pull_request:
-    branches: [main, dev]
-    paths:
-      - 'src/**'
-      - 'examples/**'
-      - 'variants/**'
-      - 'platformio.ini'
-      - '.github/workflows/pr-build-check.yml'
   push:
     branches: [main, dev]
     paths:
@@ -17,6 +12,7 @@ on:
       - 'variants/**'
       - 'platformio.ini'
       - '.github/workflows/pr-build-check.yml'
+  workflow_dispatch:
 
 # On a pull request a newer push makes this run obsolete: cancel it rather than queue behind it. On main every
 # commit's run finishes, so each merge gets a verdict (#146): a newer one waits, and GitHub keeps only the newest
@@ -30,12 +26,12 @@ env:
   PIO_JOBS: '2'
 
 jobs:
-  # Which environments: on a pull request not labelled full-ci, one per platform family (ESP32-S3, nRF52, RP2040, STM32),
-  # enough to catch a change that breaks a platform; on full-ci, on main and dev, the whole list (#463). The label is read
-  # from the event, so add full-ci before the push it is for: adding it fires no run of its own, which keeps the two
-  # runs of one commit from cancelling each other (reference: the full-ci label race).
+  # Which environments: on main and dev, the whole list (#463). The shorter list (one per platform family) served pull
+  # requests, which no longer run this workflow (Issue #45); it stays for a pull_request trigger a fork may add back.
   plan:
-    runs-on: ubuntu-latest
+    # a short job: the short lane (one slot, 15 min at most) keeps it from queueing behind multi-hour builds (Issue #48)
+    runs-on: ${{ github.server_url == 'https://github.com' && 'ubuntu-latest' || 'short' }}
+    timeout-minutes: 15
     outputs:
       envs: ${{ steps.plan.outputs.envs }}
     steps:
@@ -51,7 +47,7 @@ jobs:
 
   build:
     needs: plan
-    runs-on: ubuntu-latest
+    runs-on: ${{ github.server_url == 'https://github.com' && 'ubuntu-latest' || 'mecon-fw-ci' }}
     strategy:
       fail-fast: false
       matrix:
@@ -66,7 +62,7 @@ jobs:
 
       - name: Rebuild the Arduino IDF libraries (Heltec V3 and V4 envs only)
         run: |
-          pip install PyYAML
+          if [ "${{ github.server_url }}" = 'https://github.com' ]; then pip install PyYAML; fi
           bin/idf5_libs.sh ${{ matrix.environment }}
 
       - name: Build ${{ matrix.environment }}

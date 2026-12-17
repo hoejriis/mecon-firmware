@@ -13,7 +13,7 @@ on:
 jobs:
 
   generate-build-matrix:
-    runs-on: ubuntu-latest
+    runs-on: ${{ github.server_url == 'https://github.com' && 'ubuntu-latest' || 'short' }}
     outputs:
       targets: ${{ steps.get-build-targets.outputs.targets }}
     steps:
@@ -38,7 +38,7 @@ jobs:
 
   build:
     needs: generate-build-matrix
-    runs-on: ubuntu-latest
+    runs-on: ${{ github.server_url == 'https://github.com' && 'ubuntu-latest' || 'mecon-fw-ci' }}
     continue-on-error: true # don't fail entire build if one board fails to build
     strategy:
       matrix:
@@ -65,7 +65,7 @@ jobs:
 
   create-release:
     needs: build
-    runs-on: ubuntu-latest
+    runs-on: ${{ github.server_url == 'https://github.com' && 'ubuntu-latest' || 'short' }}
     if: startsWith(github.ref, 'refs/tags/') # only create release for tagged builds
     steps:
 

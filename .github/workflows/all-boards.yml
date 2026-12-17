@@ -41,7 +41,9 @@ jobs:
     # Draft PRs skip this; it runs once the PR is marked ready, and on every later push to it.
     # Nightly and by hand; on a PR that edits this file only when it is ready and labelled full-ci, as the mutation matrix.
     if: github.event_name != 'pull_request' || (github.event.pull_request.draft == false && contains(github.event.pull_request.labels.*.name, 'full-ci'))
-    runs-on: ubuntu-latest
+    # a short job: the short lane (one slot, 15 min at most) keeps it from queueing behind multi-hour builds (Issue #48)
+    runs-on: ${{ github.server_url == 'https://github.com' && 'ubuntu-latest' || 'short' }}
+    timeout-minutes: 15
     outputs:
       # a nightly that builds nothing still names one empty shard: a matrix is never expanded from an empty value
       shards: '${{ steps.plan.outputs.shards || ''[{"id": 0, "envs": ""}]'' }}'
@@ -70,11 +72,11 @@ jobs:
       - uses: actions/checkout@v4
         if: steps.moved.outputs.run == 'true'
       - uses: actions/setup-python@v6
-        if: steps.moved.outputs.run == 'true'
+        if: steps.moved.outputs.run == 'true' && github.server_url == 'https://github.com'
         with:
           python-version: '3.13'
       - run: pip install "platformio==${PLATFORMIO_VERSION}"
-        if: steps.moved.outputs.run == 'true'
+        if: steps.moved.outputs.run == 'true' && github.server_url == 'https://github.com'
       - id: plan
         if: steps.moved.outputs.run == 'true'
         env:
@@ -98,7 +100,7 @@ jobs:
   build:
     needs: plan
     if: needs.plan.outputs.run == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ${{ github.server_url == 'https://github.com' && 'ubuntu-latest' || 'mecon-fw-ci' }}
     strategy:
       fail-fast: false
       matrix:
@@ -106,15 +108,18 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v6
+        if: github.server_url == 'https://github.com'
         with:
           python-version: '3.13'
       # One runner image starts with 14G free where another has 86G, and a shard's packages alone can take 21G. No env uses these.
       - name: Free disk
+        if: github.server_url == 'https://github.com'   # the hosted image's extra toolchains; the forge's CI image has none
         run: |
           df -h /
           sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /opt/hostedtoolcache/CodeQL
           df -h /
-      - run: pip install "platformio==${PLATFORMIO_VERSION}" PyYAML   # PyYAML: the hybrid IDF library compile
+      - if: github.server_url == 'https://github.com'
+        run: pip install "platformio==${PLATFORMIO_VERSION}" PyYAML   # PyYAML: the hybrid IDF library compile
       - name: A forced failure, to test the alarm
         if: github.event_name == 'workflow_dispatch' && inputs.force_fail && matrix.shard.id == 0
         run: |
@@ -152,7 +157,9 @@ jobs:
     # Only where the plan ran: a skipped plan skips the build, and the verdict would fail on it. A nightly on a commit
     # that already had a green nightly built nothing and has no verdict.
     if: always() && needs.plan.outputs.run == 'true' && (github.event_name != 'pull_request' || (github.event.pull_request.draft == false && contains(github.event.pull_request.labels.*.name, 'full-ci')))
-    runs-on: ubuntu-latest
+    # a short job: the short lane (one slot, 15 min at most) keeps it from queueing behind multi-hour builds (Issue #48)
+    runs-on: ${{ github.server_url == 'https://github.com' && 'ubuntu-latest' || 'short' }}
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
       - uses: https://code.forgejo.org/forgejo/download-artifact@v4

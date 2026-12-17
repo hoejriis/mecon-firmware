@@ -47,7 +47,7 @@ permissions:
 
 jobs:
   all-green-gate:
-    runs-on: ubuntu-latest
+    runs-on: ${{ github.server_url == 'https://github.com' && 'ubuntu-latest' || 'short' }}
     timeout-minutes: 5
     # workflow_run: only runs of pull requests (not pushes to main). pull_request: same-repository pull requests.
     # GitHub only: it writes a GitHub check run. On Forgejo the commit's combined status is the gate.

@@ -41,7 +41,9 @@ jobs:
     # labelled full-ci, and on any pull request that changes what every build shares (platformio.ini, boards/, ci/, this
     # workflow). Any other pull request builds the PR set below, plus every env defined in a variants directory it changes.
     # The rest are built when the change reaches main.
-    runs-on: ubuntu-latest
+    # a short job: the short lane (one slot, 15 min at most) keeps it from queueing behind multi-hour builds (Issue #48)
+    runs-on: ${{ github.server_url == 'https://github.com' && 'ubuntu-latest' || 'short' }}
+    timeout-minutes: 15
     outputs:
       envs: ${{ steps.plan.outputs.envs }}
       full: ${{ steps.plan.outputs.full }}
@@ -56,7 +58,7 @@ jobs:
           # from where the PR left its base (GitHub checks a PR out as its merge commit, Forgejo as its head); no base found: every env
           : > changed.txt
           if [ "${{ github.event_name }}" = pull_request ]; then
-            if BASE=$(git merge-base "${{ github.event.pull_request.base.sha }}" HEAD); then git diff --name-only "$BASE" HEAD > changed.txt
+            if BASE=$(git merge-base "${{ github.event.pull_request.base.sha }}" HEAD); then git diff --name-only --no-renames "$BASE" HEAD > changed.txt
             else echo platformio.ini > changed.txt; fi
           fi
           python3 - <<'PY'
@@ -107,7 +109,9 @@ jobs:
     # The nRF52 envs overflow to the project's self-hosted runners (no keys, the mecon-public label), never for a pull request
     # from a fork; they use no ESP32 library set, so they share the runner's PlatformIO volume safely (docs/PLATFORM.md).
     # The repository variable SELF_HOSTED_OVERFLOW set to off keeps every env on GitHub's runners.
-    runs-on: ${{ (startsWith(matrix.env, 't1000e_') || startsWith(matrix.env, 'WioTrackerL1_')) && vars.SELF_HOSTED_OVERFLOW != 'off' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted", "mecon-public", "X64"]') || 'ubuntu-latest' }}
+    # on the forge every build runs in the CI image (the self-hosted labels there map to a bare image with no tools);
+    # on github.com the nRF52 builds may overflow to the self-hosted runners as before
+    runs-on: ${{ github.server_url != 'https://github.com' && 'mecon-fw-ci' || ((startsWith(matrix.env, 't1000e_') || startsWith(matrix.env, 'WioTrackerL1_')) && vars.SELF_HOSTED_OVERFLOW != 'off' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted", "mecon-public", "X64"]') || 'ubuntu-latest') }}
     strategy:
       fail-fast: false
       matrix:
@@ -115,15 +119,17 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v6
+        if: github.server_url == 'https://github.com'
         with:
           python-version: '3.13'
       - uses: actions/cache@v5
-        if: runner.environment == 'github-hosted'   # a self-hosted runner keeps its PlatformIO directory on a volume
+        if: github.server_url == 'https://github.com' && runner.environment == 'github-hosted'   # a self-hosted runner keeps its PlatformIO directory on a volume
         with:
           path: ~/.platformio
           key: pio-6.2.0-${{ matrix.env }}-${{ hashFiles('platformio.ini', 'variants/**/platformio.ini') }}
           restore-keys: pio-6.2.0-${{ matrix.env }}-
-      - run: pip install "platformio==6.2.0" PyYAML   # PyYAML: the hybrid IDF library compile (docs/PLATFORM.md)
+      - if: github.server_url == 'https://github.com'
+        run: pip install "platformio==6.2.0" PyYAML   # PyYAML: the hybrid IDF library compile (docs/PLATFORM.md)
       # The locked library set first (ci/lib-lock.json, tools/lib_lock.py): PlatformIO keeps an installed library that
       # satisfies a lib_deps range, so the build links exactly these, whatever the registry offers today.
       - name: Libraries from the lock
@@ -242,7 +248,7 @@ jobs:
 
   memory:
     needs: [plan, build]
-    runs-on: ubuntu-latest
+    runs-on: ${{ github.server_url == 'https://github.com' && 'ubuntu-latest' || 'short' }}
     permissions:
       contents: read
       actions: read
