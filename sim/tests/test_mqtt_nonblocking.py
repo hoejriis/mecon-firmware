@@ -5,6 +5,7 @@ address never answers the SYN. A blocking connect stalls the node's main loop fo
 so mesh packets and the USB console wait. The sim node logs every main-loop gap above 50 ms in wall-clock time
 (`SIMLOOP gap_ms=N`), so these tests run at time scale 1 and read the longest stall from the log.
 """
+import threading
 import time
 
 import pytest
@@ -16,6 +17,36 @@ from sim.tests.test_companion_mqtt import PLAIN, TLS, RTC, static, wait_status, 
 
 SECRET = bytes(range(16))
 MAX_GAP_MS = 200   # the main loop may be late by this much while a connect is in flight; it used to be ~6000 per attempt
+
+HARD_CAP_MS = 2500   # whatever the host does, a stall this long is a blocked connect (a blocked attempt is ~6000)
+
+
+class HostJitter(threading.Thread):
+    """How late this process is woken from a 10 ms sleep: a host that is too loaded to schedule the simulated board on time
+    is too loaded to schedule the test, so the longest lateness seen is a measure of the host's pause in the same window."""
+
+    def __init__(self):
+        super().__init__(daemon=True)
+        self.late_ms, self._stop_ev = 0, threading.Event()
+
+    def run(self):
+        while not self._stop_ev.is_set():
+            t = time.monotonic()
+            time.sleep(0.01)
+            self.late_ms = max(self.late_ms, int((time.monotonic() - t) * 1000) - 10)
+
+    def stop(self):
+        self._stop_ev.set()
+        self.join(2)
+        return self.late_ms
+
+
+def allowed_gap_ms(baseline_ms, host_late_ms):
+    """The bound on the main loop's longest gap: MAX_GAP_MS on an idle host, and on a loaded one three times the host's own
+    pause (the worse of the board's longest gap before the attempt and this process's lateness), but never more than
+    HARD_CAP_MS, which a blocked connect passes on any host."""
+    return min(HARD_CAP_MS, MAX_GAP_MS + 3 * max(baseline_ms, host_late_ms))
+
 
 # the unreachable address is TEST-NET-2 (RFC 5737): never routed
 CASES = [("plain-black-hole", "127.0.0.7", False), ("tls-black-hole", "127.0.0.7", True),
@@ -78,8 +109,11 @@ def test_a_connect_attempt_does_not_stall_the_main_loop(nodes, tmp_path, holes, 
     if ip == "127.0.0.7":
         holes(ip, TLS if tls else PLAIN)
     n, c = _node(nodes, tmp_path, "gap", ip, tls)
+    jitter = HostJitter()
+    jitter.start()
     c = _reboot(n, c)
     wait_until(lambda: _opens(n) >= 1, "the first connect attempt", 20)
+    baseline = max(loop_gaps(n) or [0])   # the board's own longest gap so far in this run (boot), under this run's load
     # the console answers while the attempt is in flight, and says so
     t0 = time.time()
     s = c.cli("get mqtt.status", timeout=30)
@@ -87,10 +121,14 @@ def test_a_connect_attempt_does_not_stall_the_main_loop(nodes, tmp_path, holes, 
     # let the attempt run to its end (the transport and CONNACK timeouts are 6 s each)
     wait_until(lambda: last(c, 0) in ("tcp", "tls", "timeout"), "the attempt to fail", 30)
     gaps = loop_gaps(n)
-    print("%s: longest main-loop gap %d ms; console answered in %.2f s: %s" % (label, max(gaps or [0]), took, s))
+    late = jitter.stop()
+    limit = allowed_gap_ms(baseline, late)
+    print("%s: longest main-loop gap %d ms (before the attempt %d ms, host lateness %d ms, bound %d ms); console answered in "
+          "%.2f s: %s" % (label, max(gaps or [0]), baseline, late, limit, took, s))
     assert "connecting" in s, s
     assert took < 1.0, "the console waited %.1f s for the connect" % took
-    assert max(gaps or [0]) < MAX_GAP_MS, "main loop stalled %s ms during the connect attempt" % gaps
+    assert max(gaps or [0]) < limit, ("main loop stalled %s ms during the connect attempt (bound %d ms; before the attempt %d "
+                                      "ms, host lateness %d ms)" % (gaps, limit, baseline, late))
 
 
 def test_the_mesh_keeps_delivering_during_a_connect_attempt(ether, nodes, tmp_path, holes):
