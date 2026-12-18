@@ -6,6 +6,14 @@ name: Target boards
 on:
   # Called by the CI workflow (ci.yml), which decides from the changed paths whether this has work (Issue #50).
   workflow_call:
+    inputs:
+      skip:
+        # 'true' when the caller has no work for this run (a push to main that inherits its pull request's full set):
+        # the plan then emits no envs, the path a pull request with no firmware change takes. The caller does not skip
+        # this job itself: the forge then leaves the build matrix, whose plan never ran, blocked for good, and the gate with it.
+        type: string
+        required: false
+        default: 'false'
   workflow_dispatch:
 
 permissions:
@@ -37,8 +45,10 @@ jobs:
           fetch-depth: 0   # the pull request's changes against its base
       - id: plan
         env:
+          SKIP: ${{ inputs.skip }}
           FULL: ${{ github.event_name != 'pull_request' || (github.event.pull_request.draft == false && contains(github.event.pull_request.labels.*.name, 'full-ci')) }}
         run: |
+          if [ "$SKIP" = true ]; then echo 'envs=[]' >> "$GITHUB_OUTPUT"; echo 'full=false' >> "$GITHUB_OUTPUT"; echo 'skipped by the caller'; exit 0; fi
           # from where the PR left its base (GitHub checks a PR out as its merge commit, Forgejo as its head); no base found: every env
           : > changed.txt
           if [ "${{ github.event_name }}" = pull_request ]; then
@@ -67,7 +77,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        env: ${{ fromJSON(needs.plan.outputs.envs) }}
+        # never an empty matrix (an empty vector can fail instead of skipping): with no envs the job's `if` skips it
+        env: ${{ fromJSON(needs.plan.outputs.envs != '[]' && needs.plan.outputs.envs || '["none"]') }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v6
