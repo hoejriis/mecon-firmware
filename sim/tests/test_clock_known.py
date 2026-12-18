@@ -15,7 +15,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "..", "tools"))
 sys.path.insert(0, os.path.dirname(__file__))
 import mecon_iface  # noqa: E402
 from test_device_interface import next_event  # noqa: E402
-from test_inbox import CONTACT_WRITE_S, RTC, listed, pair, wait_received  # noqa: E402
+from test_inbox import CONTACT_WRITE_S, RTC, listed, pair, settle, wait_received  # noqa: E402
 
 CMD_GET_DEVICE_TIME, CMD_SET_DEVICE_TIME, RESP_CURR_TIME = 5, 6, 9
 
@@ -55,6 +55,7 @@ def test_a_message_has_no_received_time_until_the_clock_is_set(nodes, ether):
     told = [e for e in ir.events if e.get("ev") == "inbox"]
     assert told and all(e["ts"] is None for e in told), told
 
+    settle(ether)   # the answer to "before" is over, so "after" cannot meet it on the half-duplex channel
     set_clock(cr, RTC + 100)
     ir.events.clear()
     assert cs.send_direct(cr.pub_key, "after", RTC + 6)[0] != 1
