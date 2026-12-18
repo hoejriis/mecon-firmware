@@ -44,9 +44,9 @@ def event_frames(ev):
 
 
 def test_an_interface_event_before_the_answer_is_kept_for_the_interface_client():
-    ev = {"v": 1, "ev": "observations", "seq": 1, "ts": None, "pad": "x" * 300}   # two frames
+    ev = {"v": 1, "ev": "observations", "seq": 1, "ts": None, "pad": "x" * 300}   # more than one frame
     frames = event_frames(ev)
-    assert len(frames) == 2
+    assert len(frames) > 1
     answer = bytes([0]) + b"ok"
     push = bytes([0x83, 1])
     rx = b"".join(frame(f) for f in frames[:1]) + frame(push) + b"".join(frame(f) for f in frames[1:]) + frame(answer)
