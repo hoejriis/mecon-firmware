@@ -34,6 +34,7 @@ jobs:
     # the envs of every variants directory it changes. Every env builds on main, on a tag, by hand, on a ready pull request
     # labelled full-ci, and on any pull request that changes what every build shares (platformio.ini, boards/, the build-input
     # files under ci/, ci/board_plan.py, this workflow). The rest are built when the change reaches main.
+    # a short job: the short lane (one slot, 15 min at most) keeps it from queueing behind multi-hour builds (Issue #48)
     runs-on: ${{ github.server_url == 'https://github.com' && 'ubuntu-latest' || 'short' }}
     timeout-minutes: 15
     outputs:
@@ -222,6 +223,8 @@ jobs:
           pattern: memory-*
           path: now
       - name: Fetch the latest main run's figures for comparison
+        # gh reaches only GitHub; on the forge the table has no comparison column and the budget check below still runs
+        if: github.server_url == 'https://github.com'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |

@@ -121,10 +121,33 @@ def test_an_image_crosses_the_radio_through_the_gateway_is_resent_where_a_frame_
     assert bulk.check_answer(t.k, t.no, a) == (0, 8, 0xFF)
     assert job_get(d, "lr-1")["next"] == 8
     # The last block, of three.
-    g.wait_budget(3 * 250)
-    assert g.bulk(to, t.frames[8:11])["status"] == "ok"
-    (a,) = g.answers(to, 1)
-    assert bulk.check_answer(t.k, t.no, a) == (8, 11, 0b111), "the transfer is whole"
+    # On a loaded host the gateway's frames can leave less than their time on air apart (the nodes' clock runs 60 times real
+    # time and the host paused the gateway), and a frame that overlaps another in the air does not reach the target. The
+    # manager's answer to that is the one already used above for block 0: send the frames the answer lacked, and the block's
+    # last frame again to ask for a fresh answer. At most three such resends; the transfer must end whole.
+    frames, tries = t.frames[8:11], 0
+    while True:
+        g.wait_budget(len(frames) * 250)
+        assert g.bulk(to, frames)["status"] == "ok"
+        heard = g.answers(to, 1)
+        ans = bulk.check_answer(t.k, t.no, heard[0]) if heard else None
+        if ans is None:
+            # The answer itself met a frame in the air: send the block's last frame again for a fresh answer.
+            nxt, have = None, None
+            assert tries < 3, "no answer to the last block after %d sends" % (tries + 1)
+            frames = [t.frames[10]]
+            tries += 1
+            continue
+        base, nxt, have = ans
+        assert base == 8, (base, nxt, bin(have))
+        if (nxt, have) == (11, 0b111):
+            break
+        assert tries < 3, ("the last block is still not whole after %d sends" % (tries + 1), nxt, bin(have))
+        lacked = [8 + o for o in range(3) if not have >> o & 1]
+        assert lacked, ("an answer that is not whole lacks a frame", nxt, bin(have))
+        frames = [t.frames[i] for i in lacked] + ([] if 10 in lacked else [t.frames[10]])
+        tries += 1
+    assert (nxt, have) == (11, 0b111), "the transfer is whole"
     print("MEASURED: %d frames over the simulated radio, first budget after %.1f s real (%d s of the nodes' time)"
           % (len(t.frames), waited, waited * SCALE))
     install_and_confirm(n, img, "lr-1")

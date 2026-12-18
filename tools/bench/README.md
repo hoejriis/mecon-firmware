@@ -95,9 +95,10 @@ Connect by advertised name (`--name`) or BlueZ address (`--address`). Each comma
    broadcast reply waits a random 0 to 30 s), then one reply to `ping <name>`, then no reply to a second broadcast inside 5
    minutes of the first. The attached Companion's own reply cannot be seen on its own link. `--no-repeat` skips the second broadcast.
 3. `dm-ack` resolves the recipient from the contact list, subscribes `--streams` streams (read-class streams first; ones the
-   link may not read are skipped and listed), sends the DM with the interface `message.send`, and records the send answer,
-   `PUSH_CODE_SEND_CONFIRMED` (its ACK must match the send's) and the `message` events. PASS needs `transmitted` and `acked`.
-   `--native` sends with `CMD_SEND_TXT_MSG` and records `RESP_CODE_SENT` instead; a native send raises no `message` events.
+   link may not read are skipped and listed), sends the DM with the interface `message.send`, and records the send answer and
+   the `message` events. PASS needs `transmitted` and `acked`, and no `PUSH_CODE_SEND_CONFIRMED` for that send: the stock app on
+   the sender is not told of a message it did not send. `--native` sends with `CMD_SEND_TXT_MSG` instead and needs
+   `RESP_CODE_SENT` and the push whose ACK matches the send's; a native send raises no `message` events.
 
 ## Radio rules
 
