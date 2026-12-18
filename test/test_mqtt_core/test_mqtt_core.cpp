@@ -25,7 +25,7 @@ struct Rig {
   bool echo = true;   // the broker returns every probe (#804)
   std::vector<Resp> responders;
   std::function<MqttFail(uint8_t, uint32_t)> outcome = [](uint8_t, uint32_t) { return MqttFail::None; };
-  bool browse_running = false; uint32_t browse_end = 0;
+  bool browse_running = false; uint32_t browse_end = 0, browse_start = 0;
   bool linked = true;
 
   explicit Rig(uint32_t start = 1000) : now(start) {}
@@ -46,7 +46,7 @@ struct Rig {
 
   void act(MqttAction a) {
     switch (a.kind) {
-      case MqttAction::Browse: browses++; browse_running = true; browse_end = now + 200; break;
+      case MqttAction::Browse: browses++; browse_running = true; browse_start = now; browse_end = now + 200; break;
       case MqttAction::Connect: {
         connects.push_back(a.profile);
         uint32_t addr = 0;
@@ -1114,3 +1114,73 @@ TEST(MqttCoreProbe, TheFailureIsNamedSilent) {
   EXPECT_STREQ("silent", MqttCore::failName(MqttFail::Silent));
 }
 
+
+// ------------------------------------------------------------------ what the last browse returned
+
+TEST(MqttCore, NoBrowseYetMeansNoCounts) {
+  Rig r;
+  r.disc(0, "alpha", 90);
+  r.start();
+  EXPECT_FALSE(r.core.lastBrowse().valid);
+}
+
+TEST(MqttCore, AnEmptyBrowseIsCountedAsZeroAnswers) {
+  Rig r;
+  r.disc(0, "alpha", 90);
+  r.start();
+  r.run(500);
+  const MqttCore::BrowseCounts& b = r.core.lastBrowse();
+  ASSERT_TRUE(b.valid);
+  EXPECT_EQ(0, b.found); EXPECT_EQ(0, b.cand); EXPECT_EQ(0, b.full); EXPECT_EQ(0, b.site); EXPECT_EQ(0, b.addr); EXPECT_EQ(0, b.plain);
+}
+
+TEST(MqttCore, TheBrowseCountsSplitTheAnswersByWhatBecameOfThem) {
+  Rig r;
+  r.disc(0, "alpha", 90);
+  r.responders = {{A1, 8883, true, "alpha"}, {A2, 8883, true, "alpha"},          // two candidates
+                  {A3, 8883, true, "other"},                                     // wrong site
+                  {ip(8, 8, 8, 8), 8883, true, "alpha"},                         // not a LAN address
+                  {ip(100, 64, 0, 1), 8883, true, "alpha"},                      // not a LAN address
+                  {A3, 1883, false, "alpha"}};                                   // plain service
+  r.start();
+  r.run(500);
+  const MqttCore::BrowseCounts& b = r.core.lastBrowse();
+  ASSERT_TRUE(b.valid);
+  EXPECT_EQ(6, b.found); EXPECT_EQ(2, b.cand); EXPECT_EQ(1, b.site); EXPECT_EQ(2, b.addr); EXPECT_EQ(1, b.plain);
+}
+
+TEST(MqttCore, TheCountsAreOfTheLastBrowseOnly) {
+  Rig r;
+  r.disc(0, "alpha", 90); r.stat(1, "backup", 50);
+  r.responders = {{A3, 8883, true, "other"}};
+  r.start();
+  r.run(500);
+  EXPECT_EQ(1, r.core.lastBrowse().found);
+  EXPECT_EQ(1, r.core.lastBrowse().site);
+  EXPECT_EQ(r.browse_start + 200, r.core.lastBrowse().done_at) << "the age is counted from when the browse ended";
+  const uint32_t first = r.core.lastBrowse().done_at;
+  r.responders.clear();
+  r.run(70000);   // past the rescan interval
+  EXPECT_GE(r.browses, 2);
+  EXPECT_EQ(0, r.core.lastBrowse().found);
+  EXPECT_EQ(0, r.core.lastBrowse().site);
+  EXPECT_EQ(r.browse_start + 200, r.core.lastBrowse().done_at);
+  EXPECT_GE(r.core.lastBrowse().done_at - first, r.t.rescan_ms) << "done_at kept the first browse's time";
+}
+
+TEST(MqttCore, AnAnswerWithNoFreeCandidateSlotIsCountedAsFull) {
+  Rig r;
+  r.disc(0, "alpha", 90);
+  r.outcome = [](uint8_t, uint32_t) { return MqttFail::Pin; };   // nothing connects, so every slot stays taken
+  for (uint32_t a = 1; a <= MqttCore::MAX_CANDS + 2u; a++) r.responders.push_back({0x0A000000 + a, 8883, true, "alpha"});
+  r.start();
+  r.run(500);         // the first browse: no slot is visible yet, so later answers take the place of earlier ones
+  r.run(r.t.rescan_ms);   // the second: every slot holds a candidate seen in the first, so two answers find none
+  ASSERT_GE(r.browses, 2);
+  const MqttCore::BrowseCounts& b = r.core.lastBrowse();
+  ASSERT_TRUE(b.valid);
+  EXPECT_EQ(MqttCore::MAX_CANDS + 2, b.found);
+  EXPECT_EQ(MqttCore::MAX_CANDS, b.cand);
+  EXPECT_EQ(2, b.full) << "an answer that found no slot fell into no bucket";
+  EXPECT_EQ(0, b.addr); EXPECT_EQ(0, b.plain); EXPECT_EQ(0, b.site);
+}

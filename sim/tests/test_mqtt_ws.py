@@ -3,6 +3,7 @@ sim/ws_front.py: a WebSocket front, plain or TLS, that forwards MQTT to the brok
 serves a broker as WSS. The front is an independent RFC 6455 implementation; it records what the device sent and can
 misbehave on purpose. The broker's own log is the independent signal that a session reached it."""
 import json
+import os
 import time
 
 import pytest
@@ -96,6 +97,13 @@ def test_an_upgrade_the_server_does_not_complete_properly_is_refused(nodes, tmp_
     assert b.client_connects() == 0, "no MQTT session started"
 
 
+def load_scaled(base_s, cap_s=120.0):
+    """`base_s` on a host with a core free, longer in proportion to the one-minute load per core when the host is
+    oversubscribed, and never more than `cap_s`: a loaded host answers late, a stopped one still fails."""
+    per_core = os.getloadavg()[0] / (os.cpu_count() or 1)
+    return min(cap_s, base_s * max(1.0, per_core))
+
+
 def test_fragmented_messages_with_pings_between_them(nodes, tmp_path, stack):
     cert, key, fp = make_cert(str(tmp_path), "front", "127.0.0.3")
     b, f = stack(port=WSS, tls=(cert, key), mode="fragment")
@@ -105,7 +113,11 @@ def test_fragmented_messages_with_pings_between_them(nodes, tmp_path, stack):
     for k in range(3):
         r = b.cli_request(nid, "get mecon.cli.who", req_id="f%d" % k)
         assert r is not None and r["id"] == "f%d" % k and "auth=tls-verified" in r["reply"], r
-    wait_until(lambda: len(f.pongs) >= len(f.pings_sent) > 0, "every ping to be answered")
+    try:
+        wait_until(lambda: len(f.pongs) >= len(f.pings_sent) > 0, "every ping to be answered", load_scaled(30.0))
+    except AssertionError as e:   # say whether a ping was lost or only late
+        raise AssertionError("%s: %d pings sent, %d pongs came back (load average %.1f on %s cores)"
+                             % (e, len(f.pings_sent), len(f.pongs), os.getloadavg()[0], os.cpu_count())) from None
     assert f.pongs[:len(f.pings_sent)] == f.pings_sent[:len(f.pongs)], "each pong carries its ping's payload"
     assert f.unmasked == 0
 

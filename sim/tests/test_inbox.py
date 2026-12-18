@@ -42,7 +42,9 @@ def pair(nodes, ether, a="ia", b="ib", reader_kw=None):
     return nr, cs, cr, ir
 
 
-def wait_received(i, count, timeout=75.0):
+def wait_received(i, count, timeout=None):
+    if timeout is None:   # 75 s, longer in proportion to the load per core on an oversubscribed host, at most 150 s
+        timeout = min(150.0, 75.0 * max(1.0, os.getloadavg()[0] / (os.cpu_count() or 1)))
     end = time.time() + timeout
     r = None
     while time.time() < end:
@@ -51,6 +53,14 @@ def wait_received(i, count, timeout=75.0):
             return r
         time.sleep(0.3)
     raise AssertionError("received %d of %d: %s" % (r["received"], count, r))
+
+
+def settle(ether):
+    """Wait until the first message's exchange is over (its ACK or path return has gone out) before the next is sent. The
+    channel is half-duplex: a second message that goes out as the receiver answers the first is lost to the answer, and the
+    answer to it, and nothing resends either. The wait is in broker time, so it scales with the time scale; a loaded host
+    only makes it longer in real time."""
+    assert ether.wait_quiet(3.0, timeout=120), "the channel never went quiet"
 
 
 def listed(i, **args):
@@ -137,6 +147,7 @@ def test_a_full_inbox_counts_what_it_loses_and_the_oldest_goes(nodes, ether):
     for k in range(9):
         cs.send_direct(cr.pub_key, "n%d" % k, RTC + 20 + k)
         wait_received(ir, k + 1)
+        settle(ether)
     r = listed(ir)
     assert (r["received"], r["unread"], r["lost"]) == (9, 8, 1), r
     lim = listed(ir, limit=1)
@@ -162,6 +173,7 @@ def test_a_page_stops_where_a_reply_would_overflow_and_the_next_read_continues(n
     assert len(worst) == 160
     cs.send_direct(cr.pub_key, worst, RTC + 40)
     wait_received(ir, 1)
+    settle(ether)
     cs.send_direct(cr.pub_key, "short", RTC + 41)
     wait_received(ir, 2)
     p1 = ir.request("inbox.list", {"limit": 8})

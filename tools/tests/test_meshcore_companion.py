@@ -57,6 +57,7 @@ class Fake:
         self.contacts_end = True        # False: the list never ends (a stalled link)
         self.responders = []            # [name, jitter_s, last_broadcast_time or None]
         self.ack_delay = 6.0            # None: the recipient never ACKs
+        self.iface_push = False         # the firmware raises no ACK push for an interface send (OPERATIONS.md, message.send)
         self.events_on_send = ["transmitted", "acked"]
         self.sent = []                  # what the client transmitted: ("dm"|"chan", ...)
         self.rx = mecon_iface.Reassembler()
@@ -143,10 +144,10 @@ class Fake:
         # delivered into the queue when due: the message is on the offline queue from then on
         heapq.heappush(self.q, (self.clock.now + delay, self.n, ("MSG", frame)))
 
-    def start_dm(self):
+    def start_dm(self, push=True):
         ack = os.urandom(4)
         self.last_ack = ack
-        if self.ack_delay is not None:
+        if push and self.ack_delay is not None:
             self.out(bytes([mc.PUSH_SEND_CONFIRMED]) + ack + struct.pack("<I", 4321), self.ack_delay)
         return ack
 
@@ -164,7 +165,7 @@ class Fake:
             if key not in self.contacts:
                 res = {"v": 1, "id": rid, "status": "failed", "error": "no-contact"}
             else:
-                ack = self.start_dm()
+                ack = self.start_dm(push=self.iface_push)
                 self.sent.append(("dm", key[:6].hex(), args["text"]))
                 res = {"v": 1, "id": rid, "status": "ok", "result": {"message": rid, "state": "queued", "hash": "0123456789abcdef",
                                                                     "route": "flood", "ack": ack.hex(), "est_ms": 12000}}
@@ -467,25 +468,45 @@ def test_dm_ack_pass(dev):
     ok, ev = cc.check_dm_ack(dev.c, RECIPIENT[:6].hex(), "hello", 12)
     assert ok, ev
     assert any("streams subscribed: 7 of 12" in x for x in ev)      # the fake refuses five private streams
-    assert any("['transmitted', 'acked']" in x for x in ev) and any("PUSH_CODE_SEND_CONFIRMED: ack matches" in x for x in ev)
+    assert any("['transmitted', 'acked']" in x for x in ev)
+    assert any("PUSH_CODE_SEND_CONFIRMED for this send: none" in x for x in ev)
 
 
 def test_dm_ack_fail_without_acked_event(dev):
     dev.events_on_send = ["transmitted"]
-    ok, ev = cc.check_dm_ack(dev.c, RECIPIENT[:6].hex(), "hello", 3)
+    ok, ev = cc.check_dm_ack(dev.c, RECIPIENT[:6].hex(), "hello", 3, wait_s=20)
     assert not ok and any("['transmitted']" in x for x in ev)
 
 
-def test_dm_ack_fail_without_ack_push(dev):
+def test_dm_ack_fail_when_the_stock_app_is_told_of_an_interface_send(dev):
+    dev.iface_push = True
+    dev.ack_delay = 6.0   # the push comes with the `acked` event (2 + 4 s), inside the check's 1 s look after it
+    ok, ev = cc.check_dm_ack(dev.c, RECIPIENT[:6].hex(), "hello", 3)
+    assert not ok and any("the stock app was told" in x for x in ev)
+
+
+def test_dm_ack_fail_without_an_ack_code(dev):
+    real = dev.iface
+
+    def no_ack(req):
+        if req["op"] == "message.send":
+            dev.start_dm = lambda push=True: b"\x00\x00\x00\x00"
+        real(req)
+    dev.iface = no_ack
+    ok, ev = cc.check_dm_ack(dev.c, RECIPIENT[:6].hex(), "hello", 3)
+    assert not ok and any("no ACK code" in x for x in ev)
+
+
+def test_dm_ack_native_fail_without_ack_push(dev):
     dev.ack_delay = None
-    ok, ev = cc.check_dm_ack(dev.c, RECIPIENT[:6].hex(), "hello", 3, wait_s=20)
+    ok, ev = cc.check_dm_ack(dev.c, RECIPIENT[:6].hex(), "hello", 3, wait_s=20, native=True)
     assert not ok and any("none matching" in x for x in ev)
 
 
-def test_dm_ack_ignores_a_push_for_another_message(dev):
+def test_dm_ack_native_ignores_a_push_for_another_message(dev):
     dev.ack_delay = None
     dev.out(bytes([mc.PUSH_SEND_CONFIRMED]) + b"\xff\xff\xff\xff" + bytes(4), 1.0)
-    ok, ev = cc.check_dm_ack(dev.c, RECIPIENT[:6].hex(), "hello", 3, wait_s=20)
+    ok, ev = cc.check_dm_ack(dev.c, RECIPIENT[:6].hex(), "hello", 3, wait_s=20, native=True)
     assert not ok
 
 
