@@ -183,8 +183,10 @@ def subscribe_streams(c, n, lifetime_s=300):
 
 def check_dm_ack(c, to, text, streams, wait_s=90.0, native=False):
     """Subscribe ``streams`` interface streams first, send one DM, and record the send answer, the ACK push and the interface
-    `message` events. PASS needs `transmitted` and `acked` events and the ACK push whose code matches the send's. With
-    ``native`` the DM goes by CMD_SEND_TXT_MSG instead, which has no `message` events: PASS then needs RESP_CODE_SENT and the push."""
+    `message` events. PASS needs `transmitted` and `acked` events and no ACK push: the stock app on the sender is not told of a
+    message it did not send (docs/contract/OPERATIONS.md, message.send), so an ACK push for this send is a FAIL. With
+    ``native`` the DM goes by CMD_SEND_TXT_MSG instead, which has no `message` events: PASS then needs RESP_CODE_SENT and the
+    ACK push whose code matches the send's."""
     ev, ok = [], True
     contacts = c.get_contacts()
     raw = bytes.fromhex(to)
@@ -200,9 +202,15 @@ def check_dm_ack(c, to, text, streams, wait_s=90.0, native=False):
         sent = c.send_dm(key[:6], text)
         ack = sent["ack"]
         ev.append("RESP_CODE_SENT: route=%s ack=%s timeout=%d ms" % ("flood" if sent["flood"] else "direct", ack.hex(), sent["timeout_ms"]))
-        msg_id = None
         if not any(ack):
             return False, ev + ["no ACK expected by the device (ack 0): nothing to wait for"]
+        t0 = time.time()
+        pushed = c.wait_push(mc.PUSH_SEND_CONFIRMED, wait_s, match=lambda f: _ack_matches(f, ack))
+        if pushed:
+            ev.append("PUSH_CODE_SEND_CONFIRMED: ack matches, trip %d ms (%.1f s after send)" % (mc.parse_confirmed(pushed)["trip_ms"], time.time() - t0))
+        else:
+            ev.append("PUSH_CODE_SEND_CONFIRMED: none matching in %.0f s" % wait_s)
+        ok &= pushed is not None
     else:
         msg_id = "dmack-%d" % int(time.time() % 100000)
         r = c.iface_request("message.send", {"to": key.hex(), "text": text}, rid=msg_id, timeout=15)
@@ -212,19 +220,19 @@ def check_dm_ack(c, to, text, streams, wait_s=90.0, native=False):
         ack = bytes.fromhex(res.get("ack", "00000000"))
         ev.append("message.send: state=%s route=%s ack=%s est_ms=%s hash=%s" % (res.get("state"), res.get("route"), res.get("ack"),
                                                                               res.get("est_ms"), res.get("hash")))
-    t0 = time.time()
-    pushed = c.wait_push(mc.PUSH_SEND_CONFIRMED, wait_s, match=lambda f: _ack_matches(f, ack))
-    if pushed:
-        ev.append("PUSH_CODE_SEND_CONFIRMED: ack matches, trip %d ms (%.1f s after send)" % (mc.parse_confirmed(pushed)["trip_ms"], time.time() - t0))
-    else:
-        ev.append("PUSH_CODE_SEND_CONFIRMED: none matching in %.0f s" % wait_s)
-    ok &= pushed is not None
-    if not native:
-        evs = c.wait_events("message", 5.0, match=lambda e: (e.get("data") or {}).get("message") == msg_id,
+        t0 = time.time()
+        evs = c.wait_events("message", wait_s, match=lambda e: (e.get("data") or {}).get("message") == msg_id,
                             until=lambda g: {(x["data"] or {}).get("state") for x in g} >= {"transmitted", "acked"})
         states = [(e.get("data") or {}).get("state") for e in evs]
-        ev.append("message events: %s" % states)
+        ev.append("message events: %s (%.1f s after send)" % (states, time.time() - t0))
         ok &= "transmitted" in states and "acked" in states
+        end = time.time() + 1.0   # let a push that came with the ACK arrive before looking (pump files it, takes nothing)
+        while time.time() < end:
+            c.pump(0.2)
+        stray = [p for p in c.pushes if p[0] == mc.PUSH_SEND_CONFIRMED and _ack_matches(p, ack)]
+        ev.append("PUSH_CODE_SEND_CONFIRMED for this send: %s" % ("none, as the contract says" if not stray else
+                                                                 "%d (the stock app was told of a send it did not make)" % len(stray)))
+        ok &= not stray
     counts = {}
     for e in c.events:
         counts[e.get("ev")] = counts.get(e.get("ev"), 0) + 1
