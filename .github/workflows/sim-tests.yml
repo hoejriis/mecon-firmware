@@ -7,6 +7,14 @@ name: Simulated boards
 on:
   # Called by the CI workflow (ci.yml), which decides from the changed paths whether this has work (Issue #50).
   workflow_call:
+    inputs:
+      skip:
+        # 'true' when the caller has no work for this run (a push to main that inherits its pull request's full set): the
+        # plan is then none. The caller does not skip this job itself: the forge then leaves the shard matrix, whose plan
+        # never ran, blocked for good, and the gate with it.
+        type: string
+        required: false
+        default: 'false'
   workflow_dispatch:
     inputs:
       pytest_args:
@@ -41,8 +49,10 @@ jobs:
         env:
           PR: ${{ github.event_name == 'pull_request' && !(github.event.pull_request.draft == false && contains(github.event.pull_request.labels.*.name, 'full-ci')) }}
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          SKIP: ${{ inputs.skip }}
         run: |
           p=full
+          if [ "$SKIP" = true ]; then p=none; fi
           if [ "$PR" = true ]; then
             # --no-renames: a file moved out of a FULL path lists its old path too
             # from where the PR left its base (GitHub checks a PR out as its merge commit, Forgejo as its head)

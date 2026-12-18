@@ -8,8 +8,9 @@ name: CI
 # Order: the unit tests run first; the simulator, the target boards and the mutation spot check start only once they
 # pass, so a change that breaks a unit test spends no build or simulator time.
 #
-# A push to main whose tree equals its pull request's head tree runs the unit tests only (sim, boards and floor are
-# skipped and count as passed): that tree was gated in full by the pull request's run (ci/main_inherit.py).
+# A push to main whose tree equals its pull request's head tree runs the unit tests only (floor is skipped; sim and boards
+# are called with skip, plan no work and pass): that tree was gated in full by the pull request's run (ci/main_inherit.py).
+# sim and boards are never skipped here when they have no work: the forge then leaves their matrix jobs blocked for good.
 #
 # Not gating, and still started on their own: the All boards nightly, the weekly mutation run and runs by hand
 # (workflow_dispatch on each called workflow), PR Build Check on main, and the release workflows.
@@ -86,14 +87,24 @@ jobs:
 
   sim:
     needs: [changes, unit]
-    if: needs.changes.outputs.code == 'true' && needs.changes.outputs.inherited != 'true'
+    if: ${{ !cancelled() }}
     uses: ./.github/workflows/sim-tests.yml
+    # Runs whenever the run is not cancelled, and is told to plan no work (its skip input) when it has none: no code change,
+    # an inherited push, or a unit run that did not pass (the gate counts that failure under unit). Skipping this job
+    # instead leaves the called workflow's matrix job, whose plan never ran, blocked on the forge for good, and the gate with it.
+    with:
+      skip: ${{ (needs.changes.outputs.code != 'true' || needs.changes.outputs.inherited == 'true' || needs.unit.result != 'success') && 'true' || 'false' }}
     secrets: inherit
 
   boards:
     needs: [changes, unit]
-    if: needs.changes.outputs.code == 'true' && needs.changes.outputs.inherited != 'true'
+    if: ${{ !cancelled() }}
     uses: ./.github/workflows/target-boards.yml
+    # Runs whenever the run is not cancelled, and is told to plan no work (its skip input) when it has none: no code change,
+    # an inherited push, or a unit run that did not pass (the gate counts that failure under unit). Skipping this job
+    # instead leaves the called workflow's matrix job, whose plan never ran, blocked on the forge for good, and the gate with it.
+    with:
+      skip: ${{ (needs.changes.outputs.code != 'true' || needs.changes.outputs.inherited == 'true' || needs.unit.result != 'success') && 'true' || 'false' }}
     secrets: inherit
 
   mutation:
