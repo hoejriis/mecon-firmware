@@ -53,7 +53,7 @@ jobs:
         run: |
           p=full
           if [ "$SKIP" = true ]; then p=none; fi
-          if [ "$PR" = true ]; then
+          if [ "$PR" = true ] && [ "$SKIP" != true ]; then
             # --no-renames: a file moved out of a FULL path lists its old path too
             # from where the PR left its base (GitHub checks a PR out as its merge commit, Forgejo as its head)
             if BASE=$(git merge-base "$BASE_SHA" HEAD); then git diff --name-only --no-renames "$BASE" HEAD > changed.txt; p=$(python3 ci/sim_plan.py changed.txt); fi
