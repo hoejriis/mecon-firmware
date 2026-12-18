@@ -255,6 +255,20 @@ def test_the_busy_retry_is_bounded():
     assert 2 <= len(fake.rf_requests) < 10 ** 4
 
 
+def test_rf_busy_from_an_earlier_send_still_going_out_is_retried():
+    fake, m = opened()
+    orig, left = fake.iface, [3]
+
+    def sending(env):
+        if env["op"] == "rf.request" and left[0]:
+            left[0] -= 1
+            fake.emit({"v": 1, "id": env["id"], "status": "busy", "error": "rf-busy"})
+        else:
+            orig(env)
+    fake.iface = sending
+    assert m.send(TARGET, lm.sign(TARGET, "config.get", {"keys": ["name"]}, 1)).status == "ok" and left[0] == 0
+
+
 def test_only_duty_busy_is_retried():
     fake, m = opened()
     orig = fake.iface

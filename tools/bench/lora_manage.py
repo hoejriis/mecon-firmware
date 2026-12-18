@@ -95,6 +95,9 @@ class Outcome:
         return self.reply.get("error") if self.reply else None
 
 
+RETRIED_BUSY = ("duty", "rf-busy")   # waits that end by themselves; queue-full and the rest are answers
+
+
 def fresh_ids(link):
     """Start a link's request ids past every earlier run's. A device keeps an id it has not finished with (an open
     rf.request), and a new process counting from 1 again gets "id-in-use" back for it."""
@@ -155,8 +158,9 @@ class LoraManager:
 
     # -- sending
     def rf_request(self, to, text, slot=None, xid=None):
-        """rf.request, tried again while the duty window cannot take the message (busy, error duty), up to busy_timeout.
-        Any other answer, or the last busy one, is returned as it is."""
+        """rf.request, tried again while the duty window cannot take the message (busy, error duty) or this Companion is
+        still sending an earlier message (busy, error rf-busy), up to busy_timeout. Any other answer, or the last busy
+        one, is returned as it is."""
         self.check_radio()
         args = {"to": to, "message": text}
         if slot is not None:
@@ -166,7 +170,7 @@ class LoraManager:
         end = time.time() + self.busy_timeout
         while True:
             r = self.c.iface_request("rf.request", args)
-            if r.get("status") != "busy" or r.get("error") != "duty" or time.time() > end:
+            if r.get("status") != "busy" or r.get("error") not in RETRIED_BUSY or time.time() > end:
                 return r
             time.sleep(self.poll_s)
 
