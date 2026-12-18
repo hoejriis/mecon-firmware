@@ -44,6 +44,9 @@ public:
   // initialised on the first browse and stays initialised.
   virtual void browseBegin() = 0;
   virtual int browsePoll(MqttResponder* out, int max) = 0;
+  // Of the browse that just reported: mDNS results the platform returned (both service types, before any filtering) and
+  // those dropped for having no IPv4 address. Platforms that do not count report zeros.
+  virtual void browseRaw(uint16_t& raw, uint16_t& noaddr) const { raw = 0; noaddr = 0; }
   // Open the transport to args.addr:args.port, blocking for at most about args.timeout_ms. With `tls`, the broker is
   // authenticated by the anchor as described at MqttOpenArgs; Pin is the answer when the certificate does not satisfy it.
   virtual MqttOpen open(const MqttOpenArgs& args) = 0;

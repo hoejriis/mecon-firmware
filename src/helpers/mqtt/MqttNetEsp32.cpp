@@ -161,6 +161,7 @@ class Esp32Net : public MqttNet {
   uint8_t _phase = 0;                 // 0: _secure-mqtt._tcp, 1: _mqtt._tcp
   MqttResponder _res[8];
   int _n = 0;
+  uint16_t _raw = 0, _noaddr = 0;     // this browse, both phases: results returned, and those with no IPv4 address
 
   void startQuery() {
     _q = mdns_query_async_new(NULL, _phase == 0 ? "_secure-mqtt" : "_mqtt", "_tcp", MDNS_TYPE_PTR, 2500, 8, NULL);
@@ -184,6 +185,8 @@ public:
     if (_q) { mdns_query_async_delete(_q); _q = nullptr; }   // a browse the controller abandoned
     _phase = 0;
     _n = 0;
+    _raw = 0;
+    _noaddr = 0;
     if (_mdns_up) startQuery();
   }
 
@@ -196,7 +199,9 @@ public:
 #else
     if (!mdns_query_async_get_results(_q, 0, &r)) return -1;   // still running
 #endif
-    for (mdns_result_t* it = r; it && _n < 8; it = it->next) {
+    for (mdns_result_t* it = r; it; it = it->next) {
+      _raw++;
+      if (_n >= 8) continue;   // no room: still counted in raw
       uint32_t addr = 0;
       for (mdns_ip_addr_t* a = it->addr; a; a = a->next) {
         if (a->addr.type == ESP_IPADDR_TYPE_V4) {
@@ -205,7 +210,7 @@ public:
           break;
         }
       }
-      if (!addr) continue;
+      if (!addr) { _noaddr++; continue; }
       MqttResponder& m = _res[_n++];
       m.addr = addr;
       m.port = it->port;
@@ -230,6 +235,8 @@ public:
     for (int k = 0; k < n; k++) out[k] = _res[k];
     return n;
   }
+
+  void browseRaw(uint16_t& raw, uint16_t& noaddr) const override { raw = _raw; noaddr = _noaddr; }
 
   // The TLS input record buffer: the configured content length plus the 512 B record overhead (docs/PLATFORM.md).
   static uint32_t tlsInputBufferBytes() {
