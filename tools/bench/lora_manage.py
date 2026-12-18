@@ -257,6 +257,7 @@ class Check:
         self.ti, self.mgr_slot, self.target_slot = target_i, mgr_slot, target_slot
         self.channel_slot = channel_slot if channel_slot is not None else (mgr_slot if target_i is not None else None)
         self.results = []
+        self.reset_done = False
 
     def step(self, name, ok, detail=""):
         self.results.append(bool(ok))
@@ -276,8 +277,20 @@ class Check:
         return (((o.reply or {}).get("result") or {}).get("values") or {}).get("name")
 
     def run(self):
+        if self.ti is not None:
+            # A run cut short (a time limit, a lost port) leaves the target provisioned, and it then refuses the unsigned
+            # channel.put of the next run's setup. Start from no Deployment; the answer is only reported.
+            r = self.usb_signed("deployment.reset", {})
+            self.say("start: signed deployment.reset over USB answered %s" % r.get("status"))
+        try:
+            return self.steps()
+        finally:
+            if self.ti is not None and not self.reset_done:
+                self.reset_step()
+                self.say("%d of %d" % (sum(self.results), len(self.results)))
+
+    def steps(self):
         if self.ti is not None and not self.setup():
-            self.say("%d of %d" % (sum(self.results), len(self.results)))
             return False
         tag = "lm%d" % (int(time.time()) % 100000)
         w, o = self.req("config.apply", {"set": {"name": tag + "a"}})
@@ -352,6 +365,7 @@ class Check:
 
     def reset_step(self):
         # deployment.reset is not offered over LoRa (LORA_MANAGEMENT section 2): it goes over USB on the target.
+        self.reset_done = True
         if self.ti is None:
             self.say("SKIP deployment.reset (not offered over LoRa; needs --target-port)")
             return

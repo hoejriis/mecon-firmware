@@ -422,6 +422,8 @@ class ConsoleTarget:
             self.seen.append(("signed", body["op"]))
             ok = body["op"] == "deployment.reset" and self.reset_ok
             self.reset_signed = self.reset_signed or ok
+            if ok:
+                self.enrolled = False
             self.reply(body["id"], "ok" if ok else "failed")
             return
         op = env["op"]
@@ -431,6 +433,8 @@ class ConsoleTarget:
                 self.hello_after -= 1
                 return
             self.reply(env["id"], "ok", {"node_key": TARGET_KEY})
+        elif op in ("channel.put", "mgmt.channel.bind") and self.enrolled:
+            self.reply(env["id"], "refused")   # an enrolled device refuses an unsigned write
         elif op == "channel.put":
             self.slot = env["args"]["slot"]
             self.reply(env["id"], "ok" if self.slot == 0 else "invalid")
@@ -464,8 +468,8 @@ def test_the_check_drives_a_console_target_through_setup_apply_and_reset():
     assert ok, lines
     assert lines[-1] == "14 of 14", lines
     assert [x for x in tgt.seen if x[0] in ("channel.put", "mgmt.channel.bind", "deployment.provision")][0][0] == "channel.put"
-    assert tgt.slot == 0 and tgt.bound and tgt.enrolled
-    assert tgt.reset_signed and tgt.seen[-1] == ("signed", "deployment.reset")
+    assert tgt.slot == 0 and tgt.bound and any(x[0] == "deployment.provision" for x in tgt.seen)
+    assert tgt.reset_signed and tgt.seen[-1] == ("signed", "deployment.reset") and not tgt.enrolled
     assert fake.ops.count("config.apply") == 2, "one point to point, one on the channel"
     assert any(r.get("slot") == 1 for r in fake.rf_requests)
 
@@ -485,6 +489,25 @@ def test_a_failed_console_reset_is_a_failed_step():
     tgt.reset_ok = False
     c, ok, lines, fake = console_check(tgt)
     assert not ok and any(l.startswith("FAIL signed deployment.reset over USB") for l in lines) and lines[-1] == "13 of 14"
+
+
+def test_a_target_left_provisioned_by_a_cut_run_is_reset_first_and_the_check_passes():
+    tgt = ConsoleTarget()
+    tgt.enrolled = True   # the last run was killed before its reset
+    c, ok, lines, fake = console_check(tgt)
+    assert ok, lines
+    assert lines[0] == "start: signed deployment.reset over USB answered ok"
+    assert tgt.seen[0] == ("signed", "deployment.reset") and lines[-1] == "14 of 14"
+
+
+def test_a_run_that_stops_in_setup_still_resets_the_target():
+    tgt = ConsoleTarget()
+    tgt.enrolled, tgt.reset_ok = True, False   # the start reset fails, so setup is refused
+    c, ok, lines, fake = console_check(tgt)
+    assert not ok
+    assert any(l.startswith("FAIL a run-time channel") for l in lines)
+    assert tgt.seen[-1] == ("signed", "deployment.reset") and any(l.startswith("FAIL signed deployment.reset") for l in lines)
+    assert lines[-1] == "1 of 3", lines   # provisioning still ran; the channel and the reset failed
 
 
 def test_a_server_role_target_in_a_slot_other_than_zero_is_refused_before_anything_is_put():
