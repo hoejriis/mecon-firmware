@@ -6,6 +6,7 @@ import pytest
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
 
 from sim import harness  # noqa: E402
+import loadinfo  # noqa: E402
 from sim.ether import Ether  # noqa: E402
 
 
@@ -65,6 +66,7 @@ def pytest_configure(config):
 def pytest_runtest_makereport(item, call):
     outcome = yield
     rep = outcome.get_result()
+    loadinfo.annotate(rep)   # a failed test's report names the host's load (Issue #28)
     if rep.when == "call":
         item.sim_call_failed = rep.failed
 
