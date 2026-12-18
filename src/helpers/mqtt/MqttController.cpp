@@ -456,6 +456,7 @@ void MqttController::loop() {
     if (n >= 0) {
       for (int k = 0; k < n; k++) _core.browseObserve(found[k].addr, found[k].port, found[k].secure, found[k].site);
       _core.browseDone(now);
+      _net->browseRaw(_browse_raw, _browse_noaddr);   // the same browse as the core's counts
     }
   }
 
@@ -537,5 +538,18 @@ void MqttController::formatStatus(char* out, size_t cap) {
     snprintf(out, cap, "> connecting profile=%u", (unsigned)cur);
   } else {
     snprintf(out, cap, "> %s%s", MqttCore::stateName(st), _core.browsing() ? " browsing" : "");
+  }
+  const MqttCore::BrowseCounts& b = _core.lastBrowse();
+  if (b.valid) {
+    size_t len = strlen(out);
+    if (len < cap) snprintf(out + len, cap - len, " browse=%lus found=%u cand=%u",
+                            (unsigned long)((now - b.done_at) / 1000), (unsigned)b.found, (unsigned)b.cand);
+    len = strlen(out);   // the reply buffer is 150 bytes: `full` only when a responder found no candidate slot
+    if (b.full && len < cap) snprintf(out + len, cap - len, " full=%u", (unsigned)b.full);
+    len = strlen(out);
+    if (len < cap) snprintf(out + len, cap - len, " site=%u addr=%u plain=%u", (unsigned)b.site, (unsigned)b.addr,
+                            (unsigned)b.plain);
+    len = strlen(out);
+    if (len < cap) snprintf(out + len, cap - len, " raw=%u noaddr=%u", (unsigned)_browse_raw, (unsigned)_browse_noaddr);
   }
 }
