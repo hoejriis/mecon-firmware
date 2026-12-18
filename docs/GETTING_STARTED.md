@@ -2,7 +2,7 @@
 
 From choosing a board to one useful result. This page is for operators. Contributor checks, such as the simulator and unit tests, are in [contributing](../CONTRIBUTING.md#build-and-test), and you do not need them to use the firmware.
 
-> **Availability.** Releases are signed, with images attached (v0.4.10 was the first not marked pre-release) ([releases page](https://github.com/hoejriis/mecon-firmware/releases); [availability](AVAILABILITY.md) gives the as-of date). Section 3 installs from a release's own files, section 4 builds from source. Both are described only as far as they have been run: each step says where it has not. Some features on these pages have run on few boards: see [availability](AVAILABILITY.md).
+> **Availability.** Releases are signed, with images attached (v0.4.10 was the first not marked pre-release) ([releases page](https://git.deimos.dk/hoejriis/mecon-firmware/releases); [availability](AVAILABILITY.md) gives the as-of date). Section 3 installs from a release's own files, section 4 builds from source. Both are described only as far as they have been run: each step says where it has not. Some features on these pages have run on few boards: see [availability](AVAILABILITY.md).
 
 ## 1. Choose a board and role
 
@@ -32,7 +32,7 @@ These are results from particular runs, not a guarantee for your device. If you 
 
 ## 3. Install from a signed release
 
-This is the shortest path to a device, and the one this project releases. Download the files for your board and role from the [releases page](https://github.com/hoejriis/mecon-firmware/releases). A release lists 14 variants (since v0.3.0). Each file is named `<variant>-v1.19.0-mecon.<tag>.<ending>`. What each ending is:
+This is the shortest path to a device, and the one this project releases. Download the files for your board and role from the [releases page](https://git.deimos.dk/hoejriis/mecon-firmware/releases). A release lists 14 variants (since v0.3.0). Each file is named `<variant>-v1.19.0-mecon.<tag>.<ending>`. What each ending is:
 
 | Ending | Board | What it is | Use |
 |---|---|---|---|
@@ -134,7 +134,7 @@ python3 tools/bench/serial_cli.py --port <port> iface '{"v":1,"id":"r-1","op":"s
 
 Add `--dtr` on the nRF52 boards. To reach the device over the network, [connect it to Wi-Fi and MQTT](CONNECTING.md) (Companion, Repeater and Room server on the Heltec boards). To see what else it reports, read [monitor a device](MONITORING.md).
 
-**With a manager.** Managed workflows need an application that implements the [public contracts](contract/README.md). [MeshContinuum](https://github.com/hoejriis/MeshContinuum) is one, and its Reader needs its Backend, which is not published ([availability](AVAILABILITY.md#what-only-a-manager-brings)). Enrol the device once, over the USB cable, as that manager describes, then check one result from the manager:
+**With a manager.** Managed workflows need an application that implements the [public contracts](contract/README.md). [MeshContinuum](https://git.deimos.dk/hoejriis/MeshContinuum) is one, and its Reader needs its Backend, which is not published ([availability](AVAILABILITY.md#what-only-a-manager-brings)). Enrol the device once, over the USB cable, as that manager describes, then check one result from the manager:
 
 1. `hello` reports the `device_id` and node key you recorded.
 2. A read such as `status.get`, or a stream such as `health`, arrives with the device's signature.

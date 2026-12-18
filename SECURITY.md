@@ -1,15 +1,15 @@
 # Security reporting
 
-Supported releases and the boards and roles each supports are listed in its [release notes](https://github.com/hoejriis/mecon-firmware/releases).
+Supported releases and the boards and roles each supports are listed in its [release notes](https://git.deimos.dk/hoejriis/mecon-firmware/releases).
 
 Do not publish suspected vulnerabilities, exploit details, private keys, tokens, passwords or private message contents in public issues.
 
-Report privately through this repository's **Security → Advisories → Report a vulnerability**. If you cannot use it, open a public issue asking only for a private security contact, without any vulnerability details.
+There is no private security-reporting channel yet. Until one exists, do not report vulnerability details anywhere public.
 
-A private report should identify the affected build, component or board/role, reproduction conditions and likely impact. A roadmap or contract is not evidence of a completed security review.
+When a channel exists, a report should identify the affected build, component or board/role, reproduction conditions and likely impact. A roadmap or contract is not evidence of a completed security review.
 
 ## Published advisories
 
-[Published security advisories](https://github.com/hoejriis/mecon-firmware/security/advisories) list the vulnerabilities found in this firmware, with their severity, the versions affected and the release that carries each fix.
+No security advisories are published yet. When there are some, they will list the vulnerabilities found in this firmware, with their severity, the versions affected and the release that carries each fix.
 
 See [security postures](docs/STANDALONE_POSTURES.md), the [security model](docs/SECURITY_MODEL.md) and [management authority](docs/contract/AUTHORITY.md) for the device's security boundaries.
