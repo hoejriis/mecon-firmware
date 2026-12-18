@@ -19,10 +19,13 @@ env:
 
 jobs:
   plan:
-    # Which envs build (#30: the runners are shared and limited). Every env on main, on a tag, by hand, on a ready pull request
-    # labelled full-ci, and on any pull request that changes what every build shares (platformio.ini, boards/, ci/, this
-    # workflow). Any other pull request builds the PR set below, plus every env defined in a variants directory it changes.
-    # The rest are built when the change reaches main.
+    # Which envs build (#30: the runners are shared and limited; #56), decided by ci/board_plan.py. A pull request that changes
+    # no firmware input (src/, include/, lib/, examples/, variants/, boards/, arch/, bin/, platformio.ini, a script named on an
+    # extra_scripts line, the build-input files under ci/, this workflow) builds nothing. One that changes only files inside
+    # variants/<dir>/ builds that directory's envs. One that changes any other firmware input builds the PR set below, plus
+    # the envs of every variants directory it changes. Every env builds on main, on a tag, by hand, on a ready pull request
+    # labelled full-ci, and on any pull request that changes what every build shares (platformio.ini, boards/, the build-input
+    # files under ci/, ci/board_plan.py, this workflow). The rest are built when the change reaches main.
     # a short job: the short lane (one slot, 15 min at most) keeps it from queueing behind multi-hour builds (Issue #48)
     runs-on: ${{ github.server_url == 'https://github.com' && 'ubuntu-latest' || 'short' }}
     timeout-minutes: 15
@@ -43,43 +46,11 @@ jobs:
             if BASE=$(git merge-base "${{ github.event.pull_request.base.sha }}" HEAD); then git diff --name-only --no-renames "$BASE" HEAD > changed.txt
             else echo platformio.ini > changed.txt; fi
           fi
-          python3 - <<'PY'
-          import glob, json, os, re
-          ALL = [
-              "Heltec_v3_companion_radio_usb", "Heltec_v3_companion_radio_ble", "Heltec_v3_companion_radio_wifi",
-              "Heltec_v3_companion_radio_standalone", "Heltec_v3_repeater", "Heltec_v3_room_server",
-              "heltec_v4_companion_radio_usb", "heltec_v4_companion_radio_ble", "heltec_v4_companion_radio_wifi",
-              "heltec_v4_companion_radio_standalone", "heltec_v4_repeater", "heltec_v4_room_server",
-              "t1000e_companion_radio_usb", "t1000e_companion_radio_ble", "t1000e_repeater", "t1000e_room_server",
-              "WioTrackerL1_companion_radio_usb", "WioTrackerL1_companion_radio_ble", "WioTrackerL1_repeater",
-              "WioTrackerL1_room_server",
-              "WioTrackerL1_loader",                          # the nRF52 apply loader: no framework, 20 KB at most
-              "LilyGo_TLora_V2_1_1_6_companion_radio_ble",    # NimBLE, this board's default stack
-              # wio-e5-mini_companion_radio_usb is parked: with MeshCore 1.19.0 its image is larger than the STM32WLE5's
-              # 224 KB app area, and it has no release build until the builds each board gets are decided
-              # (ci/known-upstream-failures.txt).
-          ]
-          # A pull request's set: the stack gate's eight nRF52 envs (the gate guards every source change), the loader, and
-          # the ESP32 boards' released Companion and Repeater (ci/release-variants.json).
-          PR = json.loads(os.environ["STACK_ENVS"]) + ["WioTrackerL1_loader",
-              "Heltec_v3_companion_radio_standalone", "Heltec_v3_repeater",
-              "heltec_v4_companion_radio_standalone", "heltec_v4_repeater"]
-          changed = [l.strip() for l in open("changed.txt") if l.strip()]
-          shared = ("platformio.ini", "boards/", "ci/", ".github/workflows/target-boards.yml")
-          full = os.environ["FULL"] == "true" or any(c == s or (s.endswith("/") and c.startswith(s)) for c in changed for s in shared)
-          envs = set(ALL) if full else set(PR)
-          if not full:
-              for d in sorted({c.split("/")[1] for c in changed if c.startswith("variants/") and c.count("/") >= 2}):
-                  for ini in glob.glob("variants/%s/platformio.ini" % d):
-                      envs |= set(re.findall(r"^\[env:([^\]]+)\]", open(ini).read(), re.M)) & set(ALL)
-          out = [e for e in ALL if e in envs]
-          print("%s: %d of %d envs" % ("full" if full else "pull request", len(out), len(ALL)))
-          with open(os.environ["GITHUB_OUTPUT"], "a") as f:
-              f.write("envs=%s\nfull=%s\n" % (json.dumps(out), "true" if full else "false"))
-          PY
+          python3 ci/board_plan.py
 
   build:
     needs: plan
+    if: needs.plan.outputs.envs != '[]'
     # The worst-case static stack depth of the nRF52 builds that run the device interface (#158). The Adafruit core runs
     # loop() on a fixed 4 KB stack; a first deployment.provision overflowed it on hardware. Interface requests now run on an
     # 8 KB worker (src/helpers/NrfWorker.h), and so does the handling of every received packet (#162: a remote CLI `set`
@@ -230,6 +201,7 @@ jobs:
 
   memory:
     needs: [plan, build]
+    if: needs.plan.outputs.envs != '[]'
     runs-on: ${{ github.server_url == 'https://github.com' && 'ubuntu-latest' || 'short' }}
     permissions:
       contents: read

@@ -24,7 +24,58 @@ fi
 if [ "$ONLY" = "--list" ]; then cat sim/mutants/*.sh | grep -o "^mutate [a-z0-9_]*" | cut -d" " -f2; exit 0; fi
 
 # --files only lists: the topic files that rebuild after their own mutants (on a full run) must not build here.
-build() { [ "$FILES" = 1 ] && return 0; BUILD_OK=1; sim/build.sh > .sim-logs/mut_build.log 2>&1; grep -q "^exit=0" .sim-logs/mut_build.log || { BUILD_OK=0; echo "BUILD FAILED"; tail -8 .sim-logs/mut_build.log; }; }
+# build [env...]: those sim envs (default: all). A program a partial build left missing comes back from the clean stash.
+build() {
+  [ "$FILES" = 1 ] && return 0; BUILD_OK=1
+  sim/build.sh "$@" > .sim-logs/mut_build.log 2>&1
+  grep -q "^exit=0" .sim-logs/mut_build.log || { BUILD_OK=0; echo "BUILD FAILED"; tail -8 .sim-logs/mut_build.log; }
+  unstash_missing
+}
+
+# Issue #46: a mutant rebuilds only the sim envs that compile the file it breaks, and the clean programs come back from a
+# stash instead of a second build. The stash is the programs of a clean build of HEAD (the tree is refused when dirty).
+ALL_ENVS=$(sim/build.sh --envs)
+STASH=.sim-logs/clean-programs
+stash_ok() {
+  [ "$(cat "$STASH/HEAD" 2>/dev/null)" = "$(git rev-parse HEAD)" ] || return 1
+  for e in $ALL_ENVS; do [ -f "$STASH/$e/program" ] || return 1; done
+}
+STASH_STATE=""   # this run's stash: "" not yet looked at, ready, or failed (one clean build is tried, not one per mutant)
+make_stash() {
+  [ "$STASH_STATE" = ready ] && return 0
+  [ "$STASH_STATE" = failed ] && return 1
+  if stash_ok; then
+    # a run killed mid-mutant can have left a mutant's program in .pio/build: start every env from the stash
+    # shellcheck disable=SC2086
+    unstash $ALL_ENVS; STASH_STATE=ready; return 0
+  fi
+  echo "clean build of every sim env for the stash"
+  rm -rf "$STASH"; build
+  if [ "$BUILD_OK" = 1 ]; then
+    for e in $ALL_ENVS; do mkdir -p "$STASH/$e" && cp -p ".pio/build/$e/program" "$STASH/$e/program" || { STASH_STATE=failed; return 1; }; done
+    git rev-parse HEAD > "$STASH/HEAD"; STASH_STATE=ready; return 0
+  fi
+  STASH_STATE=failed; return 1
+}
+# put back the clean program of each env given (default: those missing); the objects stay, and the next build of that
+# env recompiles the restored file, whose time changed
+unstash() { for e in "$@"; do [ -f "$STASH/$e/program" ] && mkdir -p ".pio/build/$e" && cp -p "$STASH/$e/program" ".pio/build/$e/program"; done; return 0; }
+unstash_missing() { for e in $ALL_ENVS; do [ -f ".pio/build/$e/program" ] || unstash "$e"; done; }
+# the sim envs a mutated file goes into: a C or C++ file, the envs whose build has its object (PlatformIO names it
+# <dir>/<stem>.o; none found: all); a Python tool, harness or CI script, or a doc, none; anything else (a header, an
+# included .inc, a platformio.ini, a build script such as bin/mecon_version.py), all
+envs_for() {
+  case "$1" in
+    tools/*.py|sim/*.py|ci/*.py|docs/*.md) return 0 ;;
+    *.c|*.cc|*.cpp)
+      base=$(basename "$1"); obj="$(basename "$(dirname "$1")")/${base%.*}.o"; found=""
+      for e in $ALL_ENVS; do
+        find ".pio/build/$e" -path "*/$obj" 2>/dev/null | grep -q . && found="$found $e"
+      done
+      echo "${found:-$ALL_ENVS}" ;;
+    *) echo "$ALL_ENVS" ;;
+  esac
+}
 
 # A download that fails after tools/pio_fetch.py had the packages in place (#258): say so rather than blame the mutant.
 is_outage() { grep -Eq "HTTPClientError|ConnectionError|ConnectTimeout|ReadTimeout|Max retries exceeded|Connection reset|unrecognized status code '5[0-9][0-9]'" "$1"; }
@@ -56,6 +107,12 @@ PY
     esac
     return 0
   fi
+  # the stash comes from the clean tree, before the mutant is written
+  if ! make_stash; then echo "ERROR: $name: the clean build for the stash failed (not the mutant)"; SURVIVED=1; return 0; fi
+  # interrupted while the mutant is in the tree: put the source and every program back before exiting
+  ENVS=""
+  # shellcheck disable=SC2086
+  trap 'git show "HEAD:$file" > "$file"; unstash $ALL_ENVS; exit 130' INT TERM HUP
   python3 - "$file" "$old" "$new" <<'PY'
 import sys
 p, old, new = sys.argv[1:4]
@@ -63,14 +120,20 @@ s = open(p).read()
 assert old in s, "mutation target not found: " + old
 open(p, "w").write(s.replace(old, new, 1))
 PY
-  if [ $? -ne 0 ]; then echo "TARGET MISSING: $name (the code it mutates has changed; update the mutant)"; SURVIVED=1; return 0; fi
-  build
+  if [ $? -ne 0 ]; then echo "TARGET MISSING: $name (the code it mutates has changed; update the mutant)"; SURVIVED=1; trap - INT TERM HUP; return 0; fi
+  ENVS=$(envs_for "$file")
+  echo "MUTANT $name builds: ${ENVS:-no sim env}"
+  if [ -n "$ENVS" ]; then
+    # shellcheck disable=SC2086
+    build $ENVS
+  else BUILD_OK=1; fi
   if [ "$BUILD_OK" = 0 ]; then
     # a mutant that does not compile proves nothing, and the tests would run the previous binaries: an error
     if is_outage .sim-logs/mut_build.log; then echo "INFRASTRUCTURE: $name: a PlatformIO download failed in the build; no verdict on the mutant"
     else echo "ERROR: $name does not build (fix the mutant)"; fi
     SURVIVED=1
-    git show "HEAD:$file" > "$file"; return 0
+    # shellcheck disable=SC2086
+    git show "HEAD:$file" > "$file"; unstash $ENVS; trap - INT TERM HUP; return 0
   fi
   case "$target" in
     unit:test_kiss_modem) sim/run.sh pio test -e native_kiss_modem -f test_kiss_modem > ".sim-logs/mut_$name.log" 2>&1 ;;   # its own env
@@ -97,6 +160,10 @@ PY
   # restore from HEAD by content: `git checkout` does nothing for a same-size edit made within the index timestamp's second
   # (git calls the file unmodified), which left a protocol-level mutant in the tree on 2026-10-17
   git show "HEAD:$file" > "$file"
+  # and the clean programs of the envs the mutant built, so the next test does not run the mutant's binary
+  # shellcheck disable=SC2086
+  unstash $ENVS
+  trap - INT TERM HUP
 }
 
 # The mutants live in sim/mutants/*.sh, one file per topic. They are sourced in file-name order into this shell, so a
@@ -120,8 +187,9 @@ if [ "$DRY" = 1 ]; then
 fi
 echo "RESTORED; final clean run:"
 if [ -z "$ONLY" ] && [ "$DRY" = 0 ]; then build; sim/run.sh python3 -m pytest sim/tests -q -p no:cacheprovider 2>&1 | tail -3; fi
-# One mutant: no suite, but the restored source is built, or the next test runs the mutant's binary and fails for nothing
-if [ -n "$ONLY" ] && [ "$DRY" = 0 ]; then build; [ "$BUILD_OK" = 1 ] && echo "rebuilt from the restored source"; fi
+# One mutant: no suite. The clean programs came back from the stash (#46), so the next test does not run the mutant's
+# binary; the objects the mutant built are recompiled by the next build of those envs.
+if [ -n "$ONLY" ] && [ "$DRY" = 0 ] && [ "$MATCHED" = 1 ]; then echo "clean programs restored from the stash"; fi
 if [ -n "$ONLY" ] && [ "$DRY" = 0 ] && [ "$MATCHED" = 0 ]; then
   echo "NOT RUN: mutant '$ONLY' was listed but never reached (is it after the end of the list?)"; SURVIVED=1
 fi
