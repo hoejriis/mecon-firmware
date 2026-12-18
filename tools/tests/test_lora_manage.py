@@ -501,3 +501,20 @@ def test_the_console_hello_wait_retries_until_the_console_answers():
     client = mecon_iface.ConsoleClient(tgt.write, tgt.read_line)
     assert lm.wait_console(client, wait_s=30.0, ask_s=0.1) and sum(1 for x in tgt.seen if x[0] == "hello") == 3
     assert not lm.wait_console(mecon_iface.ConsoleClient(ConsoleTarget(hello_after=10 ** 6).write, lambda t: None), wait_s=0.3, ask_s=0.1)
+
+
+def test_the_busy_timeout_flag_reaches_the_manager(monkeypatch):
+    seen = {}
+
+    class Stop(Exception):
+        pass
+
+    class Spy(lm.LoraManager):
+        def __init__(self, comp, **kw):
+            seen.update(kw)
+            raise Stop()
+    monkeypatch.setattr(lm, "LoraManager", Spy)
+    with pytest.raises(Stop):
+        lm.main(["--port", "x", "--target", TARGET, "--busy-timeout", "1800", "check"],
+                opener=lambda port, dtr: (object(), lambda: None))
+    assert seen["busy_timeout"] == 1800.0

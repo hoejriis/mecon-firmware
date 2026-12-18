@@ -453,6 +453,8 @@ def main(argv=None, opener=open_companion, console_opener=open_console):
     ap.add_argument("--signed-json")
     ap.add_argument("--unsigned-json")
     ap.add_argument("--timeout", type=float, default=45.0)
+    ap.add_argument("--busy-timeout", type=float, default=300.0,
+                    help="seconds to keep asking while the duty window is full (a spent hourly window takes up to 3600)")
     ap.add_argument("--show-result", action="store_true", help="include the result, with secret-named fields masked")
     ap.add_argument("--target-port")
     ap.add_argument("--target-dtr", action="store_true")
@@ -468,7 +470,7 @@ def main(argv=None, opener=open_companion, console_opener=open_console):
         sys.exit("give exactly one of --signed-json, --unsigned-json (or the check command)")
     comp, close = opener(a.port, a.dtr)
     try:
-        mgr = LoraManager(comp)
+        mgr = LoraManager(comp, busy_timeout=a.busy_timeout)
         try:
             mgr.open()
         except radio_guard.RadioGuardError as e:
