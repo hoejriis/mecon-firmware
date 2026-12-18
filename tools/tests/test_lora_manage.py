@@ -407,8 +407,9 @@ def test_a_repeat_that_runs_again_is_a_failed_step():
 class ConsoleTarget:
     """Lines in, lines out: the `mecon> ` console of a server role, enough for the check's USB steps."""
 
-    def __init__(self, hello_after=0):
+    def __init__(self, hello_after=0, device=None):
         self.lines, self.seen, self.hello_after = [], [], hello_after
+        self.device = device   # the Fake whose target state (its name) this console reads
         self.enrolled, self.slot, self.bound, self.reset_signed = False, None, False, False
         self.reset_ok = True
 
@@ -441,6 +442,8 @@ class ConsoleTarget:
         elif op == "mgmt.channel.bind":
             self.bound = env["args"]["slot"] == 0
             self.reply(env["id"], "ok" if self.bound else "invalid")
+        elif op == "config.get" and self.device is not None:
+            self.reply(env["id"], "ok", {"values": {"name": self.device.name}})
         elif op == "deployment.provision":
             self.enrolled = True
             self.reply(env["id"], "ok")
@@ -456,6 +459,7 @@ class ConsoleTarget:
 
 def console_check(tgt, **kw):
     fake, m = opened(Fake(target_key=TARGET_KEY))
+    tgt.device = fake
     link = lm.ConsoleLink(mecon_iface.ConsoleClient(tgt.write, tgt.read_line))
     lines = []
     c = lm.Check(m, TARGET_KEY, say=lines.append, job0=10, timeout=1.0, target_i=link, target_slot=0, **kw)
@@ -513,6 +517,7 @@ def test_a_run_that_stops_in_setup_still_resets_the_target():
 def test_a_server_role_target_in_a_slot_other_than_zero_is_refused_before_anything_is_put():
     tgt = ConsoleTarget()
     fake, m = opened(Fake(target_key=TARGET_KEY))
+    tgt.device = fake
     link = lm.ConsoleLink(mecon_iface.ConsoleClient(tgt.write, tgt.read_line))
     lines = []
     ok = lm.Check(m, TARGET_KEY, say=lines.append, job0=10, timeout=1.0, target_i=link, target_slot=1).run()
@@ -541,3 +546,21 @@ def test_the_busy_timeout_flag_reaches_the_manager(monkeypatch):
         lm.main(["--port", "x", "--target", TARGET, "--busy-timeout", "1800", "check"],
                 opener=lambda port, dtr: (object(), lambda: None))
     assert seen["busy_timeout"] == 1800.0
+
+
+def test_with_a_target_on_usb_the_read_backs_spend_no_airtime():
+    tgt = ConsoleTarget()
+    c, ok, lines, fake = console_check(tgt)
+    assert ok, lines
+    assert "config.get" not in fake.ops, fake.ops   # every read-back went over the target's USB console
+    assert sum(1 for x in tgt.seen if x[0] == "config.get") == 3
+
+
+def test_a_read_back_that_is_refused_says_so_instead_of_reporting_a_failed_change():
+    tgt = ConsoleTarget()
+    fake, m = opened(Fake(target_key=TARGET_KEY))
+    link = lm.ConsoleLink(mecon_iface.ConsoleClient(tgt.write, tgt.read_line))
+    lines = []
+    c = lm.Check(m, TARGET_KEY, say=lines.append, job0=10, timeout=1.0, target_i=link, target_slot=0)
+    assert not c.readback("probe", "x")
+    assert lines[-1] == "FAIL probe (read usb unknown-op, name none)", lines

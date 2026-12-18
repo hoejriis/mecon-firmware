@@ -273,8 +273,21 @@ class Check:
         return w, self.m.send(self.t, w, slot=slot, timeout=self.timeout, **kw)
 
     def name(self, slot=None):
+        return self.read_name()[0]
+
+    def read_name(self):
+        """The target's name and how it was read. Over the target's USB link when one is attached: a read-back over
+        LoRa spends the duty budget of the steps it checks, and a refused read looked like a failed change."""
+        if self.ti is not None:
+            r = self.ti.iface_request("config.get", {"keys": ["name"]})
+            values = ((r.get("result") or {}).get("values") or {}) if r.get("status") == "ok" else {}
+            return values.get("name"), "usb %s" % r.get("status")
         w, o = self.req("config.get", {"keys": ["name"]}, slot=None)
-        return (((o.reply or {}).get("result") or {}).get("values") or {}).get("name")
+        return (((o.reply or {}).get("result") or {}).get("values") or {}).get("name"), "lora %s" % o.status
+
+    def readback(self, label, want):
+        got, how = self.read_name()
+        return self.step(label, got == want, "(read %s, name %s)" % (how, "as expected" if got == want else "differs" if got else "none"))
 
     def run(self):
         if self.ti is not None:
@@ -295,14 +308,14 @@ class Check:
         tag = "lm%d" % (int(time.time()) % 100000)
         w, o = self.req("config.apply", {"set": {"name": tag + "a"}})
         self.step("signed config.apply point to point", o.status == "ok", (o.status, o.error))
-        self.step("the change took effect (read back)", self.name() == tag + "a")
+        self.readback("the change took effect (read back)", tag + "a")
         again = self.m.send(self.t, w, timeout=self.timeout)
         self.step("the same signed bytes return the stored result",
                   again.status == "ok" and (again.reply or {}).get("result") == (o.reply or {}).get("result"), (again.status, again.error))
         u = self.m.send(self.t, {"v": 1, "id": "lm-unsigned", "op": "config.apply", "args": {"set": {"name": tag + "x"}}},
                         timeout=self.timeout)
         self.step("an unsigned request is refused", u.status == "refused" and u.error == "unauthenticated", (u.status, u.error))
-        self.step("and ran nothing", self.name() == tag + "a")
+        self.readback("and ran nothing", tag + "a")
         self.channel_steps(tag)
         r = self.m.node_key
         w, o = self.req("report.now", {"fields": ["health"], "to": r})
@@ -361,7 +374,7 @@ class Check:
             return
         w, o = self.req("config.apply", {"set": {"name": tag + "b"}}, slot=self.channel_slot)
         self.step("a signed change over the management channel", o.status == "ok", (o.status, o.error))
-        self.step("it took effect (read back point to point)", self.name() == tag + "b")
+        self.readback("it took effect (read back)", tag + "b")
 
     def reset_step(self):
         # deployment.reset is not offered over LoRa (LORA_MANAGEMENT section 2): it goes over USB on the target.
