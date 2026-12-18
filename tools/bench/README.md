@@ -118,7 +118,7 @@ through a Companion on USB that acts as the manager's radio. Signing uses the co
   also puts a channel on both radios from a key made at run time (`os.urandom`, never printed), binds it, enrols the target
   first and unenrols it last, over USB (channel setup and `deployment.reset` are not offered over LoRa). Without it, the channel
   steps need `--slot` for a channel already set up, and the reset is skipped. `--target-slot` (a Companion target: 1) and
-  `--mgr-slot` pick the slots.
+  `--mgr-slot` pick the slots. `--target-console` makes the target link a Repeater or Room server `mecon> ` console (one management slot, slot 0).
 - Safety: the manager's radio must read back 868.3 MHz, 125 kHz, SF10, CR5 (`radio_guard.TEST_RADIO`) before and at every send,
   or the tool refuses; it never changes the radio itself. Ports open through `tools/serial_lines.py` (a Heltec V3 is not reset);
   `--dtr` is for an nRF52 board. Nothing sends a firmware image.

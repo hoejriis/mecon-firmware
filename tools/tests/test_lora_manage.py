@@ -336,3 +336,104 @@ def test_a_repeat_that_runs_again_is_a_failed_step():
     lines = []
     lm.Check(m, TARGET_KEY, say=lines.append, job0=10, timeout=1.0).run()
     assert any(l.startswith("FAIL the same signed bytes return the stored result") for l in lines)
+
+
+# ---- a Repeater or Room server target on its text console ----
+
+class ConsoleTarget:
+    """Lines in, lines out: the `mecon> ` console of a server role, enough for the check's USB steps."""
+
+    def __init__(self, hello_after=0):
+        self.lines, self.seen, self.hello_after = [], [], hello_after
+        self.enrolled, self.slot, self.bound, self.reset_signed = False, None, False, False
+        self.reset_ok = True
+
+    def write(self, data):
+        text = data.decode().strip()
+        assert text.startswith("mecon> "), text
+        env = json.loads(text[len("mecon> "):])
+        self.lines.append("noise: a log line")   # a console prints other things too
+        if "mecon_auth" in env:
+            body = json.loads(env["body"])
+            self.seen.append(("signed", body["op"]))
+            ok = body["op"] == "deployment.reset" and self.reset_ok
+            self.reset_signed = self.reset_signed or ok
+            self.reply(body["id"], "ok" if ok else "failed")
+            return
+        op = env["op"]
+        self.seen.append((op, env.get("args")))
+        if op == "hello":
+            if self.hello_after > 0:
+                self.hello_after -= 1
+                return
+            self.reply(env["id"], "ok", {"node_key": TARGET_KEY})
+        elif op == "channel.put":
+            self.slot = env["args"]["slot"]
+            self.reply(env["id"], "ok" if self.slot == 0 else "invalid")
+        elif op == "mgmt.channel.bind":
+            self.bound = env["args"]["slot"] == 0
+            self.reply(env["id"], "ok" if self.bound else "invalid")
+        elif op == "deployment.provision":
+            self.enrolled = True
+            self.reply(env["id"], "ok")
+        else:
+            self.reply(env["id"], "unknown-op")
+
+    def reply(self, rid, status, result=None):
+        self.lines.append("mecon> " + json.dumps({"v": 1, "id": rid, "status": status, "result": result or {}}))
+
+    def read_line(self, timeout):
+        return self.lines.pop(0) if self.lines else None
+
+
+def console_check(tgt, **kw):
+    fake, m = opened(Fake(target_key=TARGET_KEY))
+    link = lm.ConsoleLink(mecon_iface.ConsoleClient(tgt.write, tgt.read_line))
+    lines = []
+    c = lm.Check(m, TARGET_KEY, say=lines.append, job0=10, timeout=1.0, target_i=link, target_slot=0, **kw)
+    return c, c.run(), lines, fake
+
+
+def test_the_check_drives_a_console_target_through_setup_apply_and_reset():
+    tgt = ConsoleTarget()
+    c, ok, lines, fake = console_check(tgt)
+    assert ok, lines
+    assert lines[-1] == "14 of 14", lines
+    assert [x for x in tgt.seen if x[0] in ("channel.put", "mgmt.channel.bind", "deployment.provision")][0][0] == "channel.put"
+    assert tgt.slot == 0 and tgt.bound and tgt.enrolled
+    assert tgt.reset_signed and tgt.seen[-1] == ("signed", "deployment.reset")
+    assert fake.ops.count("config.apply") == 2, "one point to point, one on the channel"
+    assert any(r.get("slot") == 1 for r in fake.rf_requests)
+
+
+def test_the_channel_secret_for_a_console_target_is_made_at_run_time_and_never_printed():
+    tgt = ConsoleTarget()
+    c, ok, lines, fake = console_check(tgt)
+    key = next(a for op, a in tgt.seen if op == "channel.put")["secret"]
+    assert len(key) == 32 and key not in "\n".join(lines)
+    tgt2 = ConsoleTarget()
+    console_check(tgt2)
+    assert next(a for op, a in tgt2.seen if op == "channel.put")["secret"] != key
+
+
+def test_a_failed_console_reset_is_a_failed_step():
+    tgt = ConsoleTarget()
+    tgt.reset_ok = False
+    c, ok, lines, fake = console_check(tgt)
+    assert not ok and any(l.startswith("FAIL signed deployment.reset over USB") for l in lines) and lines[-1] == "13 of 14"
+
+
+def test_a_server_role_target_in_a_slot_other_than_zero_is_refused_before_anything_is_put():
+    tgt = ConsoleTarget()
+    fake, m = opened(Fake(target_key=TARGET_KEY))
+    link = lm.ConsoleLink(mecon_iface.ConsoleClient(tgt.write, tgt.read_line))
+    lines = []
+    ok = lm.Check(m, TARGET_KEY, say=lines.append, job0=10, timeout=1.0, target_i=link, target_slot=1).run()
+    assert not ok and not any(x[0] == "channel.put" for x in tgt.seen) and fake.rf_requests == []
+
+
+def test_the_console_hello_wait_retries_until_the_console_answers():
+    tgt = ConsoleTarget(hello_after=2)
+    client = mecon_iface.ConsoleClient(tgt.write, tgt.read_line)
+    assert lm.wait_console(client, wait_s=30.0, ask_s=0.1) and sum(1 for x in tgt.seen if x[0] == "hello") == 3
+    assert not lm.wait_console(mecon_iface.ConsoleClient(ConsoleTarget(hello_after=10 ** 6).write, lambda t: None), wait_s=0.3, ask_s=0.1)

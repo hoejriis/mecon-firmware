@@ -13,6 +13,11 @@ An op json is {"op": "config.get", "args": {...}, "job": N}. Signing uses the co
 (test/fixtures/deployment_authority_public_v1.json); the target must be enrolled under it. Output is one JSON line per
 result with the op, status, error code, xid, elapsed seconds and frame count; fields named like a secret are masked.
 
+The target's radio needs no guard of its own: it only answers a request it heard, and it can hear the manager only on the
+manager's exact private setting, so its answers go out on that setting. Its boot adverts are outside this tool.
+With `--target-console` the target link is a Repeater or Room server console (`mecon> ` lines), whose one management
+channel slot is slot 0.
+
 Radio safety: the manager's radio must read back 868.3 MHz, 125 kHz, SF10, CR5 (radio_guard.TEST_RADIO) before anything is sent;
 otherwise the tool refuses. It never sets the radio. Ports are opened by serial_lines (a Heltec V3 is not reset).
 """
@@ -275,22 +280,14 @@ class Check:
 
     def usb_signed(self, op, args):
         """A signed request on the target's USB link (the wrapper is sent as it is); the result envelope."""
-        import mecon_iface
-        w = sign(self.t, op, args, self.next_job())
-        rid = json.loads(w["body"])["id"]
-        n = self.ti.ids + 1
-        self.ti.ids = n
-        for fr in mecon_iface.fragment(json.dumps(w, separators=(",", ":")).encode(), n):
-            self.ti._send(fr)
-        end = time.time() + 15
-        while time.time() < end:
-            if rid in self.ti.iface_results:
-                return self.ti.iface_results.pop(rid)
-            self.ti.pump(0.5)
-        return {"status": "timeout"}
+        return self.ti.send_signed(sign(self.t, op, args, self.next_job()))
 
     def setup(self):
         """With a target on USB: its run-time channel (the secret is made here and never printed), then its enrolment."""
+        if self.ti.server_role and self.target_slot != 0:
+            self.say("FAIL a Repeater or Room server holds one channel slot, slot 0 (MANAGEMENT_CHANNEL section 6)")
+            self.results.append(False)
+            return False
         key = os.urandom(16).hex()
         a = self.ti.iface_request("channel.put", {"slot": self.target_slot, "name": "lmops", "secret": key})
         b = self.m.c.iface_request("channel.put", {"slot": self.mgr_slot, "name": "lmops", "secret": key})
@@ -323,6 +320,67 @@ class Check:
         self.step("signed deployment.reset over USB", r.get("status") == "ok", r.get("status"))
 
 
+# ---- the target's link on USB ---------------------------------------------------------------------------------------
+
+class CompanionLink:
+    """A Companion target on its frame link: unsigned requests as envelopes, a signed one as the wrapper itself."""
+    server_role = False
+
+    def __init__(self, comp):
+        self.c = comp
+
+    def iface_request(self, op, args=None, timeout=10.0):
+        return self.c.iface_request(op, args, timeout=timeout)
+
+    def send_signed(self, wrapper, timeout=15.0):
+        import mecon_iface
+        rid = json.loads(wrapper["body"])["id"]
+        self.c.ids += 1
+        for fr in mecon_iface.fragment(json.dumps(wrapper, separators=(",", ":")).encode(), self.c.ids):
+            self.c._send(fr)
+        end = time.time() + timeout
+        while time.time() < end:
+            if rid in self.c.iface_results:
+                return self.c.iface_results.pop(rid)
+            self.c.pump(0.5)
+        return {"status": "timeout"}
+
+
+class ConsoleLink:
+    """A Repeater or Room server on its `mecon> ` text console (a mecon_iface.ConsoleClient). Such a role holds one
+    management channel slot, slot 0, and takes it with the same channel.put and mgmt.channel.bind."""
+    server_role = True
+
+    def __init__(self, client):
+        self.c = client
+
+    def iface_request(self, op, args=None, timeout=10.0):
+        try:
+            return self.c.request(op, args, timeout=timeout)
+        except TimeoutError:
+            return {"status": "timeout"}
+
+    def send_signed(self, wrapper, timeout=15.0):
+        rid = json.loads(wrapper["body"])["id"]
+        self.c.send_raw(json.dumps(wrapper, separators=(",", ":")))
+        try:
+            return self.c.wait_result(rid, timeout)
+        except TimeoutError:
+            return {"status": "timeout"}
+
+
+def wait_console(client, wait_s=90.0, ask_s=3.0):
+    """Opening the port can reset an ESP32: ask hello until the console answers."""
+    end = time.time() + wait_s
+    while time.time() < end:
+        try:
+            client.request("hello", timeout=ask_s)
+            return True
+        except TimeoutError:
+            pass
+    return False
+
+
 # ---- the hardware ---------------------------------------------------------------------------------------------------
 
 def open_companion(port, dtr=False):
@@ -333,7 +391,20 @@ def open_companion(port, dtr=False):
     return mc.Companion(send, read), close
 
 
-def main(argv=None, opener=open_companion):
+def open_console(port, dtr=False):
+    if dtr:
+        os.environ["MECON_SERIAL_DTR"] = "1"
+    import mecon_iface
+    import mecon_iface_hw
+    write, read_line, close = mecon_iface_hw.console_transport(port)
+    client = mecon_iface.ConsoleClient(write, read_line)
+    if not wait_console(client):
+        close()
+        sys.exit("the target console never answered hello")
+    return client, close
+
+
+def main(argv=None, opener=open_companion, console_opener=open_console):
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--port", required=True)
     ap.add_argument("--dtr", action="store_true", help="assert DTR (an nRF52 board)")
@@ -346,6 +417,8 @@ def main(argv=None, opener=open_companion):
     ap.add_argument("--show-result", action="store_true", help="include the result, with secret-named fields masked")
     ap.add_argument("--target-port")
     ap.add_argument("--target-dtr", action="store_true")
+    ap.add_argument("--target-console", action="store_true",
+                    help="the target port is a Repeater or Room server console (mecon> lines), not a Companion link")
     ap.add_argument("--target-slot", type=int, default=0, help="the target's channel slot (a Companion: 1, slot 0 is public)")
     ap.add_argument("--mgr-slot", type=int, default=1, help="the manager's channel slot for the run's channel")
     ap.add_argument("cmd", nargs="?", choices=["check"])
@@ -365,9 +438,13 @@ def main(argv=None, opener=open_companion):
         if a.cmd == "check":
             ti = tclose = None
             if a.target_port:
-                tcomp, tclose = opener(a.target_port, a.target_dtr)
-                tcomp.open()
-                ti = tcomp
+                if a.target_console:
+                    client, tclose = console_opener(a.target_port, a.target_dtr)
+                    ti = ConsoleLink(client)
+                else:
+                    tcomp, tclose = opener(a.target_port, a.target_dtr)
+                    tcomp.open()
+                    ti = CompanionLink(tcomp)
             try:
                 ok = Check(mgr, a.target, target_i=ti, timeout=a.timeout, mgr_slot=a.mgr_slot, target_slot=a.target_slot,
                            channel_slot=a.slot).run()
