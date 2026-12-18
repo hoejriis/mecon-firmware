@@ -14,13 +14,13 @@ No private key is ever printed, logged, committed or sent. `tools/mecon_release_
 
 ## How a release is signed
 
-Pushing a tag `vX.Y.Z` runs [`signed-release.yml`](https://github.com/hoejriis/mecon-firmware/blob/main/.github/workflows/signed-release.yml):
+Pushing a tag `vX.Y.Z` runs [`signed-release.yml`](https://git.deimos.dk/hoejriis/mecon-firmware/src/branch/main/.github/workflows/signed-release.yml):
 
 1. GitHub's hosted runners build every variant in `ci/release-variants.json`. They hold no key.
-2. The job `sign` runs on the runner labelled `f1-mecon-sign`, which holds key 1. It writes a manifest for each image (and for each ESP32 image a second one, naming its deflate transfer for LoRa), signs every manifest it wrote, and writes `update-set.json`, with the deflate transfers.
+2. The job `sign` runs on the runner labelled `f1-mecon-sign`, which holds key 1. It writes a manifest for each image (and for each ESP32 image a second one, naming its deflate transfer for LoRa, and a third, kind `factory`, for its full-flash image), signs every manifest it wrote, and writes `update-set.json`, with the deflate transfers.
 3. A hosted job checks every signature against the published keys and leaves a draft pre-release with the set attached. Its notes are written by hand, and a person publishes it.
 
-**The runner's guard.** In a public repository a fork's workflow can name any runner label, so the label protects nothing. The runner has a job-started hook, [`ci/signing-runner-hook.sh`](https://github.com/hoejriis/mecon-firmware/blob/main/ci/signing-runner-hook.sh), installed root-owned outside anything a job can write. It fails any job that is not `sign` in that workflow on a version tag, before any of the job's steps runs.
+**The runner's guard.** In a public repository a fork's workflow can name any runner label, so the label protects nothing. The runner has a job-started hook, [`ci/signing-runner-hook.sh`](https://git.deimos.dk/hoejriis/mecon-firmware/src/branch/main/ci/signing-runner-hook.sh), installed root-owned outside anything a job can write. It fails any job that is not `sign` in that workflow on a version tag, before any of the job's steps runs.
 
 **What it does not cover.** Anyone who can push a version tag to this repository gets a signature on that tag's code. Protecting tags is the repository's write access, not this guard.
 
@@ -32,7 +32,7 @@ The repository's Forgejo runners have no job-started hook, so none of them holds
 tools/sign_release_by_hand.sh vX.Y.Z <seed file> <token file>
 ```
 
-It downloads the draft's images, writes and signs every manifest, writes the index with the deflate transfers, checks the whole set against the published keys, and only then attaches it to the draft. It prints no seed or token. The draft stays a draft until a person writes its notes and publishes it. A tag still gets a signature only when that person runs the script, so a pushed tag alone signs nothing.
+It downloads the draft's images, writes and signs every manifest (the factory manifests included), writes the index with the deflate transfers, checks the whole set against the published keys, and only then attaches it to the draft. It prints no seed or token. The draft stays a draft until a person writes its notes and publishes it. A tag still gets a signature only when that person runs the script, so a pushed tag alone signs nothing.
 
 ## The drill
 

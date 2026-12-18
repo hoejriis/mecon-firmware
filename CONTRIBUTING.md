@@ -2,9 +2,9 @@
 
 This repository holds the firmware source (MeshCore 1.19.0 with this project's additions), its simulated-board test suite, the documentation and the public contracts. Useful contributions are hardware evidence on the four test boards, bug reports with a reproduction, tests, documentation corrections and contract questions. To build and test, follow [architecture: testing](docs/ARCHITECTURE.md#testing) and the [test harness](docs/SIMULATION.md). Every change to a file that exists upstream is added to [`docs/UPSTREAM_DELTA.md`](docs/UPSTREAM_DELTA.md) in the same pull request.
 
-Use [Discussions](https://github.com/hoejriis/mecon-firmware/discussions) for firmware questions and ideas, and [Issues](https://github.com/hoejriis/mecon-firmware/issues) for a specific contract question, documentation correction or hardware evidence. General conversation about MECON lives in [MeshContinuum's Discussions](https://github.com/hoejriis/MeshContinuum/discussions), and beta interest in [its interest form](https://github.com/hoejriis/MeshContinuum/issues/new?template=beta-interest.yml); no invitation or date is promised.
+There is no public feedback channel yet: this project's forge is closed to outside accounts, so there is nowhere to post questions, bug reports or contract questions for now.
 
-Contributions here use the [MIT licence](LICENSE), with upstream MeshCore's copyright retained. Do not post secrets, private traffic or provisioning exports. See [security reporting](SECURITY.md).
+Contributions here use the [MIT licence](LICENSE), with upstream MeshCore's copyright retained. Do not publish secrets, private traffic or provisioning exports. There is no private security-reporting channel yet; see [security reporting](SECURITY.md).
 
 mecon-firmware is an upstream-derived MeshCore firmware project with a public backend-neutral integration contract.
 
