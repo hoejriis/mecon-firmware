@@ -126,6 +126,10 @@ public:
   uint32_t connectedMs(uint32_t now) const { return _state == MqttState::Connected ? now - _connected_at : 0; }
   uint32_t connectCount() const { return _connect_count; }
   bool candidate(uint8_t cand, MqttCandidate& out) const;
+  // What the last completed browse returned (for `get mqtt.status`): responders the platform reported, how many became
+  // candidates (or were already), and how many were dropped by reason. One responder counts once.
+  struct BrowseCounts { bool valid; uint32_t done_at; uint16_t found, cand, site, addr, plain; };
+  const BrowseCounts& lastBrowse() const { return _last_browse; }
   static const char* stateName(MqttState s);
   static const char* failName(MqttFail f);
 
@@ -178,6 +182,8 @@ private:
   uint8_t _tier[MqttProfiles::COUNT];   // TIER_NONE until setTiers(); kept across configure(), which may come later
   bool _loopback_lan = false;           // kept across configure(), like the tiers
   bool _browsing = false;
+  BrowseCounts _cur_browse = {};    // counts of the browse in progress
+  BrowseCounts _last_browse = {};   // counts of the last completed browse
   uint32_t _browse_started = 0;
   uint32_t _next_browse = 0;
 

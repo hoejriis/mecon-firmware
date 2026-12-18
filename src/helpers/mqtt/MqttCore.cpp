@@ -235,6 +235,7 @@ bool MqttCore::browseWanted(uint32_t now) {
 void MqttCore::startBrowse(uint32_t now) {
   _browsing = true;
   _browse_started = now;
+  _cur_browse = {};
   for (uint8_t k = 0; k < MAX_CANDS; k++) _c[k].seen_now = false;
 }
 
@@ -342,16 +343,21 @@ MqttAction MqttCore::poll(uint32_t now) {
 // ------------------------------------------------------------------ browse results
 
 void MqttCore::browseObserve(uint32_t addr, uint16_t port, bool secure, const char* site) {
+  bool site_ok = false, cand_ok = false, addr_bad = false, plain_bad = false;
+  _cur_browse.found++;
   for (uint8_t i = 0; i < MqttProfiles::COUNT; i++) {
     const MqttProfile& q = _profiles->p[i];
     if (q.kind != MqttProfile::Discovery || !_profiles->configured(i)) continue;
     if (strcmp(q.site, site) != 0) continue;
+    site_ok = true;
     if (!lanAddress(addr)) {
+      addr_bad = true;
       // Not an IPv4 private address: not a broker on this LAN. Ignored, with the reason as the profile's last failure.
       if (_cur != i) _p[i].fail = MqttFail::Address;
       continue;
     }
     if (!secure) {
+      plain_bad = true;
       // A broker that offers plain MQTT is never used for a discovery profile.
       if (_cur != i) _p[i].fail = MqttFail::Plain;
       continue;
@@ -367,12 +373,20 @@ void MqttCore::browseObserve(uint32_t addr, uint16_t port, bool secure, const ch
       _c[k].port = port;
     }
     _c[k].seen_now = true;
+    cand_ok = true;
   }
+  if (!site_ok) _cur_browse.site++;
+  else if (cand_ok) _cur_browse.cand++;
+  else if (addr_bad) _cur_browse.addr++;
+  else if (plain_bad) _cur_browse.plain++;
 }
 
 void MqttCore::browseDone(uint32_t now) {
   if (!_browsing) return;
   _browsing = false;
+  _last_browse = _cur_browse;
+  _last_browse.valid = true;
+  _last_browse.done_at = now;
   _next_browse = now + _t.rescan_ms;
   for (uint8_t k = 0; k < MAX_CANDS; k++) {
     Cand& c = _c[k];

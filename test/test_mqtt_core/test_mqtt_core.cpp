@@ -1114,3 +1114,52 @@ TEST(MqttCoreProbe, TheFailureIsNamedSilent) {
   EXPECT_STREQ("silent", MqttCore::failName(MqttFail::Silent));
 }
 
+
+// ------------------------------------------------------------------ what the last browse returned
+
+TEST(MqttCore, NoBrowseYetMeansNoCounts) {
+  Rig r;
+  r.disc(0, "alpha", 90);
+  r.start();
+  EXPECT_FALSE(r.core.lastBrowse().valid);
+}
+
+TEST(MqttCore, AnEmptyBrowseIsCountedAsZeroAnswers) {
+  Rig r;
+  r.disc(0, "alpha", 90);
+  r.start();
+  r.run(500);
+  const MqttCore::BrowseCounts& b = r.core.lastBrowse();
+  ASSERT_TRUE(b.valid);
+  EXPECT_EQ(0, b.found); EXPECT_EQ(0, b.cand); EXPECT_EQ(0, b.site); EXPECT_EQ(0, b.addr); EXPECT_EQ(0, b.plain);
+}
+
+TEST(MqttCore, TheBrowseCountsSplitTheAnswersByWhatBecameOfThem) {
+  Rig r;
+  r.disc(0, "alpha", 90);
+  r.responders = {{A1, 8883, true, "alpha"}, {A2, 8883, true, "alpha"},          // two candidates
+                  {A3, 8883, true, "other"},                                     // wrong site
+                  {ip(8, 8, 8, 8), 8883, true, "alpha"},                         // not a LAN address
+                  {ip(100, 64, 0, 1), 8883, true, "alpha"},                      // not a LAN address
+                  {A3, 1883, false, "alpha"}};                                   // plain service
+  r.start();
+  r.run(500);
+  const MqttCore::BrowseCounts& b = r.core.lastBrowse();
+  ASSERT_TRUE(b.valid);
+  EXPECT_EQ(6, b.found); EXPECT_EQ(2, b.cand); EXPECT_EQ(1, b.site); EXPECT_EQ(2, b.addr); EXPECT_EQ(1, b.plain);
+}
+
+TEST(MqttCore, TheCountsAreOfTheLastBrowseOnly) {
+  Rig r;
+  r.disc(0, "alpha", 90); r.stat(1, "backup", 50);
+  r.responders = {{A3, 8883, true, "other"}};
+  r.start();
+  r.run(500);
+  EXPECT_EQ(1, r.core.lastBrowse().found);
+  EXPECT_EQ(1, r.core.lastBrowse().site);
+  r.responders.clear();
+  r.run(70000);   // past the rescan interval
+  EXPECT_GE(r.browses, 2);
+  EXPECT_EQ(0, r.core.lastBrowse().found);
+  EXPECT_EQ(0, r.core.lastBrowse().site);
+}

@@ -538,4 +538,11 @@ void MqttController::formatStatus(char* out, size_t cap) {
   } else {
     snprintf(out, cap, "> %s%s", MqttCore::stateName(st), _core.browsing() ? " browsing" : "");
   }
+  const MqttCore::BrowseCounts& b = _core.lastBrowse();
+  if (b.valid) {
+    size_t len = strlen(out);
+    if (len < cap) snprintf(out + len, cap - len, " browse=%lus found=%u cand=%u site=%u addr=%u plain=%u",
+                            (unsigned long)((now - b.done_at) / 1000), (unsigned)b.found, (unsigned)b.cand,
+                            (unsigned)b.site, (unsigned)b.addr, (unsigned)b.plain);
+  }
 }
