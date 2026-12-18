@@ -571,18 +571,30 @@ class CompanionClient:
         return None
 
     def request(self, payload, timeout=5.0):
-        """Send a command; return the first non-push frame. Pushes (>=0x80) are queued."""
+        """Send a command; return the first non-push frame. Pushes (>=0x80) are queued.
+
+        Device-interface frames (CMD_MECON, 0x7F) are not answers to a Companion command: they belong to an
+        IfaceClient reading the same socket (a subscribed stream's events can arrive at any time). They are put back,
+        in order, for that client to read, so a late event is neither taken for this command's answer nor lost.
+        """
         self._send(payload)
+        held = []
         end = time.time() + timeout
-        while time.time() < end:
-            f = self._read_frame(0.5)
-            if f is None:
-                continue
-            if f[0] >= 0x80:
-                self.pushes.append(f)
-                continue
-            return f
-        raise TimeoutError("no response to command %d" % payload[0])
+        try:
+            while time.time() < end:
+                f = self._read_frame(0.5)
+                if f is None:
+                    continue
+                if f[0] == 0x7F:
+                    held.append(f)
+                    continue
+                if f[0] >= 0x80:
+                    self.pushes.append(f)
+                    continue
+                return f
+            raise TimeoutError("no response to command %d" % payload[0])
+        finally:
+            self.buf = b"".join(b">" + struct.pack("<H", len(f)) + f for f in held) + self.buf
 
     def wait_push(self, code, timeout=30.0):
         end = time.time() + timeout

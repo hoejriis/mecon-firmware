@@ -10,7 +10,7 @@ It is a fork of [MeshCore](https://github.com/meshcore-dev/MeshCore), built on t
 
 - **Diagnose a remote repeater without travelling to it.** From a manager, read its health, radio figures, airtime and last reset reason over MQTT, or over LoRa where it has no IP link. LoRa carries compact figures at a low rate. Logs and screen snapshots need a higher-capacity link.
 - **Change connectivity settings with a way back.** A Wi-Fi, broker or radio change sent remotely takes effect on trial. If the manager cannot confirm it in the time it asked for, because the new settings lost contact, the device returns to the old ones. This covers a change that loses contact, not every fault, so keep USB access to a device you depend on.
-- **Use a manager and keep MeshCore.** The device keeps its ordinary radio role, and a Companion keeps working with the stock app, within the documented restrictions. Managed workflows need an application that implements the public contracts. [MeshContinuum](https://github.com/hoejriis/MeshContinuum) is one, and its Reader needs its Backend.
+- **Use a manager and keep MeshCore.** The device keeps its ordinary radio role, and a Companion keeps working with the stock app, within the documented restrictions. Managed workflows need an application that implements the public contracts. [MeshContinuum](https://git.deimos.dk/hoejriis/MeshContinuum) is one, and its Reader needs its Backend.
 
 ## Fleet profiles
 
@@ -95,7 +95,7 @@ Four boards are hardware test targets: **Heltec V3, Heltec V4, Seeed Wio Tracker
 
 ## Getting it
 
-> **Availability.** These pages describe the finished product. Releases are signed; v0.4.10 was the first not marked pre-release, and the [releases page](https://github.com/hoejriis/mecon-firmware/releases) lists the latest. Some features have run on few boards, or on none. Later MECON features are [outside these pages](docs/AVAILABILITY.md#what-only-a-manager-brings). [Availability](docs/AVAILABILITY.md) says what you can get today, as of a stated date, and the [release notes](https://github.com/hoejriis/mecon-firmware/releases) say what each release contains.
+> **Availability.** These pages describe the finished product. Releases are signed; v0.4.10 was the first not marked pre-release, and the [releases page](https://git.deimos.dk/hoejriis/mecon-firmware/releases) lists the latest. Some features have run on few boards, or on none. Later MECON features are [outside these pages](docs/AVAILABILITY.md#what-only-a-manager-brings). [Availability](docs/AVAILABILITY.md) says what you can get today, as of a stated date, and the [release notes](https://git.deimos.dk/hoejriis/mecon-firmware/releases) say what each release contains.
 
 [Install and set up a device](docs/GETTING_STARTED.md) goes from choosing a board, through keeping what is on it, to a checked device and one useful result. Each release since v0.3.0 carries signed images for 14 board variants, and the guide covers installing from them, with what has and has not been run ([install from a signed release](docs/GETTING_STARTED.md#3-install-from-a-signed-release)); building from source is its next section. Contributors' test commands are in [contributing](CONTRIBUTING.md#build-and-test).
 
@@ -108,12 +108,12 @@ Four boards are hardware test targets: **Heltec V3, Heltec V4, Seeed Wio Tracker
 
 ## Managers and MeshContinuum
 
-Any application that implements the public contracts can manage mecon-firmware devices. [MeshContinuum](https://github.com/hoejriis/MeshContinuum) is one such manager: a Backend with a browser Reader, which needs that Backend and bridges USB and BLE to it.
+Any application that implements the public contracts can manage mecon-firmware devices. [MeshContinuum](https://git.deimos.dk/hoejriis/MeshContinuum) is one such manager: a Backend with a browser Reader, which needs that Backend and bridges USB and BLE to it.
 
-[mecon-app](https://github.com/hoejriis/mecon-app) is a separate, public and experimental iOS client that aims to relay a Companion's receptions to a Backend. It is an independent consumer of these contracts, not a manager this project ships, and it has no published release ([received traffic](docs/INTEGRATION.md#received-messages-packet-observations-and-coverage)).
+[mecon-app](https://git.deimos.dk/hoejriis/mecon-app) is a separate, public and experimental iOS client that aims to relay a Companion's receptions to a Backend. It is an independent consumer of these contracts, not a manager this project ships, and it has no published release ([received traffic](docs/INTEGRATION.md#received-messages-packet-observations-and-coverage)).
 
 The firmware offers generic capabilities that a manager asks for: sending, collecting messages and outcomes, contact and channel administration, local delivery and standing instructions. Choosing a gateway, deciding which history to catch up on and setting a health policy belong to the manager. Some of what these pages mention isn't available yet: a manager's gateway sequence above (the firmware's part, transmitting one packet on request, is in pre-release), backfill, RF health monitoring and a manager that drives a whole firmware update over LoRa (the firmware's part, the target and gateway side, shipped in v0.3.21 and has not run between two boards). They are later work, and these pages don't describe them as available. [What the firmware does, and what a manager does](docs/INTEGRATION.md#what-the-firmware-does-and-what-a-manager-does) draws the line.
 
 ## Licence and security
 
-MIT, with the upstream MeshCore notice kept. See [licensing and provenance](NOTICE.md). Report vulnerabilities privately as described in [SECURITY.md](SECURITY.md). [Published advisories](https://github.com/hoejriis/mecon-firmware/security/advisories) list the vulnerabilities found so far, their severity, the versions affected and the release that carries each fix.
+MIT, with the upstream MeshCore notice kept. See [licensing and provenance](NOTICE.md). There is no private security-reporting channel yet; see [SECURITY.md](SECURITY.md).

@@ -66,7 +66,7 @@ Three different things are easy to confuse. The firmware provides the first two 
 
 **A mobile app can relay a Companion's receptions.** An application on a phone that is connected to a Companion over BLE or USB may forward the observation events or raw-log pushes it receives, over its own Internet connection, to a manager's Backend. This takes no authority and adds no radio traffic. The stream needs only a read permission, relaying receives and sends nothing to the radio, and the device grants the relay nothing it did not already grant the connected app. Which receptions to forward, how to sign or label them, and what they are worth are the application's and the manager's policy: the firmware sends every frame it heard, not only those meant for it. The Backend owns ingestion, deduplication, the coverage computation and the choice of a gateway ([what the firmware does, and what a manager does](#what-the-firmware-does-and-what-a-manager-does)).
 
-[mecon-app](https://github.com/hoejriis/mecon-app) is a public, experimental iOS client built on a third-party MeshCore app, with relaying receptions among its stated goals. It is an independent consumer of these contracts, not a manager this project ships, and it has no published release. What it does has not been checked against a device here.
+[mecon-app](https://git.deimos.dk/hoejriis/mecon-app) is a public, experimental iOS client built on a third-party MeshCore app, with relaying receptions among its stated goals. It is an independent consumer of these contracts, not a manager this project ships, and it has no published release. What it does has not been checked against a device here.
 
 ## Messages and contacts
 

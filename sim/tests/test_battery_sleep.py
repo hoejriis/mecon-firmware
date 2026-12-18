@@ -350,7 +350,7 @@ def test_no_release_build_defines_the_bench_offset():
     # which write side files and add no define. This exact line, and nothing else, is allowed.
     stack_gate = ("PLATFORMIO_BUILD_FLAGS: ${{ contains(fromJSON(env.STACK_ENVS), matrix.env) && "
                   "'-fstack-usage -fcallgraph-info=su' || '' }}")
-    for wf in ("signed-release.yml", "firmware-builder.yml", "target-boards.yml", "all-boards.yml"):
+    for wf in ("signed-release.yml", "target-boards.yml", "all-boards.yml"):
         p = os.path.join(ROOT, ".github", "workflows", wf)
         if os.path.exists(p):
             text = open(p, encoding="utf-8").read()
