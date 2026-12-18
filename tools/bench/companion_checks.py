@@ -217,7 +217,9 @@ def check_dm_ack(c, to, text, streams, wait_s=90.0, native=False):
         res = r.get("result") or {}
         if r.get("status") != "ok":
             return False, ev + ["message.send answered %s/%s" % (r.get("status"), r.get("error"))]
-        ack = bytes.fromhex(res.get("ack", "00000000"))
+        if not res.get("ack") or not any(bytes.fromhex(res["ack"])):
+            return False, ev + ["message.send gave no ACK code (%r): an ACK cannot be told apart" % res.get("ack")]
+        ack = bytes.fromhex(res["ack"])
         ev.append("message.send: state=%s route=%s ack=%s est_ms=%s hash=%s" % (res.get("state"), res.get("route"), res.get("ack"),
                                                                               res.get("est_ms"), res.get("hash")))
         t0 = time.time()

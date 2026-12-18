@@ -480,8 +480,21 @@ def test_dm_ack_fail_without_acked_event(dev):
 
 def test_dm_ack_fail_when_the_stock_app_is_told_of_an_interface_send(dev):
     dev.iface_push = True
+    dev.ack_delay = 6.0   # the push comes with the `acked` event (2 + 4 s), inside the check's 1 s look after it
     ok, ev = cc.check_dm_ack(dev.c, RECIPIENT[:6].hex(), "hello", 3)
     assert not ok and any("the stock app was told" in x for x in ev)
+
+
+def test_dm_ack_fail_without_an_ack_code(dev):
+    real = dev.iface
+
+    def no_ack(req):
+        if req["op"] == "message.send":
+            dev.start_dm = lambda push=True: b"\x00\x00\x00\x00"
+        real(req)
+    dev.iface = no_ack
+    ok, ev = cc.check_dm_ack(dev.c, RECIPIENT[:6].hex(), "hello", 3)
+    assert not ok and any("no ACK code" in x for x in ev)
 
 
 def test_dm_ack_native_fail_without_ack_push(dev):
