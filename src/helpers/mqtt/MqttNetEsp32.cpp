@@ -201,7 +201,6 @@ public:
 #endif
     for (mdns_result_t* it = r; it; it = it->next) {
       _raw++;
-      if (_n >= 8) continue;   // no room: still counted in raw
       uint32_t addr = 0;
       for (mdns_ip_addr_t* a = it->addr; a; a = a->next) {
         if (a->addr.type == ESP_IPADDR_TYPE_V4) {
@@ -210,7 +209,8 @@ public:
           break;
         }
       }
-      if (!addr) { _noaddr++; continue; }
+      if (!addr) { _noaddr++; continue; }   // counted past the cap too, so raw - noaddr is what had an address
+      if (_n >= 8) continue;                 // no room: still counted in raw
       MqttResponder& m = _res[_n++];
       m.addr = addr;
       m.port = it->port;

@@ -343,7 +343,7 @@ MqttAction MqttCore::poll(uint32_t now) {
 // ------------------------------------------------------------------ browse results
 
 void MqttCore::browseObserve(uint32_t addr, uint16_t port, bool secure, const char* site) {
-  bool site_ok = false, cand_ok = false, addr_bad = false, plain_bad = false;
+  bool site_ok = false, cand_ok = false, addr_bad = false, plain_bad = false, full = false;
   _cur_browse.found++;
   for (uint8_t i = 0; i < MqttProfiles::COUNT; i++) {
     const MqttProfile& q = _profiles->p[i];
@@ -365,7 +365,7 @@ void MqttCore::browseObserve(uint32_t addr, uint16_t port, bool secure, const ch
     int k = findCand(i, addr, port);
     if (k < 0) {
       k = freeCandSlot();
-      if (k < 0) continue;
+      if (k < 0) { full = true; continue; }   // no free candidate slot: counted, not kept
       memset(&_c[k], 0, sizeof(_c[k]));
       _c[k].used = true;
       _c[k].prof = i;
@@ -377,6 +377,7 @@ void MqttCore::browseObserve(uint32_t addr, uint16_t port, bool secure, const ch
   }
   if (!site_ok) _cur_browse.site++;
   else if (cand_ok) _cur_browse.cand++;
+  else if (full) _cur_browse.full++;
   else if (addr_bad) _cur_browse.addr++;
   else if (plain_bad) _cur_browse.plain++;
 }

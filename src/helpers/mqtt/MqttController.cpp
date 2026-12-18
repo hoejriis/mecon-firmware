@@ -542,9 +542,13 @@ void MqttController::formatStatus(char* out, size_t cap) {
   const MqttCore::BrowseCounts& b = _core.lastBrowse();
   if (b.valid) {
     size_t len = strlen(out);
-    if (len < cap) snprintf(out + len, cap - len, " browse=%lus found=%u cand=%u site=%u addr=%u plain=%u",
-                            (unsigned long)((now - b.done_at) / 1000), (unsigned)b.found, (unsigned)b.cand,
-                            (unsigned)b.site, (unsigned)b.addr, (unsigned)b.plain);
+    if (len < cap) snprintf(out + len, cap - len, " browse=%lus found=%u cand=%u",
+                            (unsigned long)((now - b.done_at) / 1000), (unsigned)b.found, (unsigned)b.cand);
+    len = strlen(out);   // the reply buffer is 150 bytes: `full` only when a responder found no candidate slot
+    if (b.full && len < cap) snprintf(out + len, cap - len, " full=%u", (unsigned)b.full);
+    len = strlen(out);
+    if (len < cap) snprintf(out + len, cap - len, " site=%u addr=%u plain=%u", (unsigned)b.site, (unsigned)b.addr,
+                            (unsigned)b.plain);
     len = strlen(out);
     if (len < cap) snprintf(out + len, cap - len, " raw=%u noaddr=%u", (unsigned)_browse_raw, (unsigned)_browse_noaddr);
   }

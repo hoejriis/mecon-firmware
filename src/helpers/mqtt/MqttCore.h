@@ -128,7 +128,7 @@ public:
   bool candidate(uint8_t cand, MqttCandidate& out) const;
   // What the last completed browse returned (for `get mqtt.status`): responders the platform reported, how many became
   // candidates (or were already), and how many were dropped by reason. One responder counts once.
-  struct BrowseCounts { bool valid; uint32_t done_at; uint16_t found, cand, site, addr, plain; };
+  struct BrowseCounts { bool valid; uint32_t done_at; uint16_t found, cand, full, site, addr, plain; };
   const BrowseCounts& lastBrowse() const { return _last_browse; }
   static const char* stateName(MqttState s);
   static const char* failName(MqttFail f);
