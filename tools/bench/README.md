@@ -99,6 +99,32 @@ Connect by advertised name (`--name`) or BlueZ address (`--address`). Each comma
    `PUSH_CODE_SEND_CONFIRMED` (its ACK must match the send's) and the `message` events. PASS needs `transmitted` and `acked`.
    `--native` sends with `CMD_SEND_TXT_MSG` and records `RESP_CODE_SENT` instead; a native send raises no `message` events.
 
+## LoRa manager (`lora_manage.py`)
+
+Sends signed management requests over LoRa to a target Repeater, Room server or Companion (docs/contract/LORA_MANAGEMENT.md),
+through a Companion on USB that acts as the manager's radio. Signing uses the committed public test authority
+(`test/fixtures/deployment_authority_public_v1.json`), so the target must be enrolled under it.
+
+    python3 tools/bench/lora_manage.py --port P [--dtr] --target <node key hex> [--slot N] [--xid N] \
+        (--signed-json '{"op":"config.get","args":{"keys":["name"]},"job":7}' | --unsigned-json '<op json>') [--timeout S]
+    python3 tools/bench/lora_manage.py --port P [--dtr] --target <node key hex> check [--target-port Q [--target-dtr]]
+
+- One JSON line per result: op, status, error code, xid, elapsed seconds, frame count. `--show-result` adds the result with any
+  field named like a secret, key, psk, pwd, pass, pin or ssid masked. `--slot` sends on the management channel; `--xid` resends
+  under that number. A busy answer for duty is retried (bounded); other answers are returned as they are.
+- `check` runs: signed `config.apply` point to point and read back; the same bytes again return the stored result; an unsigned
+  request is refused; a signed change over the management channel; `report.now` and its signature; `standing.put` and
+  `standing.remove`; then signed `deployment.reset`. It prints PASS or FAIL per step and `N of M`. With `--target-port` the tool
+  also puts a channel on both radios from a key made at run time (`os.urandom`, never printed), binds it, enrols the target
+  first and unenrols it last, over USB (channel setup and `deployment.reset` are not offered over LoRa). Without it, the channel
+  steps need `--slot` for a channel already set up, and the reset is skipped. `--target-slot` (a Companion target: 1) and
+  `--mgr-slot` pick the slots.
+- Safety: the manager's radio must read back 868.3 MHz, 125 kHz, SF10, CR5 (`radio_guard.TEST_RADIO`) before and at every send,
+  or the tool refuses; it never changes the radio itself. Ports open through `tools/serial_lines.py` (a Heltec V3 is not reset);
+  `--dtr` is for an nRF52 board. Nothing sends a firmware image.
+- Tests: `python3 -m pytest tools/tests/test_lora_manage.py` runs the guard, reply matching, retry, masking and the check
+  counting against a fake Companion and target. A real radio and the real firmware's timing are only shown on hardware.
+
 ## Radio rules
 
 These commands transmit.
