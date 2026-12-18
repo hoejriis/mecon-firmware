@@ -4,16 +4,9 @@ name: Target boards
 # The full upstream board set is compiled by the all-boards workflow.
 
 on:
-  # Called by the CI workflow (ci.yml), which decides from the changed paths whether this has work (Issue #50).
+  # Called by the CI workflow (ci.yml). The plan job decides itself whether this run has work (ci/called_plan.py): the
+  # caller's needs outputs never reach a called workflow on the forge (Issue #86).
   workflow_call:
-    inputs:
-      skip:
-        # 'true' when the caller has no work for this run (a push to main that inherits its pull request's full set):
-        # the plan then emits no envs, the path a pull request with no firmware change takes. The caller does not skip
-        # this job itself: the forge then leaves the build matrix, whose plan never ran, blocked for good, and the gate with it.
-        type: string
-        required: false
-        default: 'false'
   workflow_dispatch:
 
 permissions:
@@ -46,10 +39,18 @@ jobs:
           fetch-depth: 0   # the pull request's changes against its base
       - id: plan
         env:
-          SKIP: ${{ inputs.skip }}
+          SKIP: 'false'
+          FORGE_TOKEN: ${{ github.token }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
           FULL: ${{ github.event_name != 'pull_request' || (github.event.pull_request.draft == false && contains(github.event.pull_request.labels.*.name, 'full-ci')) }}
         run: |
-          if [ "$SKIP" = true ]; then echo 'envs=[]' >> "$GITHUB_OUTPUT"; echo 'full=false' >> "$GITHUB_OUTPUT"; echo 'skipped by the caller'; exit 0; fi
+          # Called by CI: decide here whether there is work (the caller's needs outputs never reach us; Issue #86)
+          case "${{ github.event_name }}" in pull_request|push)
+            python3 ci/called_plan.py "${{ github.event_name }}" "${{ github.server_url }}" "${{ github.repository }}" \
+              "${{ github.sha }}" "$BASE_SHA" > called.txt
+            if grep -qx skip=true called.txt; then SKIP=true; fi ;;
+          esac
+          if [ "$SKIP" = true ]; then echo 'envs=[]' >> "$GITHUB_OUTPUT"; echo 'full=false' >> "$GITHUB_OUTPUT"; echo 'no work for this run (ci/called_plan.py)'; exit 0; fi
           # from where the PR left its base (GitHub checks a PR out as its merge commit, Forgejo as its head); no base found: every env
           : > changed.txt
           if [ "${{ github.event_name }}" = pull_request ]; then

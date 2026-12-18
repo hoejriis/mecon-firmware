@@ -60,9 +60,20 @@ def lookup(server_url, repo, sha, token):
     return pull["number"], pull["head"]["sha"], pull.get("merge_commit_sha")
 
 
+def all_statuses(server_url, repo, sha, token):
+    """Every status row of a commit: they come out of id order, 50 to a page. Raises on any failure."""
+    rows = []
+    for page in range(1, 21):
+        part = api(server_url, repo, "/commits/%s/statuses?limit=50&page=%d" % (sha, page), token)
+        rows += part
+        if len(part) < 50:
+            break
+    return rows
+
+
 def gate_state(server_url, repo, head, token):
     """The head's newest gate status (success, failure, pending, ...) or None. Raises on any failure."""
-    return newest_gate_state(api(server_url, repo, "/commits/%s/statuses?limit=50" % head, token))
+    return newest_gate_state(all_statuses(server_url, repo, head, token))
 
 
 def tree_of(commit, number):

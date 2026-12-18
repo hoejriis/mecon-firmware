@@ -11,7 +11,7 @@ Usage: ci_paths.py <changed-file-list> <all: true|false>; prints code=, floor= a
 """
 import sys
 
-SELF = (".github/workflows/ci.yml", "ci/ci_paths.py", "ci/main_inherit.py")
+SELF = (".github/workflows/ci.yml", "ci/ci_paths.py", "ci/main_inherit.py", "ci/called_plan.py")
 DOCS_READ_BY_TESTS = ("docs/CLI_REFERENCE.md", "docs/UI.md", "docs/ui/", "docs/contract/")
 FLOOR = ("platformio.ini", "variants/", "boards/", "ci/floor_layout.py", ".github/workflows/floor-layout.yml")
 MUTATION = ("src/", "examples/", "variants/sim/", "sim/", "test/", "platformio.ini", "tools/pio_fetch.py",
