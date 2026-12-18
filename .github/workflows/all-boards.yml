@@ -178,3 +178,24 @@ jobs:
           if [ -n "$fixed" ]; then echo "::error::Listed as failing but now compiles (remove from ci/known-upstream-failures.txt):"; echo "$fixed"; status=1; fi
           if [ "${{ needs.build.result }}" != "success" ]; then echo "::error::A shard did not complete (${{ needs.build.result }})"; status=1; fi
           exit $status
+
+  alarm:
+    # The nightly, or a forced failure by hand, that did not pass: one tracking Issue on the forge, opened or commented on
+    # (ci/forge_alarm.py, through the job's token). An ordinary job: the forge fails a job that calls a workflow even when
+    # its `if` is false. On GitHub it is skipped.
+    needs: [plan, build, verdict]
+    if: >-
+      always() && github.server_url != 'https://github.com' &&
+      (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.force_fail)) &&
+      (contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled'))
+    runs-on: short
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: Open or comment on the tracking Issue
+        env:
+          FORGE_TOKEN: ${{ github.token }}
+        run: python3 ci/forge_alarm.py alarm --title "Nightly All boards failed" --message "The nightly All boards run on ${GITHUB_REF_NAME} did not pass (plan ${{ needs.plan.result }}, build ${{ needs.build.result }}, verdict ${{ needs.verdict.result }})."

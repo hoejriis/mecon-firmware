@@ -159,3 +159,23 @@ jobs:
           exit $status
       - if: always()
         run: for m in ${{ matrix.mutant.m }}; do echo "== $m"; tail -15 ".sim-logs/mut_$m.log" 2>/dev/null; done
+
+  alarm:
+    # The weekly run is the only place the whole set runs: when it fails or is cancelled, one tracking Issue on the forge is
+    # opened or commented on (ci/forge_alarm.py, through the job's token). An ordinary job: the forge fails a job that calls a
+    # workflow even when its `if` is false. Only the schedule: a pull request's spot run shows red on the pull request.
+    needs: [list, mutant]
+    if: >-
+      always() && github.server_url != 'https://github.com' && github.event_name == 'schedule' &&
+      (contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled'))
+    runs-on: short
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: Open or comment on the tracking Issue
+        env:
+          FORGE_TOKEN: ${{ github.token }}
+        run: python3 ci/forge_alarm.py alarm --title "Weekly mutation check failed" --message "The weekly mutation check on ${GITHUB_REF_NAME} did not pass (list ${{ needs.list.result }}, mutant ${{ needs.mutant.result }})."
