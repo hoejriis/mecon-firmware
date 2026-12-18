@@ -130,6 +130,9 @@
 # rounded up to a whole KB.
 # Inventory snapshot after a confirmed table write (Issue #826): CI measured t1000e_companion_radio_usb flash 652,444 B, 156 B over;
 # raised to the measured use rounded up to a whole KB. RAM unchanged.
+# The gate checked no budget between 2026-12-17 and Issue #86 (the board plan was always empty). The first real check, the
+# target-boards workflow run by hand on v0.4.20 (5455a404), measured WioTrackerL1_companion_radio_ble at 695,544 B flash, 1,272 B
+# over its row and 13,064 B under the part's 708,608 B; no other row was over. Its row is set to that use rounded up to a whole KB.
 Heltec_v3_companion_radio_ble           1477632     122880
 Heltec_v3_companion_radio_standalone    1879040     141312
 Heltec_v3_companion_radio_usb            731136      41984
@@ -146,7 +149,7 @@ t1000e_companion_radio_ble               659456     168960
 t1000e_companion_radio_usb               653312     164864
 t1000e_repeater                          595968      45056
 t1000e_room_server                       568320      49152
-WioTrackerL1_companion_radio_ble         694272      96256
+WioTrackerL1_companion_radio_ble         696320      96256
 WioTrackerL1_companion_radio_usb         705536      91136
 WioTrackerL1_repeater                    723968      52224
 WioTrackerL1_room_server                 695296      56320
