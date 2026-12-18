@@ -98,6 +98,19 @@ class Outcome:
 RETRIED_BUSY = ("duty", "rf-busy")   # waits that end by themselves; queue-full and the rest are answers
 
 
+def open_when_booted(comp, wait_s=60.0, retry_s=2.0):
+    """Companion.open, asked again until the board answers. Opening an ESP32-S3's USB port resets it, and the first
+    query goes out while it boots."""
+    end = time.time() + wait_s
+    while True:
+        try:
+            return comp.open()
+        except TimeoutError:
+            if time.time() >= end:
+                raise
+            time.sleep(retry_s)
+
+
 def fresh_ids(link):
     """Start a link's request ids past every earlier run's. A device keeps an id it has not finished with (an open
     rf.request), and a new process counting from 1 again gets "id-in-use" back for it."""
@@ -112,8 +125,9 @@ def fresh_ids(link):
 class LoraManager:
     """The manager's Companion (a meshcore_companion.Companion on a USB frame transport)."""
 
-    def __init__(self, comp, poll_s=1.0, busy_timeout=300.0):
+    def __init__(self, comp, poll_s=1.0, busy_timeout=300.0, boot_wait=60.0):
         self.c = comp
+        self.boot_wait = boot_wait
         self.poll_s = poll_s
         self.busy_timeout = busy_timeout
         self.node_key = None
@@ -122,7 +136,7 @@ class LoraManager:
 
     # -- session
     def open(self):
-        self.c.open()
+        open_when_booted(self.c, self.boot_wait)
         fresh_ids(self.c)
         self.hello()
         self.check_radio()
@@ -460,7 +474,7 @@ def main(argv=None, opener=open_companion, console_opener=open_console):
                     ti = ConsoleLink(client)
                 else:
                     tcomp, tclose = opener(a.target_port, a.target_dtr)
-                    tcomp.open()
+                    open_when_booted(tcomp)
                     ti = CompanionLink(tcomp)
             try:
                 ok = Check(mgr, a.target, target_i=ti, timeout=a.timeout, mgr_slot=a.mgr_slot, target_slot=a.target_slot,

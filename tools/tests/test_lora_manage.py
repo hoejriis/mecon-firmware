@@ -163,6 +163,21 @@ def test_request_ids_do_not_reuse_ids_an_earlier_run_left_open_on_the_device():
     assert m.radio == "868.3,125,10,5"
 
 
+def test_open_is_asked_again_while_the_board_boots_and_gives_up_after_the_wait():
+    class Booting:
+        def __init__(self, silent):
+            self.silent, self.calls = silent, 0
+        def open(self):
+            self.calls += 1
+            if self.calls <= self.silent:
+                raise TimeoutError("no reply to command 22")
+            return "info"
+    b = Booting(2)
+    assert lm.open_when_booted(b, wait_s=5, retry_s=0) == "info" and b.calls == 3
+    with pytest.raises(TimeoutError):
+        lm.open_when_booted(Booting(10 ** 6), wait_s=0.05, retry_s=0.01)
+
+
 def test_fresh_ids_moves_a_counting_console_client_past_low_ids():
     import itertools
     class C:
