@@ -105,10 +105,18 @@ def open_when_booted(comp, wait_s=60.0, retry_s=2.0):
     while True:
         try:
             return comp.open()
-        except TimeoutError:
+        except (TimeoutError, mc.CompanionError):   # silent while booting, or a late answer to an earlier try
             if time.time() >= end:
                 raise
             time.sleep(retry_s)
+            drain(comp)
+
+
+def drain(comp, quiet_s=0.5):
+    """Read and drop what is waiting: the answers to queries asked while the board booted."""
+    pump = getattr(comp, "pump", None)
+    while pump is not None and pump(quiet_s) is not None:
+        pass
 
 
 def fresh_ids(link):

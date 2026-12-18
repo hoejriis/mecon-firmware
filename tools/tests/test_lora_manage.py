@@ -178,6 +178,23 @@ def test_open_is_asked_again_while_the_board_boots_and_gives_up_after_the_wait()
         lm.open_when_booted(Booting(10 ** 6), wait_s=0.05, retry_s=0.01)
 
 
+def test_a_late_answer_from_an_earlier_try_is_dropped_before_the_next():
+    class Late:
+        def __init__(self):
+            self.calls, self.waiting = 0, []
+        def open(self):
+            self.calls += 1
+            if self.calls == 1:
+                self.waiting = ["device-info"]      # the earlier try's answer, arriving late
+                raise mc.CompanionError("app start answered 13: None")
+            assert not self.waiting, "a stale answer was left for the next try"
+            return "info"
+        def pump(self, t):
+            return self.waiting.pop(0) if self.waiting else None
+    b = Late()
+    assert lm.open_when_booted(b, wait_s=5, retry_s=0) == "info" and b.calls == 2
+
+
 def test_fresh_ids_moves_a_counting_console_client_past_low_ids():
     import itertools
     class C:
