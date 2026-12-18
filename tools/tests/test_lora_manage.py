@@ -83,6 +83,9 @@ class Fake:
     # the manager's interface
     def iface(self, env):
         op, rid = env["op"], env["id"]
+        if rid in getattr(self, "held_ids", ()):
+            self.emit({"v": 1, "id": rid, "status": "invalid", "error": "id-in-use"})
+            return
         if op == "hello":
             self.emit({"v": 1, "id": rid, "status": "ok", "result": {"node_key": MGR_KEY}})
         elif op == "config.get":
@@ -152,6 +155,21 @@ def opened(fake=None, **kw):
 
 
 # ---- the radio guard ----
+
+def test_request_ids_do_not_reuse_ids_an_earlier_run_left_open_on_the_device():
+    fake = Fake()
+    fake.held_ids = {"b-%d" % i for i in range(1, 50)}   # an earlier process's ids, still held by the device
+    m = manager(fake).open()
+    assert m.radio == "868.3,125,10,5"
+
+
+def test_fresh_ids_moves_a_counting_console_client_past_low_ids():
+    import itertools
+    class C:
+        ids = itertools.count(1)
+    c = lm.fresh_ids(C())
+    assert next(c.ids) > 1000
+
 
 @pytest.mark.parametrize("radio,freq", [("869.618,62.5,8,5", (869618, 62500)), ("869.525,250,7,5", (869525, 250000))])
 def test_a_public_setting_is_refused_and_nothing_is_sent(radio, freq):

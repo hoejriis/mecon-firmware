@@ -23,6 +23,7 @@ otherwise the tool refuses. It never sets the radio. Ports are opened by serial_
 """
 import argparse
 import base64
+import itertools
 import json
 import os
 import re
@@ -94,6 +95,17 @@ class Outcome:
         return self.reply.get("error") if self.reply else None
 
 
+def fresh_ids(link):
+    """Start a link's request ids past every earlier run's. A device keeps an id it has not finished with (an open
+    rf.request), and a new process counting from 1 again gets "id-in-use" back for it."""
+    start = int(time.time() * 10) % 10 ** 9
+    if isinstance(getattr(link, "ids", None), int):
+        link.ids = start
+    elif hasattr(link, "ids"):
+        link.ids = itertools.count(start)
+    return link
+
+
 class LoraManager:
     """The manager's Companion (a meshcore_companion.Companion on a USB frame transport)."""
 
@@ -108,6 +120,7 @@ class LoraManager:
     # -- session
     def open(self):
         self.c.open()
+        fresh_ids(self.c)
         self.hello()
         self.check_radio()
         self.subscribe()
@@ -327,7 +340,7 @@ class CompanionLink:
     server_role = False
 
     def __init__(self, comp):
-        self.c = comp
+        self.c = fresh_ids(comp)
 
     def iface_request(self, op, args=None, timeout=10.0):
         return self.c.iface_request(op, args, timeout=timeout)
@@ -352,7 +365,7 @@ class ConsoleLink:
     server_role = True
 
     def __init__(self, client):
-        self.c = client
+        self.c = fresh_ids(client)
 
     def iface_request(self, op, args=None, timeout=10.0):
         try:
