@@ -34,8 +34,16 @@ def decide(event, plan, inherited, unit_state):
     return {"skip": skip, "mutation": mutation}
 
 
-def unit_context(event):
-    return "CI / unit (%s)" % event
+def unit_contexts(event):
+    """The unit run's status rows: the call job (`unit`) and the called workflow's own job (`test`) both report one."""
+    return ["CI / unit (%s)" % event, "CI / test (%s)" % event]
+
+
+def unit_state_of(statuses, event):
+    """A failure in either row is a failure; else the call job's state (None when neither row exists yet)."""
+    states = [main_inherit.newest_gate_state(statuses, c) for c in unit_contexts(event)]
+    failed = [s for s in states if s in FAILED]
+    return failed[0] if failed else states[0] if states[0] is not None else states[1]
 
 
 def changed_files(base_sha):
@@ -68,7 +76,7 @@ def main(argv):
     if event in ("pull_request", "push") and server_url != "https://github.com":
         try:
             statuses = main_inherit.all_statuses(server_url, repo, sha, token)
-            unit_state = main_inherit.newest_gate_state(statuses, unit_context(event))
+            unit_state = unit_state_of(statuses, event)
         except Exception as e:  # noqa: BLE001 - unknown: the work runs
             notes.append("unit state unknown (%s)" % type(e).__name__)
     d = decide(event, plan, inherited, unit_state)

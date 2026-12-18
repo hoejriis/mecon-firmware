@@ -63,7 +63,7 @@ def test_every_status_page_is_read_and_the_newest_row_wins(monkeypatch):
     monkeypatch.setattr(main_inherit, "api", api)
     rows = main_inherit.all_statuses("https://forge", "o/r", "sha", "t")
     assert len(rows) == 51 and len(pages) == 2
-    assert main_inherit.newest_gate_state(rows, called_plan.unit_context("pull_request")) == "failure"
+    assert called_plan.unit_state_of(rows, "pull_request") == "failure"
 
 
 def _main(monkeypatch, capsys, event, changed, statuses, sha="abc"):
@@ -144,3 +144,15 @@ def test_the_gate_state_reads_every_status_page(monkeypatch):
     pages = {"page=1": first, "page=2": gate}
     monkeypatch.setattr(main_inherit, "api", lambda s, r, path, t: next((v for k, v in pages.items() if k in path), []))
     assert main_inherit.gate_state("https://forge", "o/r", "head", "t") == "success"
+
+
+def test_a_failed_called_unit_job_counts_even_when_the_call_job_reads_success():
+    rows = [{"id": 1, "context": "CI / unit (pull_request)", "status": "success"},
+            {"id": 2, "context": "CI / test (pull_request)", "status": "failure"}]
+    assert called_plan.unit_state_of(rows, "pull_request") == "failure"
+
+
+def test_the_unit_state_comes_from_either_row_and_is_none_without_one():
+    assert called_plan.unit_state_of([{"id": 2, "context": "CI / test (push)", "status": "success"}], "push") == "success"
+    assert called_plan.unit_state_of([{"id": 3, "context": "CI / unit (push)", "status": "pending"}], "push") == "pending"
+    assert called_plan.unit_state_of([{"id": 4, "context": "CI / test (pull_request)", "status": "failure"}], "push") is None
