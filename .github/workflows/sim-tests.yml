@@ -5,16 +5,9 @@ name: Simulated boards
 # A pass is software verification on simulated boards, not a hardware claim.
 
 on:
-  # Called by the CI workflow (ci.yml), which decides from the changed paths whether this has work (Issue #50).
+  # Called by the CI workflow (ci.yml). The plan job decides itself whether this run has work (ci/called_plan.py): the
+  # caller's needs outputs never reach a called workflow on the forge (Issue #86).
   workflow_call:
-    inputs:
-      skip:
-        # 'true' when the caller has no work for this run (a push to main that inherits its pull request's full set): the
-        # plan is then none. The caller does not skip this job itself: the forge then leaves the shard matrix, whose plan
-        # never ran, blocked for good, and the gate with it.
-        type: string
-        required: false
-        default: 'false'
   workflow_dispatch:
     inputs:
       pytest_args:
@@ -49,9 +42,18 @@ jobs:
         env:
           PR: ${{ github.event_name == 'pull_request' && !(github.event.pull_request.draft == false && contains(github.event.pull_request.labels.*.name, 'full-ci')) }}
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          SKIP: ${{ inputs.skip }}
+          SKIP: 'false'
+          FORGE_TOKEN: ${{ github.token }}
         run: |
           p=full
+          # Called by CI (a pull_request or push event): decide here whether there is work, since the caller's needs
+          # outputs never reach a called workflow on the forge (Issue #86): no code change, an inherited push, or a
+          # failed unit run plans none.
+          case "${{ github.event_name }}" in pull_request|push)
+            python3 ci/called_plan.py "${{ github.event_name }}" "${{ github.server_url }}" "${{ github.repository }}" \
+              "${{ github.sha }}" "$BASE_SHA" > called.txt
+            if grep -qx skip=true called.txt; then SKIP=true; fi ;;
+          esac
           if [ "$SKIP" = true ]; then p=none; fi
           if [ "$PR" = true ] && [ "$SKIP" != true ]; then
             # --no-renames: a file moved out of a FULL path lists its old path too

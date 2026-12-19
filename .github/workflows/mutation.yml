@@ -63,6 +63,7 @@ jobs:
           # pull request from a fork. The repository variable SELF_HOSTED_OVERFLOW set to off keeps every batch on GitHub's runners.
           # On the forge there is one runner pool, so one lane: every batch is "hosted" and runs on the forge's CI runners.
           SELF_HOSTED_OK: ${{ github.server_url == 'https://github.com' && vars.SELF_HOSTED_OVERFLOW != 'off' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
+          FORGE_TOKEN: ${{ github.token }}
         run: |
           if [ "$FULL" = true ]; then
             echo "mode: full"; python3 sim/mutate_select.py full > mutants.txt
@@ -77,6 +78,13 @@ jobs:
             : > mutants.diff; [ -z "$BASE" ] || git diff "$BASE" HEAD -- sim/mutants > mutants.diff
             python3 sim/mutate_select.py spot changed.txt mutants.diff > mutants.txt
           fi
+          # Called by CI: the spot check runs only for a pull request whose change reaches mutated code and whose unit
+          # run did not fail. The caller cannot say so (its needs outputs never reach a called workflow; Issue #86).
+          if [ "$FULL" != true ]; then case "${{ github.event_name }}" in pull_request|push)
+            python3 ci/called_plan.py "${{ github.event_name }}" "${{ github.server_url }}" "${{ github.repository }}" \
+              "${{ github.sha }}" "${{ github.event.pull_request.base.sha }}" > called.txt
+            if ! grep -qx mutation=true called.txt; then echo "no spot check for this change"; : > mutants.txt; fi ;;
+          esac; fi
           sed -i '/^$/d' mutants.txt
           echo "$(wc -l < mutants.txt) mutants"
           # four to a batch, more once four would need over 240 jobs: the suite grows with every change
