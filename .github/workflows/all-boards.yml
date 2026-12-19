@@ -127,21 +127,33 @@ jobs:
           exit 1
       - name: Build shard ${{ matrix.shard.id }}
         run: |
+          set -o pipefail   # a failed build must fail its `if`, not be hidden by tee
           failed=()
           infra=0
+          : > fail-tails.txt
           df -h /
+          pio project config --json-output > pio-config.json
           for env in ${{ matrix.shard.envs }}; do
             echo "::group::$env"
-            # One PlatformIO core directory holds one IDF library set per chip: the ESP32-C6 envs use the stock one, the Heltec
-            # V3 and V4 envs each their own rebuilt one (docs/PLATFORM.md).
-            case "$env" in *C6*|*c6*) export PLATFORMIO_CORE_DIR="$HOME/.platformio-stock" ;; heltec_v4_*) export PLATFORMIO_CORE_DIR="$HOME/.platformio-v4" ;; *) unset PLATFORMIO_CORE_DIR ;; esac
+            # One PlatformIO core directory per platform source and IDF library set (ci/core_dir.py, Issue #91): the envs of
+            # a shard build one after another, and a stock espressif32 install takes the path the hybrid IDF envs read.
+            dir=$(python3 ci/core_dir.py pio-config.json "$env")
+            if [ -n "$dir" ]; then export PLATFORMIO_CORE_DIR="$dir"; else unset PLATFORMIO_CORE_DIR; fi
             # Packages first, with retries: a download outage is infrastructure, not a failed board (#258).
             if ! python3 tools/pio_fetch.py "$env"; then infra=1; echo "::endgroup::"; continue; fi
-            if bin/idf5_libs.sh "$env" && pio run ${PIO_JOBS:+-j $PIO_JOBS} -e "$env"; then echo "OK $env" >> results.txt; else echo "FAIL $env" >> results.txt; failed+=("$env"); fi
+            if (bin/idf5_libs.sh "$env" && pio run ${PIO_JOBS:+-j $PIO_JOBS} -e "$env") 2>&1 | tee env.log; then
+              echo "OK $env" >> results.txt
+            else
+              echo "FAIL $env" >> results.txt; failed+=("$env")
+              { echo "=== $env (core directory: ${dir:-default})"; tail -n 40 env.log; } >> fail-tails.txt
+            fi
             # A shard builds about 20 envs, and some runner images have too little disk to keep them all.
             rm -rf ".pio/build/$env" ".pio/libdeps/$env"
             echo "::endgroup::"
           done
+          # The failed envs' last lines again, at the end: an env built early in the shard is otherwise far above the tail
+          # of the job log (Issue #91).
+          if [ -s fail-tails.txt ]; then echo "::group::The last 40 lines of each failed env"; cat fail-tails.txt; echo "::endgroup::"; fi
           df -h /
           cat results.txt
           if [ "$infra" = 1 ]; then exit 1; fi   # pio_fetch.py has said which env and why
