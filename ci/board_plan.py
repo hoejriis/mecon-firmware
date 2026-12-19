@@ -34,13 +34,14 @@ PR_EXTRA = ["WioTrackerL1_loader",
 FIRMWARE_DIRS = ("src/", "include/", "lib/", "examples/", "variants/", "boards/", "arch/", "bin/")
 FIRMWARE_FILES = ("platformio.ini", "ci/lib-lock.json", "ci/release-variants.json", "ci/size-budget.txt",
                   "ci/known-upstream-failures.txt", ".github/workflows/target-boards.yml", "ci/board_plan.py",
-                  "tools/lib_lock.py", "tools/pio_fetch.py", "tools/stack_callgraph.py")
+                  "ci/called_plan.py", "tools/lib_lock.py", "tools/pio_fetch.py", "tools/stack_callgraph.py")
 # What every build shares: a change to any of these builds every env
 SHARED_DIRS = ("boards/",)
 # the tools the workflow's build job runs: a change to one can change or break every build
 BUILD_TOOLS = ("tools/lib_lock.py", "tools/pio_fetch.py", "tools/stack_callgraph.py")
 SHARED_FILES = ("platformio.ini", "ci/lib-lock.json", "ci/release-variants.json", "ci/size-budget.txt",
-                "ci/known-upstream-failures.txt", "ci/board_plan.py", ".github/workflows/target-boards.yml") + BUILD_TOOLS
+                "ci/known-upstream-failures.txt", "ci/board_plan.py", "ci/called_plan.py",
+                ".github/workflows/target-boards.yml") + BUILD_TOOLS
 
 
 def extra_scripts_of(text):

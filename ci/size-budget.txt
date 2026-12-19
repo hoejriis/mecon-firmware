@@ -133,17 +133,20 @@
 # The gate checked no budget between 2026-12-17 and Issue #86 (the board plan was always empty). The first real check, the
 # target-boards workflow run by hand on v0.4.20 (5455a404), measured WioTrackerL1_companion_radio_ble at 695,544 B flash, 1,272 B
 # over its row and 13,064 B under the part's 708,608 B; no other row was over. Its row is set to that use rounded up to a whole KB.
+# Browse counts in mqtt.status (For Issue #21, merged after v0.4.20): this PR's first real board run measured four rows over,
+# flash Heltec_v3_companion_radio_standalone 1,879,088 B (+48) and Heltec_v3_room_server 1,616,976 B (+80), RAM Heltec_v3_repeater
+# 85,044 B (+52) and heltec_v4_repeater 85,008 B (+16). Each cell raised to the measured use rounded up to a whole KB.
 Heltec_v3_companion_radio_ble           1477632     122880
-Heltec_v3_companion_radio_standalone    1879040     141312
+Heltec_v3_companion_radio_standalone    1880064     141312
 Heltec_v3_companion_radio_usb            731136      41984
 Heltec_v3_companion_radio_wifi          1462272     118784
-Heltec_v3_repeater                      1637376      84992
-Heltec_v3_room_server                   1616896      89088
+Heltec_v3_repeater                      1637376      86016
+Heltec_v3_room_server                   1617920      89088
 heltec_v4_companion_radio_ble           1498112     122880
 heltec_v4_companion_radio_standalone    1867776     141312
 heltec_v4_companion_radio_usb            722944      41984
 heltec_v4_companion_radio_wifi          1451008     118784
-heltec_v4_repeater                      1625088      84992
+heltec_v4_repeater                      1625088      86016
 heltec_v4_room_server                   1604608      89088
 t1000e_companion_radio_ble               659456     168960
 t1000e_companion_radio_usb               653312     164864
