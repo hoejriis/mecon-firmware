@@ -108,9 +108,10 @@ jobs:
 
   mutation:
     needs: [changes, unit]
-    # Pull requests only. Whether the change reaches mutated code is decided in the called list job (ci/called_plan.py):
-    # a condition on needs.changes here never held on the forge, so the spot check never ran (Issue #86).
-    if: ${{ !cancelled() && github.event_name == 'pull_request' }}
+    # Whether there is a spot check is decided in the called list job (ci/called_plan.py: pull requests whose change reaches
+    # mutated code). No event condition here: a caller's `if` is evaluated again inside the called jobs on the forge, where
+    # github.event_name is not the caller's, so `github.event_name == 'pull_request'` skipped the list on every PR (Issue #86).
+    if: ${{ !cancelled() }}
     uses: ./.github/workflows/mutation.yml
     secrets: inherit
 

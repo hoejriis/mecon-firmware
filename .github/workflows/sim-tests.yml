@@ -40,17 +40,19 @@ jobs:
           fetch-depth: 0   # the pull request's changes against its base
       - id: plan
         env:
-          PR: ${{ github.event_name == 'pull_request' && !(github.event.pull_request.draft == false && contains(github.event.pull_request.labels.*.name, 'full-ci')) }}
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
           SKIP: 'false'
           FORGE_TOKEN: ${{ github.token }}
         run: |
+          # The event as this called workflow can know it (ci/called_plan.py context; Issue #86): here github.event_name is not the caller's.
+          ctx=$(python3 ci/called_plan.py context)   # a failure stops the step (bash -e), not a silent empty eval
+          eval "$ctx"
+          PR=false; if [ "$EVENT" = pull_request ] && [ "$FULL_CI" != true ]; then PR=true; fi
           p=full
           # Called by CI (a pull_request or push event): decide here whether there is work, since the caller's needs
           # outputs never reach a called workflow on the forge (Issue #86): no code change, an inherited push, or a
           # failed unit run plans none.
-          case "${{ github.event_name }}" in pull_request|push)
-            python3 ci/called_plan.py "${{ github.event_name }}" "${{ github.server_url }}" "${{ github.repository }}" \
+          case "$EVENT" in pull_request|push)
+            python3 ci/called_plan.py "$EVENT" "${{ github.server_url }}" "${{ github.repository }}" \
               "${{ github.sha }}" "$BASE_SHA" > called.txt
             if grep -qx skip=true called.txt; then SKIP=true; fi ;;
           esac

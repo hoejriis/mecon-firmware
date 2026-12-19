@@ -19,9 +19,9 @@ on:
 
 # The weekly run and a run by hand finish and get a verdict (#146): a newer one waits, and GitHub keeps only the newest
 # pending run in the group. A spot check called from the CI workflow is cancelled with its caller, so it gets a group of
-# its own run.
+# its own run, by its pull request ref: inside a called workflow on the forge github.event_name is not the caller's (Issue #86).
 concurrency:
-  group: ${{ github.event_name == 'pull_request' && format('mutation-call-{0}', github.run_id) || format('mutation-{0}', github.ref) }}
+  group: ${{ startsWith(github.ref, 'refs/pull/') && format('mutation-call-{0}', github.run_id) || format('mutation-{0}', github.ref) }}
   cancel-in-progress: false
 
 permissions:
@@ -58,20 +58,23 @@ jobs:
         # Mutants run in batches: GitHub allows at most 256 jobs per matrix, and the suite has more mutants than that
         # (a matrix that is too large makes the whole run fail before any mutant job starts).
         env:
-          FULL: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && github.event.pull_request.draft == false && contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.action != 'labeled' || github.event.label.name == 'full-ci'))) }}
           # On GitHub, every third batch overflows to the project's self-hosted runners (no keys, the mecon-public label), never for a
           # pull request from a fork. The repository variable SELF_HOSTED_OVERFLOW set to off keeps every batch on GitHub's runners.
           # On the forge there is one runner pool, so one lane: every batch is "hosted" and runs on the forge's CI runners.
           SELF_HOSTED_OK: ${{ github.server_url == 'https://github.com' && vars.SELF_HOSTED_OVERFLOW != 'off' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
           FORGE_TOKEN: ${{ github.token }}
         run: |
+          # The event as this called workflow can know it (ci/called_plan.py context; Issue #86): here github.event_name is not the caller's.
+          ctx=$(python3 ci/called_plan.py context)   # a failure stops the step (bash -e), not a silent empty eval
+          eval "$ctx"
+          FULL=false; case "$EVENT" in schedule|workflow_dispatch) FULL=true ;; esac; if [ "$FULL_CI" = true ]; then FULL=true; fi
           if [ "$FULL" = true ]; then
             echo "mode: full"; python3 sim/mutate_select.py full > mutants.txt
           else
             # a PR diffs from where it left its base: GitHub checks a PR out as its merge commit, Forgejo as its head, so
             # HEAD^1 is the base only on GitHub (on Forgejo it was the PR's previous commit). A push to main runs no spot
             # check (Issue #30): the pull request ran it on the same change.
-            BASE=$(git merge-base "${{ github.event.pull_request.base.sha }}" HEAD || true)
+            BASE=$( [ -n "$BASE_SHA" ] && git merge-base "$BASE_SHA" HEAD || true)
             if [ -n "$BASE" ]; then git diff --name-only --no-renames "$BASE" HEAD > changed.txt
             else echo sim/mutate.sh > changed.txt; fi   # no usable base: the smoke set
             echo "mode: spot, $(wc -l < changed.txt) changed paths"
@@ -80,9 +83,9 @@ jobs:
           fi
           # Called by CI: the spot check runs only for a pull request whose change reaches mutated code and whose unit
           # run did not fail. The caller cannot say so (its needs outputs never reach a called workflow; Issue #86).
-          if [ "$FULL" != true ]; then case "${{ github.event_name }}" in pull_request|push)
-            python3 ci/called_plan.py "${{ github.event_name }}" "${{ github.server_url }}" "${{ github.repository }}" \
-              "${{ github.sha }}" "${{ github.event.pull_request.base.sha }}" > called.txt
+          if [ "$FULL" != true ]; then case "$EVENT" in pull_request|push)
+            python3 ci/called_plan.py "$EVENT" "${{ github.server_url }}" "${{ github.repository }}" \
+              "${{ github.sha }}" "$BASE_SHA" > called.txt
             if ! grep -qx mutation=true called.txt; then echo "no spot check for this change"; : > mutants.txt; fi ;;
           esac; fi
           sed -i '/^$/d' mutants.txt
