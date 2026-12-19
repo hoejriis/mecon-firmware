@@ -20,6 +20,9 @@ def test_a_stock_esp32_env_gets_its_own_directory():
     assert cd.core_dir("Ebyte_EoRa-S3_Repeater", STOCK, HOME) == HOME + "/.platformio-esp32-stock"
     assert cd.core_dir("x", "espressif32@6.10.0", HOME) == HOME + "/.platformio-esp32-stock"
     assert cd.core_dir("x", "espressif32", HOME) == HOME + "/.platformio-esp32-stock"
+    assert cd.core_dir("x", "platformio/espressif32", HOME) == HOME + "/.platformio-esp32-stock"
+    # another platform whose name only begins the same
+    assert cd.core_dir("x", "platformio/espressif32-foo", HOME) == ""
 
 
 def test_the_hybrid_envs_keep_the_default_directory():
@@ -48,6 +51,7 @@ def test_platform_of_reads_the_resolved_value():
     assert cd.platform_of(c, "a") == STOCK
     assert cd.platform_of(c, "b") == PIOARDUINO
     assert cd.platform_of(c, "missing") == ""
+    assert cd.platform_of([["env:n", [["board", "b"]]]], "n") == ""
 
 
 def test_main_prints_the_directory(tmp_path, capsys, monkeypatch):

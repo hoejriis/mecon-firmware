@@ -32,7 +32,7 @@ def platform_of(config, env):
 
 def is_stock_esp32(platform):
     p = platform.strip()
-    return p.startswith("platformio/espressif32") or p.startswith("espressif32@") or p == "espressif32"
+    return p in ("espressif32", "platformio/espressif32") or p.startswith(("platformio/espressif32@", "espressif32@"))
 
 
 def core_dir(env, platform, home):
