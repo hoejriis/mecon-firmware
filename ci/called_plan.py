@@ -9,10 +9,13 @@ A called workflow sees the caller's event, and none of the called workflows has 
 own, so either event means "called by CI". Any other event (a run by hand, a schedule) runs everything.
 
 Usage: called_plan.py <event> <server_url> <repo> <sha> <base_sha>   (token in $FORGE_TOKEN)
+       called_plan.py context   (EVENT=, BASE_SHA= and FULL_CI= lines from the job's own environment, for eval)
 Prints skip=true|false (the simulator and the board builds plan no work) and mutation=true|false (the pull request's
 mutation spot check runs), and the reasons on stderr.
 """
+import json
 import os
+import re
 import subprocess
 import sys
 
@@ -56,7 +59,62 @@ def changed_files(base_sha):
     return [l.strip() for l in out.splitlines() if l.strip()]
 
 
+def context(env):
+    """The run's event as a called workflow can know it (Issue #86, second part).
+
+    On the forge, `github.event_name` inside a called workflow is not the caller's event: the caller's
+    `github.event_name == 'pull_request'` condition, carried into the called jobs, never held there, and a
+    `case` on it matched neither pull_request nor push. So the event is read from what the job itself has:
+    the ref (refs/pull/... for a pull request) and the event payload file. A name of schedule or
+    workflow_dispatch is taken as it is (a run by hand or a weekly run of the workflow itself).
+    Returns (event, base_sha, full_ci, raw_name)."""
+    name = env.get("GITHUB_EVENT_NAME", "")
+    ref = env.get("GITHUB_REF", "")
+    payload = {}
+    try:
+        with open(env.get("GITHUB_EVENT_PATH", "")) as f:
+            payload = json.load(f)
+    except (OSError, ValueError):
+        pass
+    pr = payload.get("pull_request") if isinstance(payload, dict) else None
+    pr = pr if isinstance(pr, dict) else {}
+    if pr or ref.startswith("refs/pull/"):
+        event = "pull_request"
+    elif name in ("schedule", "workflow_dispatch"):
+        event = name
+    elif ref.startswith(("refs/heads/", "refs/tags/")):
+        event = "push"
+    else:
+        event = name or "unknown"
+    base = (pr.get("base") or {}).get("sha", "") if isinstance(pr.get("base"), dict) else ""
+    if not re.fullmatch(r"[0-9a-f]{7,64}", base or ""):
+        base = ""
+    if event == "pull_request" and not base:
+        # no base in the payload: the base branch's tip (the checkout fetches every branch)
+        ref_name = env.get("GITHUB_BASE_REF") or (pr.get("base") or {}).get("ref") or "main"
+        if re.fullmatch(r"[A-Za-z0-9._/-]+", str(ref_name)):
+            try:
+                base = subprocess.check_output(["git", "rev-parse", "--verify", "-q", "origin/%s^{commit}" % ref_name],
+                                               text=True, stderr=subprocess.DEVNULL).strip()
+            except (subprocess.CalledProcessError, OSError):
+                base = ""
+        if not re.fullmatch(r"[0-9a-f]{7,64}", base):
+            base = ""
+    labels = [l.get("name") for l in pr.get("labels") or [] if isinstance(l, dict)]
+    full_ci = event == "pull_request" and pr.get("draft") is False and "full-ci" in labels
+    return event, base, full_ci, name
+
+
 def main(argv):
+    if len(argv) > 1 and argv[1] == "context":
+        # shell assignments, every value from a fixed set or hex-checked: `eval "$(python3 ci/called_plan.py context)"`
+        event, base, full_ci, raw = context(os.environ)
+        print("EVENT=%s" % (event if re.fullmatch(r"[a-z_]+", event) else "unknown"))
+        print("BASE_SHA=%s" % base)
+        print("FULL_CI=%s" % ("true" if full_ci else "false"))
+        print("context: event=%s (GITHUB_EVENT_NAME=%r, GITHUB_REF=%r) base=%s full_ci=%s" % (
+            event, raw, os.environ.get("GITHUB_REF", ""), base[:8] or "none", full_ci), file=sys.stderr)
+        return
     event, server_url, repo, sha, base_sha = (argv[1:6] + [""] * 5)[:5]
     token = os.environ.get("FORGE_TOKEN", "")
     plan, inherited, unit_state, notes = {"code": True, "floor": True, "mutation": True}, False, None, []

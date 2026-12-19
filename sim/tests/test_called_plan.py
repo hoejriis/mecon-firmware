@@ -156,3 +156,91 @@ def test_the_unit_state_comes_from_either_row_and_is_none_without_one():
     assert called_plan.unit_state_of([{"id": 2, "context": "CI / test (push)", "status": "success"}], "push") == "success"
     assert called_plan.unit_state_of([{"id": 3, "context": "CI / unit (push)", "status": "pending"}], "push") == "pending"
     assert called_plan.unit_state_of([{"id": 4, "context": "CI / test (pull_request)", "status": "failure"}], "push") is None
+
+
+def _ctx(tmp_path, name, ref, payload=None):
+    env = {"GITHUB_EVENT_NAME": name, "GITHUB_REF": ref}
+    if payload is not None:
+        p = tmp_path / "event.json"
+        p.write_text(__import__("json").dumps(payload))
+        env["GITHUB_EVENT_PATH"] = str(p)
+    return called_plan.context(env)
+
+
+PR_PAYLOAD = {"pull_request": {"draft": False, "base": {"sha": "3ce5f3ced757d9c21dabf021cc41054fba1e4855"},
+                               "labels": [{"name": "P2"}]}}
+
+
+def test_a_called_job_knows_a_pull_request_by_its_ref_or_payload_whatever_its_event_name(tmp_path):
+    # Issue #86: inside a called workflow on the forge, github.event_name is not the caller's pull_request
+    ev, base, full_ci, _ = _ctx(tmp_path, "workflow_call", "refs/pull/93/head", PR_PAYLOAD)
+    assert (ev, base, full_ci) == ("pull_request", "3ce5f3ced757d9c21dabf021cc41054fba1e4855", False)
+    assert _ctx(tmp_path, "", "refs/pull/93/head")[0] == "pull_request"
+    assert _ctx(tmp_path, "push", "refs/heads/main", PR_PAYLOAD)[0] == "pull_request"
+
+
+def test_a_called_job_knows_a_push_by_its_branch_ref(tmp_path):
+    assert _ctx(tmp_path, "workflow_call", "refs/heads/main", {"ref": "refs/heads/main"})[:3] == ("push", "", False)
+    assert _ctx(tmp_path, "push", "refs/tags/v0.4.20")[0] == "push"
+
+
+def test_a_run_by_hand_or_a_schedule_keeps_its_name(tmp_path):
+    assert _ctx(tmp_path, "workflow_dispatch", "refs/heads/main")[0] == "workflow_dispatch"
+    assert _ctx(tmp_path, "schedule", "refs/heads/main")[0] == "schedule"
+
+
+def test_full_ci_needs_the_label_on_a_ready_pull_request(tmp_path):
+    ready = {"pull_request": {"draft": False, "base": {"sha": "abcdef1"}, "labels": [{"name": "full-ci"}]}}
+    draft = {"pull_request": {"draft": True, "base": {"sha": "abcdef1"}, "labels": [{"name": "full-ci"}]}}
+    assert _ctx(tmp_path, "x", "refs/pull/1/head", ready)[2] is True
+    assert _ctx(tmp_path, "x", "refs/pull/1/head", draft)[2] is False
+
+
+def test_the_context_prints_only_safe_shell_assignments(tmp_path, monkeypatch, capsys):
+    evil = {"pull_request": {"draft": False, "base": {"sha": "$(touch pwned)"}, "labels": []}}
+    p = tmp_path / "e.json"
+    p.write_text(__import__("json").dumps(evil))
+    monkeypatch.setenv("GITHUB_EVENT_PATH", str(p))
+    monkeypatch.setenv("GITHUB_EVENT_NAME", "a;b")
+    monkeypatch.setenv("GITHUB_REF", "refs/pull/1/head")
+    called_plan.main(["x", "context"])
+    out = capsys.readouterr().out.splitlines()
+    assert out == ["EVENT=pull_request", "BASE_SHA=", "FULL_CI=false"]
+
+
+def test_the_called_plan_steps_use_the_derived_event_not_the_expression():
+    for name, job, step in (("sim-tests.yml", "plan", "plan"), ("target-boards.yml", "plan", "plan"),
+                            ("mutation.yml", "list", "list")):
+        steps = _wf(name)["jobs"][job]["steps"]
+        run = next(s for s in steps if s.get("id") == step)
+        assert 'eval "$(python3 ci/called_plan.py context)"' in run["run"], name
+        assert "${{ github.event_name }}" not in run["run"], name
+        # SELF_HOSTED_OK applies on GitHub only (it starts with the github.com server check)
+        env = {k: v for k, v in (run.get("env") or {}).items() if k != "SELF_HOSTED_OK"}
+        assert "github.event_name" not in str(env), name
+        assert "github.event.pull_request.base.sha" not in run["run"], name
+
+
+def test_no_call_job_carries_an_event_condition():
+    # a caller's `if` is evaluated again in the called jobs, where the event name is not the caller's
+    jobs = _wf("ci.yml")["jobs"]
+    for name, job in jobs.items():
+        if "uses" in job:
+            assert "event_name" not in str(job.get("if", "")), name
+
+
+def test_a_pull_request_without_a_base_in_its_payload_uses_the_base_branch_tip(tmp_path, monkeypatch):
+    calls = []
+
+    def fake(cmd, **kw):
+        calls.append(cmd)
+        return "1111111111111111111111111111111111111111\n"
+    monkeypatch.setattr(called_plan.subprocess, "check_output", fake)
+    env = {"GITHUB_EVENT_NAME": "workflow_call", "GITHUB_REF": "refs/pull/7/head", "GITHUB_BASE_REF": "main"}
+    ev, base, _, _ = called_plan.context(env)
+    assert (ev, base) == ("pull_request", "1" * 40)
+    assert calls and calls[0][-1] == "origin/main^{commit}"
+    # a hostile ref name is not handed to git
+    calls.clear()
+    env["GITHUB_BASE_REF"] = "main;rm -rf /"
+    assert called_plan.context(env)[1] == "" and not calls

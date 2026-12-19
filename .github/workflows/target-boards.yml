@@ -41,20 +41,21 @@ jobs:
         env:
           SKIP: 'false'
           FORGE_TOKEN: ${{ github.token }}
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          FULL: ${{ github.event_name != 'pull_request' || (github.event.pull_request.draft == false && contains(github.event.pull_request.labels.*.name, 'full-ci')) }}
         run: |
+          # The event as this called workflow can know it (ci/called_plan.py context; Issue #86): here github.event_name is not the caller's.
+          eval "$(python3 ci/called_plan.py context)"
+          FULL=true; if [ "$EVENT" = pull_request ] && [ "$FULL_CI" != true ]; then FULL=false; fi; export FULL
           # Called by CI: decide here whether there is work (the caller's needs outputs never reach us; Issue #86)
-          case "${{ github.event_name }}" in pull_request|push)
-            python3 ci/called_plan.py "${{ github.event_name }}" "${{ github.server_url }}" "${{ github.repository }}" \
+          case "$EVENT" in pull_request|push)
+            python3 ci/called_plan.py "$EVENT" "${{ github.server_url }}" "${{ github.repository }}" \
               "${{ github.sha }}" "$BASE_SHA" > called.txt
             if grep -qx skip=true called.txt; then SKIP=true; fi ;;
           esac
           if [ "$SKIP" = true ]; then echo 'envs=[]' >> "$GITHUB_OUTPUT"; echo 'full=false' >> "$GITHUB_OUTPUT"; echo 'no work for this run (ci/called_plan.py)'; exit 0; fi
           # from where the PR left its base (GitHub checks a PR out as its merge commit, Forgejo as its head); no base found: every env
           : > changed.txt
-          if [ "${{ github.event_name }}" = pull_request ]; then
-            if BASE=$(git merge-base "${{ github.event.pull_request.base.sha }}" HEAD); then git diff --name-only --no-renames "$BASE" HEAD > changed.txt
+          if [ "$EVENT" = pull_request ]; then
+            if BASE=$(git merge-base "$BASE_SHA" HEAD); then git diff --name-only --no-renames "$BASE" HEAD > changed.txt
             else echo platformio.ini > changed.txt; fi
           fi
           python3 ci/board_plan.py
