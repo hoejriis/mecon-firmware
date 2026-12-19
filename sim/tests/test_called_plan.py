@@ -213,7 +213,7 @@ def test_the_called_plan_steps_use_the_derived_event_not_the_expression():
                             ("mutation.yml", "list", "list")):
         steps = _wf(name)["jobs"][job]["steps"]
         run = next(s for s in steps if s.get("id") == step)
-        assert 'eval "$(python3 ci/called_plan.py context)"' in run["run"], name
+        assert 'ctx=$(python3 ci/called_plan.py context)' in run["run"] and 'eval "$ctx"' in run["run"], name
         assert "${{ github.event_name }}" not in run["run"], name
         # SELF_HOSTED_OK applies on GitHub only (it starts with the github.com server check)
         env = {k: v for k, v in (run.get("env") or {}).items() if k != "SELF_HOSTED_OK"}
@@ -244,3 +244,18 @@ def test_a_pull_request_without_a_base_in_its_payload_uses_the_base_branch_tip(t
     calls.clear()
     env["GITHUB_BASE_REF"] = "main;rm -rf /"
     assert called_plan.context(env)[1] == "" and not calls
+
+
+def test_full_ci_holds_when_the_payload_has_no_draft_key(tmp_path):
+    nodraft = {"pull_request": {"base": {"sha": "abcdef1"}, "labels": [{"name": "full-ci"}]}}
+    assert _ctx(tmp_path, "x", "refs/pull/1/head", nodraft)[2] is True
+
+
+def test_the_boards_plan_exports_full_for_board_plan():
+    run = next(s for s in _wf("target-boards.yml")["jobs"]["plan"]["steps"] if s.get("id") == "plan")["run"]
+    assert "export FULL" in run and run.index("export FULL") < run.index("python3 ci/board_plan.py")
+
+
+def test_a_called_mutation_run_has_a_group_of_its_own_by_its_ref():
+    group = _wf("mutation.yml")["concurrency"]["group"]
+    assert "startsWith(github.ref, 'refs/pull/')" in group and "event_name" not in group

@@ -43,7 +43,8 @@ jobs:
           FORGE_TOKEN: ${{ github.token }}
         run: |
           # The event as this called workflow can know it (ci/called_plan.py context; Issue #86): here github.event_name is not the caller's.
-          eval "$(python3 ci/called_plan.py context)"
+          ctx=$(python3 ci/called_plan.py context)   # a failure stops the step (bash -e), not a silent empty eval
+          eval "$ctx"
           FULL=true; if [ "$EVENT" = pull_request ] && [ "$FULL_CI" != true ]; then FULL=false; fi; export FULL
           # Called by CI: decide here whether there is work (the caller's needs outputs never reach us; Issue #86)
           case "$EVENT" in pull_request|push)

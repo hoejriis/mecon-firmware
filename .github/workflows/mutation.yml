@@ -19,9 +19,9 @@ on:
 
 # The weekly run and a run by hand finish and get a verdict (#146): a newer one waits, and GitHub keeps only the newest
 # pending run in the group. A spot check called from the CI workflow is cancelled with its caller, so it gets a group of
-# its own run.
+# its own run, by its pull request ref: inside a called workflow on the forge github.event_name is not the caller's (Issue #86).
 concurrency:
-  group: ${{ github.event_name == 'pull_request' && format('mutation-call-{0}', github.run_id) || format('mutation-{0}', github.ref) }}
+  group: ${{ startsWith(github.ref, 'refs/pull/') && format('mutation-call-{0}', github.run_id) || format('mutation-{0}', github.ref) }}
   cancel-in-progress: false
 
 permissions:
@@ -65,7 +65,8 @@ jobs:
           FORGE_TOKEN: ${{ github.token }}
         run: |
           # The event as this called workflow can know it (ci/called_plan.py context; Issue #86): here github.event_name is not the caller's.
-          eval "$(python3 ci/called_plan.py context)"
+          ctx=$(python3 ci/called_plan.py context)   # a failure stops the step (bash -e), not a silent empty eval
+          eval "$ctx"
           FULL=false; case "$EVENT" in schedule|workflow_dispatch) FULL=true ;; esac; if [ "$FULL_CI" = true ]; then FULL=true; fi
           if [ "$FULL" = true ]; then
             echo "mode: full"; python3 sim/mutate_select.py full > mutants.txt

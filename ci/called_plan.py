@@ -101,7 +101,7 @@ def context(env):
         if not re.fullmatch(r"[0-9a-f]{7,64}", base):
             base = ""
     labels = [l.get("name") for l in pr.get("labels") or [] if isinstance(l, dict)]
-    full_ci = event == "pull_request" and pr.get("draft") is False and "full-ci" in labels
+    full_ci = event == "pull_request" and pr.get("draft") is not True and "full-ci" in labels   # no draft key: ready
     return event, base, full_ci, name
 
 
