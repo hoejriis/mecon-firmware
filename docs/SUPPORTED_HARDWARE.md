@@ -75,6 +75,7 @@ One management model covers every path: an operation means the same wherever it 
 
 - **Physical access bypasses signatures.** No board's bootloader checks signatures, and, by project decision, no secure boot or flash encryption is configured. Someone with the device and a cable can enter the bootloader (BOOT button, double reset or a 1200-baud touch) and install any image. Signed updates protect the remote paths only.
 - **Companion contact capacity varies by board.** On the Heltec boards and the Wio Tracker L1 it follows free flash and heap, and never drops below the stock count while space allows ([contacts](CONTACTS.md)). The T1000-E Companion keeps the stock fixed table, a hardware limit: its small file system cannot hold the store beside the stock data.
+- **The Wio Tracker L1 BLE Companion is nearly out of flash.** On v0.4.20 its image is 695,544 B of the 708,608 B application part, which leaves 13,064 B (1.8 %). It already builds its project sources at -O2 and leaves out BLE debug logging to fit. A feature that adds more than that will not fit this build until the image is reduced. The other Wio Tracker L1 builds have more room.
 - **Memory headroom is tighter on the Heltec V3.** During a TLS MQTT session it has less free heap than the V4 ([runtime platform](PLATFORM.md)).
 - **BLE bonds do not carry over from older builds.** On the Heltec boards, firmware built on the earlier Bluedroid stack keeps its bonds apart from this one, and the Bluetooth address changes. Forget the device on the phone and pair again ([runtime platform](PLATFORM.md)).
 

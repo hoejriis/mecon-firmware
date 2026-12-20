@@ -275,7 +275,7 @@ These rows are from v0.4.0's release notes and the release-day board record. The
 
 Not run on a board for this release: a signed update to v0.4.0 from an earlier release; a file system damaged by a real cut write (the check drove the assert path); the protective sleep's trial boot, brownout boot and resume by voltage, and its busy gate (simulator only, or not run); current, wake time and rail state in sleep; and the Wio-E5 mini Companion, which has no release build.
 
-## v0.4.1 to v0.4.17 releases
+## v0.4.1 to v0.4.20 releases
 
 From these releases' notes. Each image was written over the cable, after the board's MAC or USB serial was checked and, on an ESP32, its boot slot read. None was installed by a signed update.
 
@@ -299,8 +299,10 @@ From these releases' notes. Each image was written over the cable, after the boa
 | v0.4.16 on a Heltec V3 Companion: messages kept during a broker outage, three outages, two Wi-Fi profiles, a static TLS broker | 10 sent, 8 kept (`lost` 2, as designed), delivered over MQTT by `inbox.list` in order; back on the broker 171 s after it returned; no reboot. Wi-Fi stayed up throughout, so the blind-join recovery was not exercised | 2026-12-13, bench run, `connectivity` stream |
 | v0.4.17 on a Heltec V3 Wi-Fi Companion: `device.reboot` over the cable with a TLS broker session | the broker logged `Received DISCONNECT` 2 s after the request and a clean disconnect, with no will published; the new boot connected 8 s later | 2026-12-13, bench run, broker log |
 | v0.4.18 on a Heltec V3 Wi-Fi Companion: MQTT broker discovery by mDNS and site hand-over (two throwaway TLS brokers on a private test access point, a discovery profile with a fingerprint anchor) | connected to broker A `tls=verified`; with A stopped and gone silent, it browsed every 60 s and connected to broker B of the same site on the first browse that saw it (`tls=verified`); a broker advertising another site was answered three times and contacted 0 times. **Only with unicast mDNS answers:** a standard responder answering the device's QM queries by multicast was never taken (5 min and 15 min, no connect attempt); a responder that sent the same records unicast to the querying port was taken on the first browse, twice. The cause, the access point or the device's multicast reception, is not isolated | 2026-12-18, v0.4.18, bench run, broker logs |
+| v0.4.20 Heltec V3 Companion factory image (`.factory.bin`), written at offset 0 to a fully erased test board | size and SHA-256 matched the signed factory manifest; the board booted in 3.8 s; a Companion sends no advert at boot, and its radio was set before anything else was asked of it (the air was not monitored; the private radio setting was then saved and read back after a reboot and a hard reset). The other five factory images were not written to a board | 2026-12-18, test-board run (the write and the radio read-back are also in the v0.4.20 release notes) |
+| v0.4.20 Heltec V3 Repeater image, written over the cable without an erase, after a private radio setting was saved | answers `hello` as a Repeater on `v1.19.0-mecon.0.4.20`; the private radio setting read back after boot | 2026-12-18, v0.4.20 release notes |
 
-Not run on a board for these releases: a signed update onto any of them; the Wi-Fi stack restart, reboot net and reboot-loop back-off; the compact report's `connectivity` field; `net.restart`, `device.reboot` over LoRa and `rf.request` on a Repeater; the loader in a release build; an image sent over LoRa into the Wio Tracker L1 stage.
+Not run on a board for these releases: a signed update onto any of them; the factory image of every variant but the Heltec V3 Companion; the Wi-Fi stack restart, reboot net and reboot-loop back-off; the compact report's `connectivity` field; `net.restart`, `device.reboot` over LoRa and `rf.request` on a Repeater; the loader in a release build; an image sent over LoRa into the Wio Tracker L1 stage.
 
 ## Not yet verified on hardware
 
