@@ -203,6 +203,8 @@ def test_the_context_prints_only_safe_shell_assignments(tmp_path, monkeypatch, c
     monkeypatch.setenv("GITHUB_EVENT_PATH", str(p))
     monkeypatch.setenv("GITHUB_EVENT_NAME", "a;b")
     monkeypatch.setenv("GITHUB_REF", "refs/pull/1/head")
+    # the bad base falls back to origin/<base ref>, which exists in a push checkout of main: name one that does not
+    monkeypatch.setenv("GITHUB_BASE_REF", "no-such-branch-for-this-test")
     called_plan.main(["x", "context"])
     out = capsys.readouterr().out.splitlines()
     assert out == ["EVENT=pull_request", "BASE_SHA=", "FULL_CI=false"]
@@ -259,3 +261,13 @@ def test_the_boards_plan_exports_full_for_board_plan():
 def test_a_called_mutation_run_has_a_group_of_its_own_by_its_ref():
     group = _wf("mutation.yml")["concurrency"]["group"]
     assert "startsWith(github.ref, 'refs/pull/')" in group and "event_name" not in group
+
+
+def test_a_change_with_no_mutants_gives_the_mutant_job_a_matrix_to_skip():
+    # on the forge a matrix that expands to nothing gets no task and blocks the run (PR runs with 0 mutants hung the gate)
+    job = _wf("mutation.yml")["jobs"]["mutant"]
+    matrix = job["strategy"]["matrix"]["mutant"]
+    assert "needs.list.outputs.mutants != '[]' && needs.list.outputs.mutants ||" in matrix
+    fallback = __import__("re").search(r"\|\|\s*'(\[.*\])'\s*\)", matrix).group(1)
+    assert __import__("json").loads(fallback) == [{"m": "none", "lane": "hosted"}]
+    assert job["if"].strip() == "needs.list.outputs.mutants != '[]'"

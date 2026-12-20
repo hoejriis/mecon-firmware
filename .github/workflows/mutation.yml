@@ -115,7 +115,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        mutant: ${{ fromJson(needs.list.outputs.mutants) }}
+        # Never an empty matrix: on the forge a job whose matrix expands to nothing gets no task and stays blocked, and the
+        # run with it (a change that reaches no mutant hung CI's gate). One placeholder entry lets the `if` above skip it.
+        mutant: ${{ fromJson(needs.list.outputs.mutants != '[]' && needs.list.outputs.mutants || '[{"m":"none","lane":"hosted"}]') }}
     env:
       SIM_NO_DOCKER: '1'
     steps:
