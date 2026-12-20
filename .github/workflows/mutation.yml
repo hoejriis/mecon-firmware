@@ -13,8 +13,10 @@ on:
   # Called by the CI workflow (ci.yml), which decides from the changed paths whether this has work (Issue #50).
   workflow_call:
   schedule:
-    # GitHub starts scheduled runs hours late, so this is set for a Sunday evening, to be done by Monday morning.
-    - cron: '47 20 * * 0'   # weekly, after that evening's All boards nightly (19:17), so the two do not share the runners
+    # Weekly, Sunday 00:40 UTC, inside the nightly window. It shares the night's runners with Saturday's All boards
+    # nightly (23:30, at most three shards at a time); both are advisory and the forge's pool floor keeps their waiting
+    # jobs behind pull request and main jobs.
+    - cron: '40 0 * * 0'
   workflow_dispatch:
 
 # The weekly run and a run by hand finish and get a verdict (#146): a newer one waits, and GitHub keeps only the newest

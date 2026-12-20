@@ -9,8 +9,10 @@ name: All boards
 
 on:
   schedule:
-    # GitHub starts scheduled runs hours late (#267), so this is set for the evening to be done by morning.
-    - cron: '17 19 * * *'
+    # Starts inside the nightly window (22:30-02:00 UTC), in a slot no other nightly of the forge starts in. With the cap
+    # on parallel shards below it runs about 6-11 hours (24 shards of 45-80 minutes, three at a time), so it ends in the
+    # morning while leaving the rest of the pool to pull requests and main.
+    - cron: '30 23 * * *'
   workflow_dispatch:
     inputs:
       force_fail:
@@ -58,8 +60,9 @@ jobs:
           SCHEDULED: ${{ github.event_name == 'schedule' && github.server_url != 'https://github.com' }}
         run: |
           run=true
-          # Sundays always build: a dependency fetched by version range can break an unchanged commit
-          if [ "$SCHEDULED" = true ] && [ "$(date -u +%u)" != 7 ]; then
+          # Sundays always build: a dependency fetched by version range can break an unchanged commit. The day is read
+          # six hours back, so Sunday's 23:30 run still counts as Sunday's when it starts after midnight.
+          if [ "$SCHEDULED" = true ] && [ "$(python3 -c 'import datetime as d; print((d.datetime.now(d.timezone.utc) - d.timedelta(hours=6)).isoweekday())')" != 7 ]; then
             green=$(curl -fsS --max-time 30 -H "Authorization: token $TOKEN" "$API" | python3 -c '
           import json, sys
           runs = json.load(sys.stdin).get("workflow_runs", [])
@@ -103,6 +106,9 @@ jobs:
     runs-on: ${{ github.server_url == 'https://github.com' && 'ubuntu-latest' || 'mecon-fw-ci' }}
     strategy:
       fail-fast: false
+      # At most three shards hold a runner at once: the run is advisory, and a pull request's or main's gate jobs queued
+      # behind 24 shards of 45-80 minutes each waited about 9 hours for a runner (2026-12-19).
+      max-parallel: 3
       matrix:
         shard: ${{ fromJson(needs.plan.outputs.shards) }}
     steps:
