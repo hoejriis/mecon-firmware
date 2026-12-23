@@ -19,12 +19,15 @@ on:
     - cron: '40 0 * * 0'
   workflow_dispatch:
 
-# The weekly run and a run by hand finish and get a verdict (#146): a newer one waits, and GitHub keeps only the newest
-# pending run in the group. A spot check called from the CI workflow is cancelled with its caller, so it gets a group of
-# its own run, by its pull request ref: inside a called workflow on the forge github.event_name is not the caller's (Issue #86).
+# A run by hand finishes and gets a verdict (#146): a newer one waits, and GitHub keeps only the newest pending run in
+# the group. The weekly run is the exception (Issue #102): a newer scheduled run cancels an older one still going, so a
+# stuck week cannot hold the nightly runners into the next. A spot check called from the CI workflow is cancelled with its
+# caller, so it gets a group of its own run, by its pull request ref: inside a called workflow on the forge
+# github.event_name is not the caller's (Issue #86), so only a top-level scheduled run is ever cancelled. Scheduled runs
+# have a group of their own: the run a push to main calls has ref refs/heads/main too, and must not be cancelled by one.
 concurrency:
-  group: ${{ startsWith(github.ref, 'refs/pull/') && format('mutation-call-{0}', github.run_id) || format('mutation-{0}', github.ref) }}
-  cancel-in-progress: false
+  group: ${{ github.event_name == 'schedule' && 'mutation-schedule' || (startsWith(github.ref, 'refs/pull/') && format('mutation-call-{0}', github.run_id) || format('mutation-{0}', github.ref)) }}
+  cancel-in-progress: ${{ github.event_name == 'schedule' }}
 
 permissions:
   contents: read
@@ -90,6 +93,21 @@ jobs:
               "${{ github.sha }}" "$BASE_SHA" > called.txt
             if ! grep -qx mutation=true called.txt; then echo "no spot check for this change"; : > mutants.txt; fi ;;
           esac; fi
+          # Issue #102: the weekly run on a commit that the last finished scheduled run (any result but cancelled) already
+          # tested runs nothing: a red run has raised its alarm, and the same commit again only repeats it. A run by hand,
+          # a spot check and any error asking the forge run as before.
+          if [ "$EVENT" = schedule ] && [ "${{ github.server_url }}" != 'https://github.com' ]; then
+            last=$(curl -fsS --max-time 30 -H "Authorization: token $FORGE_TOKEN" "${{ github.server_url }}/api/v1/repos/${{ github.repository }}/actions/runs?workflow_id=mutation.yml&limit=50" | python3 -c '
+          import json, sys
+          runs = json.load(sys.stdin).get("workflow_runs", [])
+          done = [r for r in runs if r.get("workflow_id") == "mutation.yml" and r.get("trigger_event") == "schedule"
+                  and r.get("status") in ("success", "failure")]
+          print(done[0]["commit_sha"] if done else "")
+          ') || last=""
+            if [ -n "$last" ] && [ "$last" = "${{ github.sha }}" ]; then
+              echo "main has not moved since the last scheduled run on $last: no mutants"; : > mutants.txt
+            fi
+          fi
           sed -i '/^$/d' mutants.txt
           echo "$(wc -l < mutants.txt) mutants"
           # four to a batch, more once four would need over 240 jobs: the suite grows with every change
@@ -105,7 +123,9 @@ jobs:
     needs: list
     if: needs.list.outputs.mutants != '[]'   # a change that touches no mutant: nothing to run (the check shows skipped)
     # on the forge every batch runs in the CI image (the self-hosted labels there map to a bare image with no tools)
-    runs-on: ${{ github.server_url != 'https://github.com' && 'mecon-fw-ci' || (matrix.mutant.lane == 'self-hosted' && fromJSON('["self-hosted", "mecon-public", "X64"]') || 'ubuntu-latest') }}
+    # The weekly run and a run by hand go to the pool's nightly runners (the image label first, then the lane); a called
+    # spot check (github.event_name is 'workflow_call' there) keeps the gating lane.
+    runs-on: ${{ github.server_url != 'https://github.com' && ((github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && fromJSON('["mecon-fw-ci", "nightly"]') || 'mecon-fw-ci') || (matrix.mutant.lane == 'self-hosted' && fromJSON('["self-hosted", "mecon-public", "X64"]') || 'ubuntu-latest') }}
     # A batch takes 4.5 min typically and 9.7 min at the most (198 batches on main, 2026-10-30). A job that runs
     # three times that long is stuck or has lost its runner: it fails, and main's run goes red, rather than
     # sitting with no result. Batches have grown since: a full run on 2026-12-06 took 11 to 29 min a batch on the hosted

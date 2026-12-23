@@ -50,28 +50,41 @@ jobs:
       # a nightly that builds nothing still names one empty shard: a matrix is never expanded from an empty value
       shards: '${{ steps.plan.outputs.shards || ''[{"id": 0, "envs": ""}]'' }}'
       run: ${{ steps.moved.outputs.run }}
+      drift: ${{ steps.moved.outputs.drift }}
     steps:
       - id: moved
-        # Issue #30: a nightly on a commit that already had a green nightly builds nothing (main has not moved), except on
-        # Sundays. Only the forge's run list is asked; any error, a dispatch or a pull request builds.
+        # Issue #102: a nightly builds only when main moved. It asks the forge's run list which commit the last finished
+        # scheduled run (any result but cancelled or skipped) tested: a red run has already raised its alarm, and the same
+        # commit again only repeats it. On the same commit: nothing to build, except on Sundays, where a dependency fetched
+        # by version range can break an unchanged commit, so a drift set (one env per platform family, ci/drift_envs.py)
+        # builds instead of every env. A commit that moved builds in full, Sunday or not. Only the run list is asked; any
+        # error, a dispatch or a pull request builds in full.
         env:
           TOKEN: ${{ github.token }}
           API: ${{ github.server_url }}/api/v1/repos/${{ github.repository }}/actions/runs?workflow_id=all-boards.yml&limit=50
           SCHEDULED: ${{ github.event_name == 'schedule' && github.server_url != 'https://github.com' }}
         run: |
           run=true
-          # Sundays always build: a dependency fetched by version range can break an unchanged commit. The day is read
-          # six hours back, so Sunday's 23:30 run still counts as Sunday's when it starts after midnight.
-          if [ "$SCHEDULED" = true ] && [ "$(python3 -c 'import datetime as d; print((d.datetime.now(d.timezone.utc) - d.timedelta(hours=6)).isoweekday())')" != 7 ]; then
-            green=$(curl -fsS --max-time 30 -H "Authorization: token $TOKEN" "$API" | python3 -c '
+          drift=false
+          if [ "$SCHEDULED" = true ]; then
+            last=$(curl -fsS --max-time 30 -H "Authorization: token $TOKEN" "$API" | python3 -c '
           import json, sys
           runs = json.load(sys.stdin).get("workflow_runs", [])
-          print(" ".join(r["commit_sha"] for r in runs if r.get("workflow_id") == "all-boards.yml"
-                         and r.get("trigger_event") == "schedule" and r.get("status") == "success"))
-          ') || green=""
-            case " $green " in *" $GITHUB_SHA "*) run=false; echo "main has not moved since the green nightly on $GITHUB_SHA: nothing to build" ;; esac
+          done = [r for r in runs if r.get("workflow_id") == "all-boards.yml" and r.get("trigger_event") == "schedule"
+                  and r.get("status") in ("success", "failure")]
+          print(done[0]["commit_sha"] if done else "")
+          ') || last=""
+            if [ -n "$last" ] && [ "$last" = "$GITHUB_SHA" ]; then
+              # The day is read six hours back, so Sunday's 23:30 run still counts as Sunday's when it starts after midnight.
+              if [ "$(python3 -c 'import datetime as d; print((d.datetime.now(d.timezone.utc) - d.timedelta(hours=6)).isoweekday())')" = 7 ]; then
+                drift=true; echo "main has not moved since the last scheduled run on $GITHUB_SHA: Sunday builds the drift set only"
+              else
+                run=false; echo "main has not moved since the last scheduled run on $GITHUB_SHA: nothing to build"
+              fi
+            fi
           fi
           echo "run=$run" >> "$GITHUB_OUTPUT"
+          echo "drift=$drift" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@v4
         if: steps.moved.outputs.run == 'true'
       - uses: actions/setup-python@v6
@@ -84,17 +97,24 @@ jobs:
         if: steps.moved.outputs.run == 'true'
         env:
           FORCE_FAIL: ${{ github.event_name == 'workflow_dispatch' && inputs.force_fail }}
+          DRIFT: ${{ steps.moved.outputs.drift }}
         run: |
           if [ "$FORCE_FAIL" = "true" ]; then   # the alarm test needs a failure, not a full build: one empty shard
             echo 'shards=[{"id": 0, "envs": ""}]' >> "$GITHUB_OUTPUT"; exit 0
           fi
           pio project config --json-output > pio-config.json
           python3 - <<'PY'
-          import json, os
+          import json, os, sys
           envs = sorted(s[0][4:] for s in json.load(open('pio-config.json'))
                         if s[0].startswith('env:') and not s[0].startswith(('env:native', 'env:idf5_')))
           n = int(os.environ['SHARDS'])
           shards = [{'id': i, 'envs': ' '.join(envs[i::n])} for i in range(n)]
+          if os.environ.get('DRIFT') == 'true':   # main has not moved: one env per platform family, in one shard
+              sys.path.insert(0, 'ci')
+              import drift_envs
+              picked = drift_envs.drift_envs(json.load(open('pio-config.json')), envs)
+              shards = [{'id': 0, 'envs': ' '.join(picked)}]
+              print('drift set:', ' '.join(picked))
           with open(os.environ['GITHUB_OUTPUT'], 'a') as f:
               f.write('shards=' + json.dumps(shards) + '\n')
           print(f'{len(envs)} environments in {n} shards')
@@ -103,7 +123,9 @@ jobs:
   build:
     needs: plan
     if: needs.plan.outputs.run == 'true'
-    runs-on: ${{ github.server_url == 'https://github.com' && 'ubuntu-latest' || 'mecon-fw-ci' }}
+    # The nightly and a run by hand go to the pool's nightly runners (the image label first, then the lane); a pull
+    # request's run keeps the gating lane.
+    runs-on: ${{ github.server_url == 'https://github.com' && 'ubuntu-latest' || ((github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && fromJSON('["mecon-fw-ci", "nightly"]') || 'mecon-fw-ci') }}
     strategy:
       fail-fast: false
       # At most three shards hold a runner at once: the run is advisory, and a pull request's or main's gate jobs queued
@@ -172,8 +194,8 @@ jobs:
 
   verdict:
     needs: [plan, build]
-    # Only where the plan ran: a skipped plan skips the build, and the verdict would fail on it. A nightly on a commit
-    # that already had a green nightly built nothing and has no verdict.
+    # Only where the plan ran: a skipped plan skips the build, and the verdict would fail on it. A weekday nightly on a
+    # commit the last scheduled run already tested built nothing and has no verdict.
     if: always() && needs.plan.outputs.run == 'true' && (github.event_name != 'pull_request' || (github.event.pull_request.draft == false && contains(github.event.pull_request.labels.*.name, 'full-ci')))
     # a short job: the short lane (one slot, 15 min at most) keeps it from queueing behind multi-hour builds (Issue #48)
     runs-on: ${{ github.server_url == 'https://github.com' && 'ubuntu-latest' || 'short' }}
@@ -189,6 +211,9 @@ jobs:
           total=$(wc -l < all.txt)
           grep '^FAIL ' all.txt | awk '{print $2}' | sort > failed.txt
           grep -v '^#' ci/known-upstream-failures.txt | grep . | sort > known.txt
+          if [ "${{ needs.plan.outputs.drift }}" = true ]; then   # a drift set built a few envs: the others' known failures are not news
+            awk '{print $2}' all.txt | sort > built.txt; comm -12 known.txt built.txt > known-built.txt; mv known-built.txt known.txt
+          fi
           echo "Compiled: $(grep -c '^OK ' all.txt) of $total environments"
           new=$(comm -23 failed.txt known.txt); fixed=$(comm -13 failed.txt known.txt)
           status=0

@@ -259,8 +259,19 @@ def test_the_boards_plan_exports_full_for_board_plan():
 
 
 def test_a_called_mutation_run_has_a_group_of_its_own_by_its_ref():
+    # inside a called run github.event_name is not the caller's (Issue #86): the group may only compare it with 'schedule',
+    # which no caller is (ci.yml has no schedule trigger), so a called run always falls through to the ref
     group = _wf("mutation.yml")["concurrency"]["group"]
-    assert "startsWith(github.ref, 'refs/pull/')" in group and "event_name" not in group
+    assert "startsWith(github.ref, 'refs/pull/')" in group
+    assert group.replace("github.event_name == 'schedule'", "").count("event_name") == 0
+    assert "schedule" not in _wf("ci.yml").get("on", _wf("ci.yml").get(True, {}))
+
+
+def test_the_weekly_mutation_run_cannot_cancel_the_run_a_push_to_main_calls():
+    # a push to main calls mutation.yml with ref refs/heads/main, as the weekly run has (Issue #102 review)
+    conc = _wf("mutation.yml")["concurrency"]
+    assert conc["group"].startswith("${{ github.event_name == 'schedule' && 'mutation-schedule' ||")
+    assert conc["cancel-in-progress"] == "${{ github.event_name == 'schedule' }}"
 
 
 def test_a_change_with_no_mutants_gives_the_mutant_job_a_matrix_to_skip():
