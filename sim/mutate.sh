@@ -124,6 +124,10 @@ PY
   ENVS=$(envs_for "$file")
   echo "MUTANT $name builds: ${ENVS:-no sim env}"
   if [ -n "$ENVS" ]; then
+    # Link each env again: the program in place is the stashed clean one, but the build judges it by its inputs at its
+    # last build. A mutant that repeats the one before it (the same change to the same file) leaves those inputs as they
+    # were, so nothing was linked and its tests ran the clean program (59 survivors of the weekly run of 2026-12-20).
+    for e in $ENVS; do rm -f ".pio/build/$e/program"; done
     # shellcheck disable=SC2086
     build $ENVS
   else BUILD_OK=1; fi

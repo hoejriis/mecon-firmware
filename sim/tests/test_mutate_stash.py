@@ -22,7 +22,10 @@ for e in $ENVS; do
   src=src/${e#sim_}.cpp
   # PlatformIO's layout: <build>/<dir>/<stem>.o, no source extension
   mkdir -p ".pio/build/$e/src"; : > ".pio/build/$e/src/${e#sim_}.o"
-  cp "$src" ".pio/build/$e/program"
+  # SCons judges a target by the signatures of its inputs at its last build, not by the program file: a program that
+  # is there, built from the same source, is up to date even when something else replaced the file since
+  if [ -f ".pio/build/$e/program" ] && cmp -s "$src" ".pio/build/$e/sig"; then continue; fi
+  cp "$src" ".pio/build/$e/program"; cp "$src" ".pio/build/$e/sig"
 done
 # WIPE: the build removes the envs it was not asked for, as some PlatformIO states do
 if [ -n "${WIPE:-}" ]; then
@@ -40,6 +43,7 @@ def test_no_mutant_in_any_program():
 MUTANTS = """mutate m_a src/a.cpp 'int a = 1; // good' 'int a = 2; // bad' sim/tests/test_probe.py
 mutate m_t tools/t.py 'x = 1' 'x = 2' sim/tests/test_probe.py
 mutate m_h src/common.h '#define K 1' '#define K 2' sim/tests/test_probe.py
+mutate m_a_twin src/a.cpp 'int a = 1; // good' 'int a = 2; // bad' sim/tests/test_probe.py
 """
 
 
@@ -135,3 +139,13 @@ def test_a_mutant_program_a_killed_run_left_behind_is_replaced_from_the_stash(re
     assert r.returncode == 0, r.stdout + r.stderr   # caught for its own mutant, not for the leftover
     assert builds(repo) == ["sim_a sim_b", "sim_a", "sim_a"]   # the stash is reused, not rebuilt
     assert "bad" not in program(repo, "sim_b")
+
+
+def test_a_mutant_identical_to_the_one_before_it_runs_its_own_program(repo):
+    # The weekly run of 2026-12-20: 59 of 60 survivors repeated the mutant before them (same file, same change). The
+    # source then matches the objects the first one built, so the build left the stashed clean program in place and
+    # the twin's tests ran the clean code. Each env a mutant builds must link again.
+    assert mutate(repo, "m_a").returncode == 0
+    r = mutate(repo, "m_a_twin")
+    assert r.returncode == 0 and "SURVIVED" not in r.stdout, r.stdout + r.stderr   # caught
+    assert "bad" not in program(repo, "sim_a")   # and the clean program is back afterwards
