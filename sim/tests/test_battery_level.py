@@ -156,7 +156,11 @@ def test_the_level_is_unknown_before_the_first_window_and_the_source_is_unknown(
 def test_the_health_stream_carries_the_fields(nodes, kind):
     n, i = boot(nodes, kind, "bh")
     set_battery(n, 3300)
-    level_is(i, "critical")
+    # How many changes it took to get here depends on timing: under host load the board can settle on "ok" from its
+    # boot reading (4000 mV) before the 3300 mV is set, or pass through "low" on the way down. The stream must carry the
+    # count the board has, and nothing may change after it reached critical.
+    changes = level_is(i, "critical")["battery_level_changes"]
+    assert changes >= 1
     assert i.request("sub.start", {"stream": "health", "period_s": 5, "lifetime_s": 60})["status"] == "ok"
     got = None
     for _ in range(40):
@@ -169,4 +173,4 @@ def test_the_health_stream_carries_the_fields(nodes, kind):
     assert not mecon_schema.check(d, mecon_schema.load("event.health.json")), d
     assert d["battery_mv"] == 3300 and d["battery_level"] == "critical"
     assert d["battery_level_method"] == "mv_mean_60s" and d["power_source"] == "unknown"
-    assert d["battery_level_changes"] == 1   # unknown to critical, nothing since
+    assert d["battery_level_changes"] == changes   # nothing since it reached critical
