@@ -42,7 +42,15 @@ const BaseType_t WORKER_CORE = ARDUINO_RUNNING_CORE == 0 ? 1 : 0;
 const BaseType_t WORKER_CORE = 0;
 #endif
 
+// The browse worker: a second, small task, so a browse that blocks for its two queries never holds the connect worker
+// (a connect the controller starts during a periodic browse must not find the worker busy). mdns_query_generic()
+// only queues the search to the mDNS task and waits on a semaphore; 3 KiB is a margin over that, read back the same
+// way (stackFree()). Created on the first browse and kept.
+const uint32_t BROWSE_STACK_BYTES = 3072;
+
 class Worker {
+  const uint32_t _stack_bytes;
+  const char* const _name;
   TaskHandle_t _task = nullptr;
   void (*_job)(void*) = nullptr;
   void* _arg = nullptr;
@@ -56,18 +64,19 @@ class Worker {
       w->_job(w->_arg);
       w->_stack_free.store((uint32_t)uxTaskGetStackHighWaterMark(nullptr), std::memory_order_relaxed);
 #ifdef MESH_DEBUG
-      Serial.printf("DEBUG: mqtt worker stack: %u of %u bytes unused at its deepest\n",
-                    (unsigned)w->_stack_free.load(std::memory_order_relaxed), (unsigned)WORKER_STACK_BYTES);
+      Serial.printf("DEBUG: %s stack: %u of %u bytes unused at its deepest\n", w->_name,
+                    (unsigned)w->_stack_free.load(std::memory_order_relaxed), (unsigned)w->_stack_bytes);
 #endif
       w->_busy.store(false, std::memory_order_release);   // publishes everything the job wrote
     }
   }
 
 public:
+  Worker(uint32_t stack_bytes, const char* name) : _stack_bytes(stack_bytes), _name(name) { }
   bool start(void (*job)(void*), void* arg) {
     if (_busy.load(std::memory_order_acquire)) return false;
     if (!_task) {
-      if (xTaskCreatePinnedToCore(&Worker::body, "mqttconn", WORKER_STACK_BYTES, this, 1, &_task, WORKER_CORE) != pdPASS) {
+      if (xTaskCreatePinnedToCore(&Worker::body, _name, _stack_bytes, this, 1, &_task, WORKER_CORE) != pdPASS) {
         _task = nullptr;
         return false;
       }
@@ -154,17 +163,78 @@ class Esp32Net : public MqttNet {
   SecClient* _sec = nullptr;
   uint32_t _held = 0;                 // the TLS input buffer reported to the heap floor while _sec exists
   WiFiClient _none;                   // handed out only when nothing is open
-  Worker _worker;
+  Worker _worker{WORKER_STACK_BYTES, "mqttconn"};
+  Worker _browser{BROWSE_STACK_BYTES, "mqttbrowse"};
   char _hostname[24] = {0};
   bool _mdns_up = false;
-  mdns_search_once_t* _q = nullptr;
-  uint8_t _phase = 0;                 // 0: _secure-mqtt._tcp, 1: _mqtt._tcp
-  MqttResponder _res[8];
-  int _n = 0;
-  uint16_t _raw = 0, _noaddr = 0;     // this browse, both phases: results returned, and those with no IPv4 address
 
+  // One browse's findings, both service types.
+  struct Found {
+    MqttResponder res[8];
+    int n = 0;
+    uint16_t raw = 0, noaddr = 0;   // results returned, and those with no IPv4 address
+
+    void clear() { n = 0; raw = 0; noaddr = 0; }
+
+    void add(mdns_result_t* r, bool secure) {
+      for (mdns_result_t* it = r; it; it = it->next) {
+        raw++;
+        uint32_t addr = 0;
+        for (mdns_ip_addr_t* a = it->addr; a; a = a->next) {
+          if (a->addr.type == ESP_IPADDR_TYPE_V4) {
+            uint32_t v = a->addr.u_addr.ip4.addr;   // network order in memory
+            addr = ((v & 0xFF) << 24) | (((v >> 8) & 0xFF) << 16) | (((v >> 16) & 0xFF) << 8) | ((v >> 24) & 0xFF);
+            break;
+          }
+        }
+        if (!addr) { noaddr++; continue; }   // counted past the cap too, so raw - noaddr is what had an address
+        if (n >= 8) continue;                // no room: still counted in raw
+        MqttResponder& m = res[n++];
+        m.addr = addr;
+        m.port = it->port;
+        m.secure = secure;
+        m.site[0] = 0;
+        for (size_t t = 0; t < it->txt_count; t++) {
+          if (it->txt[t].key && strcmp(it->txt[t].key, "site") == 0 && it->txt[t].value) {
+            strncpy(m.site, it->txt[t].value, sizeof(m.site) - 1);
+            m.site[sizeof(m.site) - 1] = 0;
+          }
+        }
+      }
+    }
+  };
+  Found _found;                       // the browse being reported (main loop)
+  Found _ufound;                      // written only by the browse worker's job, read once that worker is idle
+  bool _uni = false;                  // this browse runs on the browse worker
+  mdns_search_once_t* _q = nullptr;   // the multicast fallback's running query
+  uint8_t _phase = 0;                 // of the fallback: 0: _secure-mqtt._tcp, 1: _mqtt._tcp
+
+  // The browse worker's job: each service type asked with the QU bit set (MDNS_QUERY_UNICAST), which asks responders
+  // for a unicast answer. A responder answering a plain (QM) query multicasts it, and on the first hardware run a
+  // board saw no multicast answer while a unicast one connected on the first browse. Each query waits its 2.5 s.
+  static void browseJob(void* self) {
+    Found& f = static_cast<Esp32Net*>(self)->_ufound;
+    f.clear();
+    for (int phase = 0; phase < 2; phase++) {
+      mdns_result_t* r = nullptr;
+      if (mdns_query_generic(NULL, phase == 0 ? "_secure-mqtt" : "_mqtt", "_tcp", MDNS_TYPE_PTR, MDNS_QUERY_UNICAST,
+                             2500, 8, &r) == ESP_OK) {
+        f.add(r, phase == 0);
+      }
+      if (r) mdns_query_results_free(r);
+    }
+  }
+
+  // The fallback, when the browse worker is still busy with an abandoned browse (or on ESP-IDF 4): the component's
+  // asynchronous query, which asks a PTR question as QM (multicast answers only).
   void startQuery() {
     _q = mdns_query_async_new(NULL, _phase == 0 ? "_secure-mqtt" : "_mqtt", "_tcp", MDNS_TYPE_PTR, 2500, 8, NULL);
+  }
+
+  int report(MqttResponder* out, int max) {
+    int n = _found.n < max ? _found.n : max;
+    for (int k = 0; k < n; k++) out[k] = _found.res[k];
+    return n;
   }
 
 public:
@@ -184,13 +254,22 @@ public:
     if (!_mdns_up) _mdns_up = MDNS.begin(_hostname);
     if (_q) { mdns_query_async_delete(_q); _q = nullptr; }   // a browse the controller abandoned
     _phase = 0;
-    _n = 0;
-    _raw = 0;
-    _noaddr = 0;
-    if (_mdns_up) startQuery();
+    _found.clear();
+    _uni = false;
+    if (!_mdns_up) return;
+#if ESP_IDF_VERSION_MAJOR >= 5
+    if (_browser.start(&Esp32Net::browseJob, this)) { _uni = true; return; }
+#endif
+    startQuery();
   }
 
   int browsePoll(MqttResponder* out, int max) override {
+    if (_uni) {
+      if (!_browser.idle()) return -1;   // still asking
+      _uni = false;
+      _found = _ufound;                  // the job is done: everything it wrote is visible (Worker::idle)
+      return report(out, max);
+    }
     if (!_q) return 0;   // could not start: a browse that found nothing
     mdns_result_t* r = nullptr;
 #if ESP_IDF_VERSION_MAJOR >= 5   // ESP-IDF 5 also reports the number of results
@@ -199,44 +278,19 @@ public:
 #else
     if (!mdns_query_async_get_results(_q, 0, &r)) return -1;   // still running
 #endif
-    for (mdns_result_t* it = r; it; it = it->next) {
-      _raw++;
-      uint32_t addr = 0;
-      for (mdns_ip_addr_t* a = it->addr; a; a = a->next) {
-        if (a->addr.type == ESP_IPADDR_TYPE_V4) {
-          uint32_t raw = a->addr.u_addr.ip4.addr;   // network order in memory
-          addr = ((raw & 0xFF) << 24) | (((raw >> 8) & 0xFF) << 16) | (((raw >> 16) & 0xFF) << 8) | ((raw >> 24) & 0xFF);
-          break;
-        }
-      }
-      if (!addr) { _noaddr++; continue; }   // counted past the cap too, so raw - noaddr is what had an address
-      if (_n >= 8) continue;                 // no room: still counted in raw
-      MqttResponder& m = _res[_n++];
-      m.addr = addr;
-      m.port = it->port;
-      m.secure = _phase == 0;
-      m.site[0] = 0;
-      for (size_t t = 0; t < it->txt_count; t++) {
-        if (it->txt[t].key && strcmp(it->txt[t].key, "site") == 0 && it->txt[t].value) {
-          strncpy(m.site, it->txt[t].value, sizeof(m.site) - 1);
-          m.site[sizeof(m.site) - 1] = 0;
-        }
-      }
-    }
+    _found.add(r, _phase == 0);
     mdns_query_results_free(r);
     mdns_query_async_delete(_q);
     _q = nullptr;
     if (_phase == 0) {
       _phase = 1;
       startQuery();
-      return _q ? -1 : (int)_n;
+      if (_q) return -1;
     }
-    int n = _n < max ? _n : max;
-    for (int k = 0; k < n; k++) out[k] = _res[k];
-    return n;
+    return report(out, max);
   }
 
-  void browseRaw(uint16_t& raw, uint16_t& noaddr) const override { raw = _raw; noaddr = _noaddr; }
+  void browseRaw(uint16_t& raw, uint16_t& noaddr) const override { raw = _found.raw; noaddr = _found.noaddr; }
 
   // The TLS input record buffer: the configured content length plus the 512 B record overhead (docs/PLATFORM.md).
   static uint32_t tlsInputBufferBytes() {
