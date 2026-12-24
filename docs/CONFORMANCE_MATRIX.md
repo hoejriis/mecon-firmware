@@ -24,7 +24,7 @@ Rows are grouped by capability. Boards are the Heltec V3, Heltec V4, Seeed Wio T
 | First provisioning | ✓ 2026-11-08 a32 | ✓ 2026-10-28 b20 | ✓ 2026-11-05 m7 | ✓ 2026-11-06 d1 |
 | Signed request accepted | ✓ 2026-11-06 a46 | ✓ 2026-10-28 b20 | ✓ 2026-11-05 m7 | ✓ 2026-11-06 d1 |
 | Unsigned request refused, enrolled | ✓ 2026-11-12 a55 | ✓ 2026-10-28 b20 | ✓ 2026-11-05 m7 | ✓ 2026-11-06 d1 |
-| Replay refused, stored result returned | fam | ✓ 2026-10-28 b20 | fam | ✓ 2026-11-23 d24 |
+| Replay refused, stored result returned | ✓ 2026-12-24 a66 | ✓ 2026-10-28 b20 | fam | ✓ 2026-11-23 d24 |
 | Signed `deployment.reset` | fam | ✓ 2026-10-28 b20 | ✓ 2026-11-05 m7 | ✓ 2026-11-06 d1 |
 | Signed `identity.rotate` | ✓ 2026-11-06 a46 | ✓ 2026-11-06 b28 | fam | ✓ 2026-11-23 d25 |
 | Management-channel slot bind, rotate, unbind | fam | ✓ 2026-11-23 b52 | fam | ✓ 2026-11-06 d1 |
@@ -36,7 +36,7 @@ Rows are grouped by capability. Boards are the Heltec V3, Heltec V4, Seeed Wio T
 | USB cable, request fixtures | ✓ 2026-10-24 a23 | ✓ 2026-10-24 b17 | ✓ 2026-11-06 c5 | ✓ 2026-11-06 d6 |
 | BLE, request fixtures | ✓ 2026-10-24 a23 | ✓ 2026-10-24 b17 | — | ✓ 2026-11-08 d4 |
 | MQTT over TLS broker | ✓ 2026-11-05 m8 | ✓ 2026-10-24 b17 | n/a | n/a |
-| LoRa point to point, Companion as target | — | — | fam | ✓ 2026-11-24 d27 |
+| LoRa point to point, Companion as target | ✓ 2026-12-24 a66 | — | fam | ✓ 2026-11-24 d27 |
 | LoRa management channel, Companion as target | — | — | fam | ✓ 2026-11-24 d28 |
 | BLE PIN pairing, default-PIN refusals | ✓ 2026-10-24 a18 | ✓ 2026-10-21 b6 | — | ✓ 2026-11-08 d4 |
 | Wi-Fi join, profile priority, failover | ✓ 2026-10-24 a19 | ✓ 2026-10-23 b9 | n/a | n/a |
@@ -48,7 +48,7 @@ Rows are grouped by capability. Boards are the Heltec V3, Heltec V4, Seeed Wio T
 | Battery, LoRa counters in `status.get` | — | ✓ 2026-11-23 b51 | — | ✓ 2026-11-08 d4 |
 | **Compact reports and standing instructions over LoRa** | | | | |
 | Compact report over LoRa, Companion as target | — | — | ✓ 2026-11-15 m25 | fam |
-| Standing instruction over LoRa, Companion as target | — | — | ✓ 2026-11-15 m25 | fam |
+| Standing instruction over LoRa, Companion as target | ✓ 2026-12-24 a66 | — | ✓ 2026-11-15 m25 | fam |
 | **Signed updates, by transport** | | | | |
 | USB serial or DFU, signed | ✓ 2026-11-11 a53 | ✓ 2026-11-08 b37 | ✓ 2026-11-08 c8 | ✓ 2026-11-11 d13 |
 | Bad key and bad signature refused | ✓ 2026-11-11 a53 | ✓ 2026-11-08 b37 | fam | ✓ 2026-11-11 d13 |
@@ -93,7 +93,7 @@ Rows are grouped by capability. Boards are the Heltec V3, Heltec V4, Seeed Wio T
 | USB console, request fixtures | ✓ 2026-10-25 a29 | ✓ 2026-10-25 b18 | ✓ 2026-11-06 c5 | ✓ 2026-11-06 d6 |
 | BLE | n/a | n/a | n/a | n/a |
 | MQTT over TLS broker | ✓ 2026-11-05 m12 | ✓ 2026-11-05 m12 | n/a | n/a |
-| LoRa point to point | fam | ✓ 2026-11-08 m16 | ✓ 2026-11-14 c15 | ✓ 2026-11-14 d16 |
+| LoRa point to point | ✓ 2026-12-24 a67 | ✓ 2026-11-08 m16 | ✓ 2026-11-14 c15 | ✓ 2026-11-14 d16 |
 | LoRa management channel | fam | ✓ 2026-11-08 m16 | — | — |
 | Stock remote-admin CLI over LoRa | ✓ 2026-10-22 a7 | fam | — | — |
 | Long console lines (to 1,600 B, the limit before v0.3.21) | fam | ✓ 2026-11-04 b27 | — | — |
@@ -107,7 +107,7 @@ Rows are grouped by capability. Boards are the Heltec V3, Heltec V4, Seeed Wio T
 | Screen stream | ✓ 2026-11-06 a41 | — | — | n/a |
 | **Compact reports and standing instructions over LoRa** | | | | |
 | Signed compact report over LoRa | fam | ✓ 2026-11-08 m16 | ✓ 2026-11-14 c15 | ✓ 2026-11-14 d16 |
-| `standing.put`, `standing.remove` over LoRa | fam | ✓ 2026-11-08 m16 | fam | ✓ 2026-11-14 d16 |
+| `standing.put`, `standing.remove` over LoRa | ✓ 2026-12-24 a67 | ✓ 2026-11-08 m16 | fam | ✓ 2026-11-14 d16 |
 | Scheduled report runs, survives reboot | fam | ✓ 2026-11-08 m15 | — | — |
 | **Signed updates, by transport** | | | | |
 | USB console, signed | fam | ✓ 2026-11-11 b41 | — | — |
@@ -217,8 +217,8 @@ The cells above predate the v0.4.0 checks. Those are recorded in [hardware evide
 
 Every `—` above is a gap; a `fam` cell is not. A `—` in a family whose other board also has none, or in a board-specific hardware row, is what conformance still needs. These are the larger ones.
 
-- **LoRa management with a Companion as the target, on a Heltec board.** The T1000-E Companion answered on both paths, one hop (the Wio cells take `fam` from it). A resend under the same `xid` that completes, and a flood across a hop, have no row. Multi-frame replies still lose a frame now and then.
-- **LoRa management of a Heltec V3 Repeater or Room server.** Only the V4 was the target.
+- **LoRa management with a Companion as the target, on a Heltec board.** The T1000-E Companion answered on both paths, one hop (the Wio cells take `fam` from it). The Heltec V3 Companion answered point to point and returned the stored result for a resend under the same `xid` (`a66`); on the management channel its change took effect but the reply was lost. A flood across a hop, `rf.request` on its own, and a Heltec V4 Companion as the target have no row. Multi-frame replies still lose a frame now and then.
+- **LoRa management of a Heltec V3 Repeater or Room server.** The V3 Repeater answered point to point and took `standing.put` and `standing.remove` (`a67`); on the management channel its change took effect but the reply was lost, and `report.now` was refused for the duty window in the same run. The V3 Room server has not been the target.
 - **Room server on the Wio Tracker L1.** The fixtures (24 of 24), a stock GETTING_STARTED run and a signed `room.post` are recorded. First provisioning, an unsigned refusal, LoRa and updates are not.
 - **Room server on the T1000-E.** Console fixtures, enrolment, a signed `room.post` and an unsigned request refused are recorded. No LoRa mark and no update. One LoRa management run on the Wio Tracker L1 and T1000-E pair names a Room server, but not which board held it.
 - **Room server on the Heltec V3.** No fixture row for the Room server build. Rotation, broker interface and heap are recorded.
@@ -270,6 +270,8 @@ Each code is a row of [HARDWARE_VERIFIED](HARDWARE_VERIFIED.md) under the named 
 - `a59` Heltec V3: Large requests over the USB cable (v0.3.5 standalone, enrolled on the reference Backend, the release's image in both app slots)
 - `a64` Heltec V3: The channel favourite field on a standalone Companion (v0.3.21 release image)
 - `a65` Heltec V3: Heap with a TLS broker session, and a reconnect (v0.3.20 release)
+- `a66` Heltec V3: LoRa management with a Companion as the target (Heltec V3 standalone Companion, enrolled with the public test keys; a Heltec V4 Companion ...
+- `a67` Heltec V3: LoRa management with a Repeater as the target (Heltec V3 Repeater, the v0.4.20 `Heltec_v3_repeater` image ...
 - `b6` Heltec V4: Default-PIN BLE refusals
 - `b7` Heltec V4: Connectivity mode
 - `b9` Heltec V4: Wi-Fi failover between two access points
