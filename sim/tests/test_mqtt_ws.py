@@ -163,8 +163,7 @@ def test_an_unsigned_and_a_signed_request_over_wss(nodes, tmp_path, stack):
     d.attach()
     wait_until(lambda: d.c.cli("get mqtt.status").startswith("> connected"), "the WSS session", timeout=40)
     assert "tls=verified" in d.c.cli("get mqtt.status")
-    time.sleep(2.0)
-    h = b.iface_request(dev, {"v": 1, "id": "h1", "op": "hello"})
+    h = first_hello(b, dev)
     assert h is not None and h["status"] == "ok" and h["result"]["device_id"] == dev, h
     assert d.provision()["status"] == "ok"   # over the cable; from now on a write needs the authority
     r = b.iface_request(dev, {"v": 1, "id": "w1", "op": "config.apply", "args": apply_name("ViaWss")})
@@ -174,6 +173,19 @@ def test_an_unsigned_and_a_signed_request_over_wss(nodes, tmp_path, stack):
     assert r["status"] == "ok", r
     assert d.name() == "> ViaWss"
     assert f.upgrades >= 1 and f.unmasked == 0
+
+
+def first_hello(b, dev, before=None, deadline=40):
+    """The first `hello` over the new session, asked again until answered. "connected" is shown before the node's own
+    subscription is in place, and a loaded runner can take longer than any fixed sleep for it (CI run 861): a read-only
+    hello is safe to repeat, so the test waits for the answer, not for a guess at the time it takes."""
+    end = time.monotonic() + deadline
+    while True:
+        if before:
+            before()
+        h = b.iface_request(dev, {"v": 1, "id": "h1", "op": "hello"}, timeout=5)
+        if h is not None or time.monotonic() > end:
+            return h
 
 
 def _long_reply_over_wss(nodes, tmp_path, stack, name, env=None):
@@ -194,9 +206,7 @@ def _long_reply_over_wss(nodes, tmp_path, stack, name, env=None):
     n.start()
     d.attach()
     wait_until(lambda: d.c.cli("get mqtt.status").startswith("> connected"), "the WSS session", timeout=40)
-    time.sleep(2.0)
-    del f.frame_reads[:]
-    r = b.iface_request(dev, {"v": 1, "id": "h1", "op": "hello"})
+    r = first_hello(b, dev, before=lambda: f.frame_reads.clear())
     assert r is not None and r["status"] == "ok" and r["result"]["device_id"] == dev, r
     time.sleep(0.5)
     return [x for x in f.frame_reads if x[0] > 142]
