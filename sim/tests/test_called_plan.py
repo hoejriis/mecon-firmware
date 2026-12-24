@@ -280,5 +280,25 @@ def test_a_change_with_no_mutants_gives_the_mutant_job_a_matrix_to_skip():
     matrix = job["strategy"]["matrix"]["mutant"]
     assert "needs.list.outputs.mutants != '[]' && needs.list.outputs.mutants ||" in matrix
     fallback = __import__("re").search(r"\|\|\s*'(\[.*\])'\s*\)", matrix).group(1)
-    assert __import__("json").loads(fallback) == [{"m": "none", "lane": "hosted"}]
+    assert __import__("json").loads(fallback) == [{"m": "none", "lane": "hosted", "nightly": False}]
     assert job["if"].strip() == "needs.list.outputs.mutants != '[]'"
+
+
+def test_the_nightly_label_comes_from_the_matrix_not_the_event():
+    # the forge evaluates runs-on itself, where a scheduled run's event reads as push: run 827's 24 shards got only the
+    # image label (Issue #102). The plan and list steps, where the event is right, put the choice in each entry.
+    import json, re
+    build = _wf("all-boards.yml")["jobs"]["build"]["runs-on"]
+    mutant = _wf("mutation.yml")["jobs"]["mutant"]["runs-on"]
+    for runs_on, field in ((build, "matrix.shard.nightly"), (mutant, "matrix.mutant.nightly")):
+        assert "event_name" not in runs_on
+        assert field + " && fromJSON('[\"mecon-fw-ci\", \"nightly\"]') || 'mecon-fw-ci'" in runs_on
+    plan = _wf("all-boards.yml")["jobs"]["plan"]
+    fallback = re.search(r"\|\|\s*'(\[.*\])'", plan["outputs"]["shards"]).group(1)
+    assert json.loads(fallback) == [{"id": 0, "envs": "", "nightly": False}]
+    step = next(s for s in plan["steps"] if s.get("id") == "plan")
+    assert "github.event_name == 'schedule'" in step["env"]["NIGHTLY"]
+    assert "'nightly': nightly" in step["run"] and '"nightly": false' in step["run"]
+    listing = next(s for s in _wf("mutation.yml")["jobs"]["list"]["steps"] if s.get("id") == "list")["run"]
+    assert 'nightly: $nightly' in listing and '--argjson nightly "$NIGHTLY"' in listing
+    assert listing.index("NIGHTLY=false") < listing.index("batches=$(jq")

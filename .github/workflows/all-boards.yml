@@ -48,7 +48,7 @@ jobs:
     timeout-minutes: 15
     outputs:
       # a nightly that builds nothing still names one empty shard: a matrix is never expanded from an empty value
-      shards: '${{ steps.plan.outputs.shards || ''[{"id": 0, "envs": ""}]'' }}'
+      shards: '${{ steps.plan.outputs.shards || ''[{"id": 0, "envs": "", "nightly": false}]'' }}'
       run: ${{ steps.moved.outputs.run }}
       drift: ${{ steps.moved.outputs.drift }}
     steps:
@@ -98,9 +98,12 @@ jobs:
         env:
           FORCE_FAIL: ${{ github.event_name == 'workflow_dispatch' && inputs.force_fail }}
           DRIFT: ${{ steps.moved.outputs.drift }}
+          # The nightly and a run by hand go to the pool's nightly runners. Decided here, in a step, and carried in each
+          # shard: the forge evaluates runs-on itself, where a scheduled run's event reads as push (Issue #102).
+          NIGHTLY: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && github.server_url != 'https://github.com' }}
         run: |
           if [ "$FORCE_FAIL" = "true" ]; then   # the alarm test needs a failure, not a full build: one empty shard
-            echo 'shards=[{"id": 0, "envs": ""}]' >> "$GITHUB_OUTPUT"; exit 0
+            echo 'shards=[{"id": 0, "envs": "", "nightly": false}]' >> "$GITHUB_OUTPUT"; exit 0
           fi
           pio project config --json-output > pio-config.json
           python3 - <<'PY'
@@ -108,12 +111,13 @@ jobs:
           envs = sorted(s[0][4:] for s in json.load(open('pio-config.json'))
                         if s[0].startswith('env:') and not s[0].startswith(('env:native', 'env:idf5_')))
           n = int(os.environ['SHARDS'])
-          shards = [{'id': i, 'envs': ' '.join(envs[i::n])} for i in range(n)]
+          nightly = os.environ.get('NIGHTLY') == 'true'
+          shards = [{'id': i, 'envs': ' '.join(envs[i::n]), 'nightly': nightly} for i in range(n)]
           if os.environ.get('DRIFT') == 'true':   # main has not moved: one env per platform family, in one shard
               sys.path.insert(0, 'ci')
               import drift_envs
               picked = drift_envs.drift_envs(json.load(open('pio-config.json')), envs)
-              shards = [{'id': 0, 'envs': ' '.join(picked)}]
+              shards = [{'id': 0, 'envs': ' '.join(picked), 'nightly': nightly}]
               print('drift set:', ' '.join(picked))
           with open(os.environ['GITHUB_OUTPUT'], 'a') as f:
               f.write('shards=' + json.dumps(shards) + '\n')
@@ -124,8 +128,9 @@ jobs:
     needs: plan
     if: needs.plan.outputs.run == 'true'
     # The nightly and a run by hand go to the pool's nightly runners (the image label first, then the lane); a pull
-    # request's run keeps the gating lane.
-    runs-on: ${{ github.server_url == 'https://github.com' && 'ubuntu-latest' || ((github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && fromJSON('["mecon-fw-ci", "nightly"]') || 'mecon-fw-ci') }}
+    # request's run keeps the gating lane. The shard says which (the plan's NIGHTLY): github.event_name here is the forge's
+    # own reading, push for a scheduled run, so it cannot tell (Issue #102).
+    runs-on: ${{ github.server_url == 'https://github.com' && 'ubuntu-latest' || (matrix.shard.nightly && fromJSON('["mecon-fw-ci", "nightly"]') || 'mecon-fw-ci') }}
     strategy:
       fail-fast: false
       # At most three shards hold a runner at once: the run is advisory, and a pull request's or main's gate jobs queued

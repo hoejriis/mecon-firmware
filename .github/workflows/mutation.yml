@@ -25,6 +25,8 @@ on:
 # caller, so it gets a group of its own run, by its pull request ref: inside a called workflow on the forge
 # github.event_name is not the caller's (Issue #86), so only a top-level scheduled run is ever cancelled. Scheduled runs
 # have a group of their own: the run a push to main calls has ref refs/heads/main too, and must not be cancelled by one.
+# The forge evaluates this group itself, and there a scheduled run's event reads as push: on the forge the weekly run
+# takes main's group and waits its turn, so it neither cancels nor is cancelled; the stuck-week cancel holds on GitHub.
 concurrency:
   group: ${{ github.event_name == 'schedule' && 'mutation-schedule' || (startsWith(github.ref, 'refs/pull/') && format('mutation-call-{0}', github.run_id) || format('mutation-{0}', github.ref)) }}
   cancel-in-progress: ${{ github.event_name == 'schedule' }}
@@ -108,11 +110,15 @@ jobs:
               echo "main has not moved since the last scheduled run on $last: no mutants"; : > mutants.txt
             fi
           fi
+          # The weekly run and a run by hand go to the pool's nightly runners. Decided here, where EVENT is the caller's
+          # real event, and carried in each batch: the forge evaluates runs-on itself, where a scheduled run's event reads
+          # as push (Issue #102).
+          NIGHTLY=false; case "$EVENT" in schedule|workflow_dispatch) [ "${{ github.server_url }}" = 'https://github.com' ] || NIGHTLY=true ;; esac
           sed -i '/^$/d' mutants.txt
           echo "$(wc -l < mutants.txt) mutants"
           # four to a batch, more once four would need over 240 jobs: the suite grows with every change
           size=$(( ($(wc -l < mutants.txt) + 239) / 240 )); [ "$size" -ge 4 ] || size=4
-          batches=$(jq -R -s -c --argjson size "$size" 'split("\n") | map(select(length > 0)) | [range(0; length; $size) as $i | .[$i:$i+$size] | join(" ")] | to_entries | map({m: .value, lane: (if $self and .key % 3 == 0 then "self-hosted" else "hosted" end)})' --argjson self "$SELF_HOSTED_OK" mutants.txt)
+          batches=$(jq -R -s -c --argjson size "$size" 'split("\n") | map(select(length > 0)) | [range(0; length; $size) as $i | .[$i:$i+$size] | join(" ")] | to_entries | map({m: .value, lane: (if $self and .key % 3 == 0 then "self-hosted" else "hosted" end), nightly: $nightly})' --argjson self "$SELF_HOSTED_OK" --argjson nightly "$NIGHTLY" mutants.txt)
           n=$(echo "$batches" | jq length)
           echo "$n batches of up to $size"
           # fail loudly here (a visible check) rather than let an oversized matrix fail the run with no check at all
@@ -124,8 +130,9 @@ jobs:
     if: needs.list.outputs.mutants != '[]'   # a change that touches no mutant: nothing to run (the check shows skipped)
     # on the forge every batch runs in the CI image (the self-hosted labels there map to a bare image with no tools)
     # The weekly run and a run by hand go to the pool's nightly runners (the image label first, then the lane); a called
-    # spot check (github.event_name is 'workflow_call' there) keeps the gating lane.
-    runs-on: ${{ github.server_url != 'https://github.com' && ((github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && fromJSON('["mecon-fw-ci", "nightly"]') || 'mecon-fw-ci') || (matrix.mutant.lane == 'self-hosted' && fromJSON('["self-hosted", "mecon-public", "X64"]') || 'ubuntu-latest') }}
+    # spot check keeps the gating lane. The batch says which (the list step's NIGHTLY): github.event_name here is the
+    # forge's own reading, push for a scheduled run, so it cannot tell (Issue #102).
+    runs-on: ${{ github.server_url != 'https://github.com' && (matrix.mutant.nightly && fromJSON('["mecon-fw-ci", "nightly"]') || 'mecon-fw-ci') || (matrix.mutant.lane == 'self-hosted' && fromJSON('["self-hosted", "mecon-public", "X64"]') || 'ubuntu-latest') }}
     # A batch takes 4.5 min typically and 9.7 min at the most (198 batches on main, 2026-10-30). A job that runs
     # three times that long is stuck or has lost its runner: it fails, and main's run goes red, rather than
     # sitting with no result. Batches have grown since: a full run on 2026-12-06 took 11 to 29 min a batch on the hosted
@@ -139,7 +146,7 @@ jobs:
       matrix:
         # Never an empty matrix: on the forge a job whose matrix expands to nothing gets no task and stays blocked, and the
         # run with it (a change that reaches no mutant hung CI's gate). One placeholder entry lets the `if` above skip it.
-        mutant: ${{ fromJson(needs.list.outputs.mutants != '[]' && needs.list.outputs.mutants || '[{"m":"none","lane":"hosted"}]') }}
+        mutant: ${{ fromJson(needs.list.outputs.mutants != '[]' && needs.list.outputs.mutants || '[{"m":"none","lane":"hosted","nightly":false}]') }}
     env:
       SIM_NO_DOCKER: '1'
     steps:
