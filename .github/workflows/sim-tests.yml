@@ -107,7 +107,7 @@ jobs:
           # an artifact drops the executable bit: the programs travel in a tar
           tar -cf sim-programs.tar .pio/build/sim_*/program
           tar -tf sim-programs.tar | wc -l
-      - uses: https://code.forgejo.org/forgejo/upload-artifact@v4
+      - uses: forgejo/upload-artifact@v4
         with:
           name: sim-programs
           path: sim-programs.tar
@@ -165,7 +165,7 @@ jobs:
           fi
       - if: github.server_url == 'https://github.com'
         run: pip install pytest
-      - uses: https://code.forgejo.org/forgejo/download-artifact@v4
+      - uses: forgejo/download-artifact@v4
         with:
           name: sim-programs
       - run: tar -xf sim-programs.tar && ls .pio/build/*/program | wc -l

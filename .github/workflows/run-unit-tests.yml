@@ -45,7 +45,7 @@ jobs:
       - name: Upload Test Results
         # Upload test results even if the test step failed.
         if: always()
-        uses: https://code.forgejo.org/forgejo/upload-artifact@v4
+        uses: forgejo/upload-artifact@v4
         with:
           name: test-results
           path: .pio/build/native/

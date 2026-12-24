@@ -186,7 +186,7 @@ jobs:
         run: |
           LIB_LOCK_FILE=resolved-libs.json python3 tools/lib_lock.py generate ${{ matrix.env }}
           python3 tools/lib_lock.py check ${{ matrix.env }}
-      - uses: https://code.forgejo.org/forgejo/upload-artifact@v4
+      - uses: forgejo/upload-artifact@v4
         if: always()
         with:
           name: libs-${{ matrix.env }}
@@ -208,7 +208,7 @@ jobs:
                      'sha256': sha}, open('memory.json', 'w'))
           PY
           cat memory.json
-      - uses: https://code.forgejo.org/forgejo/upload-artifact@v4
+      - uses: forgejo/upload-artifact@v4
         with:
           name: memory-${{ matrix.env }}
           path: memory.json
@@ -221,7 +221,7 @@ jobs:
       contents: read
       actions: read
     steps:
-      - uses: https://code.forgejo.org/forgejo/download-artifact@v4
+      - uses: forgejo/download-artifact@v4
         with:
           pattern: memory-*
           path: now
