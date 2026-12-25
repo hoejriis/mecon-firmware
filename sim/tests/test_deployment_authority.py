@@ -1488,6 +1488,7 @@ def test_a_factory_reset_removes_the_secret_with_the_record(nodes):
     revive(d)
     assert d.i.request("deployment.get")["result"] == {"state": "none"}
     assert d.i.request("deployment.unlock_challenge")["error"] == "no_unlock_secret"
+    d.n.stop()   # a running node rewrites its files (audit.bin vanished between listdir and open in CI run 860)
     for f in os.listdir(d.n.dir):
         p = os.path.join(d.n.dir, f)
         assert not os.path.isfile(p) or bytes.fromhex(SECRET) not in open(p, "rb").read(), f

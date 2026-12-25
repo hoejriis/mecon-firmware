@@ -141,11 +141,13 @@
 # flash Heltec_v3_repeater 1,637,516 B (+140), heltec_v4_companion_radio_standalone 1,868,076 B (+300) and heltec_v4_repeater
 # 1,625,292 B (+204), RAM Heltec_v3_companion_radio_standalone 141,444 B (+132) and heltec_v4_companion_radio_standalone 141,392 B
 # (+80). Each cell raised to the measured use rounded up to a whole KB.
+# The front page's USB-host rule (src/helpers/ui/UsbHost.h) and its MQTT-free last row: measured flash WioTrackerL1_repeater 728,988 B
+# and Heltec_v3_repeater 1,639,312 B, both over their rows; raised to the measured use rounded up to a whole KB. Other rows not measured here.
 Heltec_v3_companion_radio_ble           1477632     122880
 Heltec_v3_companion_radio_standalone    1880064     142336
 Heltec_v3_companion_radio_usb            731136      41984
 Heltec_v3_companion_radio_wifi          1462272     118784
-Heltec_v3_repeater                      1638400      86016
+Heltec_v3_repeater                      1639424      86016
 Heltec_v3_room_server                   1617920      89088
 heltec_v4_companion_radio_ble           1498112     122880
 heltec_v4_companion_radio_standalone    1868800     142336
@@ -159,7 +161,7 @@ t1000e_repeater                          595968      45056
 t1000e_room_server                       568320      49152
 WioTrackerL1_companion_radio_ble         696320      96256
 WioTrackerL1_companion_radio_usb         705536      91136
-WioTrackerL1_repeater                    723968      52224
+WioTrackerL1_repeater                    729088      52224
 WioTrackerL1_room_server                 695296      56320
 WioTrackerL1_loader                       15360       4096
 # NimBLE twins (Issue #68, docs/NIMBLE_EVALUATION.md) and the LilyGo T-LoRa Bluedroid build they are compared with.

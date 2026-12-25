@@ -23,6 +23,7 @@ struct State {
   const char* ssid = nullptr;     // the joined network, while wifi_connected
   bool ble_connected = false;     // a central holds the BLE link
   bool usb_connected = false;     // a host is talking on the cable
+  bool mqtt_built = false;        // this firmware has MQTT at all (ENABLE_MQTT); without it no broker line is shown
   bool mqtt_connected = false;    // this device's own broker session; never a Reader's
   const char* broker = nullptr;   // its host, while mqtt_connected
 };
@@ -68,7 +69,11 @@ inline void rows(const State& st, Row out[ROWS]) {
     clip(out[3], st.usb_connected ? "Connected via USB" : "USB not connected");
   }
 
-  clip(out[4], st.mqtt_connected && st.broker && st.broker[0] ? st.broker : "MQTT not connected");
+  // The broker of this device's own session. "MQTT not connected" only where a broker session is possible: not on a build
+  // without MQTT, and not in USB mode, where the host (not a broker) carries the link and the line above says so.
+  if (st.mqtt_connected && st.broker && st.broker[0]) clip(out[4], st.broker);
+  else if (st.mqtt_built && st.mode != MODE_USB) clip(out[4], "MQTT not connected");
+  else out[4][0] = '\0';
 }
 
 }  // namespace FrontPage

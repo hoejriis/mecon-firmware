@@ -71,7 +71,7 @@ Rows 1–2 retain the stock device-name/battery and page dots. Rows 3–7 contai
 |Last LoRa: 1 min ago            |
 |Mode: USB                       |
 |Connected via USB               |
-|MQTT not connected              |
+|                                |
 +--------------------------------+
 ```
 

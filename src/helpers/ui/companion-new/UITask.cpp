@@ -155,6 +155,9 @@ class HomeScreen : public UIScreen {
     uint32_t rx;
     if (CompanionHost::lastRx(&rx)) { st.rx_seen = true; st.rx_age_s = (millis() - rx) / 1000; }
     char broker[64] = {0};
+  #ifdef ENABLE_MQTT
+    st.mqtt_built = true;
+  #endif
   #ifdef ENABLE_CONNMODE
     ConnMode::ConnStatus cs;
     fillConnStatus(cs, _task, _node_prefs);

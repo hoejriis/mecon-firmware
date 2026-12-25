@@ -174,9 +174,9 @@ These are the same stock pages as on any MeshCore `ui-new` build; they are captu
 2. `Last LoRa:` and how long ago the last LoRa packet was **received** (`10 sec ago`, `2 min ago`, `5 h ago`, `3 days ago`), or `never` since boot. A packet this node sent, and traffic over MQTT, BLE or USB, do not count;
 3. the mode: `Mode: WiFi`, `Mode: BLE`, or `Mode: USB` on a build or setting with neither;
 4. the link, with no label when it is up: the joined network's name in Wi-Fi mode, `Connected via BLE` while a phone holds the BLE link, `Connected via USB` while a host talks on the cable; otherwise `WiFi not connected`, `BLE not connected` or `USB not connected`;
-5. the broker of this device's own MQTT session, with no label (its host, or its address when the profile names none), or `MQTT not connected`. A Reader's broker session is never shown as the device's.
+5. the broker of this device's own MQTT session, with no label (its host, or its address when the profile names none), or `MQTT not connected` on a build with MQTT. A build without MQTT, and the Repeater in USB mode, leave the row empty: no broker session is possible, so the row never claims a missing broker. A Reader's broker session is never shown as the device's.
 
-A row holds 21 characters; a longer name keeps its first 19 and ends `..`, never splitting a character. On the Repeater, "Connected via USB" means the console received a byte in the last minute, since a Repeater cannot tell an idle host from none.
+A row holds 21 characters; a longer name keeps its first 19 and ends `..`, never splitting a character. On the Repeater, "Connected via USB" means a host has sent the console a byte since boot and is still on the cable: where the USB core reports whether a host has the port open (nRF52), that line state decides, however quiet the host is; elsewhere the console must have received a byte within the last 15 minutes, longer than the Connector's 10-minute poll. A host that has not spoken since boot is never claimed. *(On `main`, not yet in a release: before this the window was 60 seconds, and the last row read `MQTT not connected` on every build.)*
 
 The Companion's stock pages follow it, unchanged, so the stock home page with the unread count and the BLE pairing PIN is one click away. The Repeater has two pages: this one, and the stock radio page.
 

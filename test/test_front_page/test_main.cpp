@@ -2,6 +2,7 @@
 #include <string>
 #include <vector>
 #include "helpers/ui/FrontPage.h"
+#include "helpers/ui/UsbHost.h"
 
 using namespace FrontPage;
 
@@ -15,7 +16,7 @@ TEST(FrontPage, ARepeaterOnWifiAndMqtt) {
   State st;
   st.role = "Repeater"; st.rx_seen = true; st.rx_age_s = 10;
   st.mode = MODE_WIFI; st.wifi_connected = true; st.ssid = "HomeNetwork";
-  st.mqtt_connected = true; st.broker = "mqtt.example.net";
+  st.mqtt_built = true; st.mqtt_connected = true; st.broker = "mqtt.example.net";
   EXPECT_EQ(show(st), (std::vector<std::string>{"Normal Repeater", "Last LoRa: 10 sec ago", "Mode: WiFi", "HomeNetwork",
                                                 "mqtt.example.net"}));
 }
@@ -23,6 +24,7 @@ TEST(FrontPage, ARepeaterOnWifiAndMqtt) {
 TEST(FrontPage, WifiChosenButNotJoinedSaysSoAndNamesNoNetwork) {
   State st;
   st.role = "Repeater"; st.rx_seen = true; st.rx_age_s = 150;
+  st.mqtt_built = true;
   st.mode = MODE_WIFI; st.ssid = "HomeNetwork";   // the profile is known, but the link is down
   EXPECT_EQ(show(st), (std::vector<std::string>{"Normal Repeater", "Last LoRa: 2 min ago", "Mode: WiFi", "WiFi not connected",
                                                 "MQTT not connected"}));
@@ -31,6 +33,7 @@ TEST(FrontPage, WifiChosenButNotJoinedSaysSoAndNamesNoNetwork) {
 TEST(FrontPage, AHardenedCompanionOnBleThatHeardNothing) {
   State st;
   st.hardened = true; st.role = "Companion";
+  st.mqtt_built = true;
   st.mode = MODE_BLE; st.ble_connected = true;
   EXPECT_EQ(show(st), (std::vector<std::string>{"Hardened Companion", "Last LoRa: never", "Mode: BLE", "Connected via BLE",
                                                 "MQTT not connected"}));
@@ -49,8 +52,57 @@ TEST(FrontPage, TheCableAndNoLink) {
 TEST(FrontPage, ABrokerIsShownOnlyForTheDevicesOwnSession) {
   State st;
   st.role = "Companion"; st.mode = MODE_WIFI; st.wifi_connected = true; st.ssid = "Net";
+  st.mqtt_built = true;
   st.broker = "mqtt.example.net";   // configured, not connected
   EXPECT_EQ(show(st)[4], "MQTT not connected");
+}
+
+TEST(FrontPage, UsbModeWithAHostOnAnMqttFreeBuildNeverClaimsAMissingBroker) {
+  State st;
+  st.role = "Repeater"; st.mode = MODE_USB; st.usb_connected = true;   // mqtt_built stays false
+  EXPECT_EQ(show(st), (std::vector<std::string>{"Normal Repeater", "Last LoRa: never", "Mode: USB", "Connected via USB", ""}));
+}
+
+TEST(FrontPage, UsbModeWithAHostOnAnMqttBuildShowsTheCableNotAMissingBroker) {
+  State st;
+  st.role = "Repeater"; st.mode = MODE_USB; st.usb_connected = true; st.mqtt_built = true;
+  EXPECT_EQ(show(st)[3], "Connected via USB");
+  EXPECT_EQ(show(st)[4], "");
+}
+
+TEST(FrontPage, UsbModeWithNoHostIsUnchanged) {
+  State st;
+  st.role = "Repeater"; st.mode = MODE_USB;
+  EXPECT_EQ(show(st)[3], "USB not connected");
+}
+
+TEST(FrontPage, AnMqttFreeBuildInWifiShowsNoBrokerLine) {
+  State st;
+  st.role = "Repeater"; st.mode = MODE_WIFI; st.wifi_connected = true; st.ssid = "Net";
+  EXPECT_EQ(show(st)[4], "");
+}
+
+TEST(UsbHost, NoHostIsClaimedBeforeItHasSpoken) {
+  EXPECT_FALSE(UsbHost::present(false, 0, 1000, false, false));
+  EXPECT_FALSE(UsbHost::present(false, 0, 1000, true, true));   // line open but never spoke since boot
+}
+
+TEST(UsbHost, WithoutALineSignalAQuietHostCountsUntilTheWindowEnds) {
+  const uint32_t W = UsbHost::QUIET_WINDOW_MS;
+  EXPECT_GT(W, 10UL * 60UL * 1000UL);   // longer than the Connector's 10-minute poll
+  EXPECT_TRUE(UsbHost::present(true, 1000, 1000 + 60000, false, false));   // past the old 60 s window
+  EXPECT_TRUE(UsbHost::present(true, 1000, 1000 + W - 1, false, false));
+  EXPECT_FALSE(UsbHost::present(true, 1000, 1000 + W, false, false));
+}
+
+TEST(UsbHost, TheWindowSurvivesTheMillisWrap) {
+  EXPECT_TRUE(UsbHost::present(true, 0xFFFFFFF0u, 0x10u, false, false));
+}
+
+TEST(UsbHost, WithALineSignalItDecidesHoweverLongTheHostIsQuiet) {
+  const uint32_t day = 24UL * 3600UL * 1000UL;
+  EXPECT_TRUE(UsbHost::present(true, 0, day, true, true));
+  EXPECT_FALSE(UsbHost::present(true, 0, 1000, true, false));   // host closed the port
 }
 
 TEST(FrontPage, AgeBoundaries) {

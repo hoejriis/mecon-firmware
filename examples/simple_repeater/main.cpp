@@ -28,6 +28,7 @@
 #endif
 
 #ifdef MECON_REPEATER_FRONT_PAGE
+  #include <helpers/ui/UsbHost.h>
   // ui_task itself is the board's (target.cpp)
   static uint32_t console_ms = 0;   // when the USB console last received a byte
   static bool console_seen = false;
@@ -368,13 +369,21 @@ void setup() {
 
 #ifdef MECON_REPEATER_FRONT_PAGE
 // The front page's state (src/helpers/ui/FrontPage.h): only what this node measured. "Connected via USB" means the console
-// received a byte in the last minute: a Repeater cannot tell an idle host from no host.
+// spoke since boot and is still on the cable (src/helpers/ui/UsbHost.h): the port's open line where the core reports it,
+// else a quiet window longer than the Connector's 10-minute poll.
 static void fillFront(FrontPage::State& st, char* broker, size_t cap) {
   st.hardened = Posture::isHardened(the_mesh.getNodePrefs()->posture);
   uint32_t rx;
   if (the_mesh.lastRx(&rx)) { st.rx_seen = true; st.rx_age_s = (millis() - rx) / 1000; }
   st.mode = FrontPage::MODE_USB;
-  st.usb_connected = console_seen && millis() - console_ms < 60000;
+  #if defined(NRF52_PLATFORM)
+  st.usb_connected = UsbHost::present(console_seen, console_ms, millis(), true, (bool)Serial);   // Adafruit core: Serial = DTR
+  #else
+  st.usb_connected = UsbHost::present(console_seen, console_ms, millis(), false, false);
+  #endif
+  #ifdef ENABLE_MQTT
+  st.mqtt_built = true;
+  #endif
   #if defined(ENABLE_WIFI_INTERFACE) && defined(ENABLE_MECON_IFACE)
   if (net_started) {
     st.mode = FrontPage::MODE_WIFI;
