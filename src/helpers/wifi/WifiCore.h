@@ -26,7 +26,7 @@
 enum class WifiState : uint8_t { Off, Idle, Scanning, Connecting, Connected, Backoff };
 enum class WifiFail : uint8_t { None, NotFound, AuthFailed, Disconnects, Timeout, Other };
 // Why the link went away, as far as the platform tells.
-enum class WifiDrop : uint8_t { NotFound, AuthFailed, Other };
+enum class WifiDrop : uint8_t { NotFound, AuthFailed, Timeout, Other };
 
 struct WifiTiming {
   uint32_t scan_timeout_ms = 20000;       // a scan that never reports back counts as one that found nothing
@@ -82,11 +82,13 @@ public:
   void scanFailed(uint32_t now);                     // the scan could not start, was aborted, or never reported
   void onConnected(uint32_t now);
   // `ssid`: the network the drop was for, where the platform reports it (ESP32); null or empty when unknown.
-  void onDisconnected(uint32_t now, WifiDrop reason, const char* ssid = nullptr);
+  // `raw`: the platform's own reason code (ESP-IDF wifi_err_reason_t), 0 when unknown; kept per profile for the listing.
+  void onDisconnected(uint32_t now, WifiDrop reason, const char* ssid = nullptr, uint8_t raw = 0);
 
   // ---- status
   WifiState state() const { return _state; }
   uint8_t current() const { return _state == WifiState::Connecting || _state == WifiState::Connected ? _cur : NONE; }
+  uint8_t lastRaw(uint8_t i) const { return i < WifiProfiles::COUNT ? _p[i].raw : 0; }   // raw reason of the last failure, 0 if none known
   WifiFail lastFail(uint8_t i) const { return i < WifiProfiles::COUNT ? _p[i].fail : WifiFail::None; }
   bool visible(uint8_t i) const { return i < WifiProfiles::COUNT && _p[i].vis; }
   int8_t rssiOf(uint8_t i) const { return _p[i].rssi; }
@@ -97,6 +99,10 @@ public:
   bool rebootWanted() const { return _reboot_wanted; }      // the stack restarts did not help (#787)
   static const char* stateName(WifiState s);
   static const char* failName(WifiFail f);
+  // The last failure as listed: the name, and for Other with a known raw reason `other(<n>)`. Returns snprintf's count.
+  static int lastText(WifiFail f, uint8_t raw, char* out, size_t cap);
+  // ESP-IDF disconnect reason number -> WifiDrop (platform-free, so it is unit-tested natively).
+  static WifiDrop dropFromReason(uint8_t reason);
 
 private:
   struct Per {
@@ -109,6 +115,7 @@ private:
     uint32_t cool_until;
     bool blind_tried;     // had a blind join since the last link, edit or full round (scanFailed rotates through the profiles)
     WifiFail fail;
+    uint8_t raw;          // raw platform reason of the last failure, 0 if unknown
     uint8_t auth_fails;   // consecutive, reset by a successful join or an edit
     uint8_t quick_drops;
   };
@@ -130,6 +137,7 @@ private:
   bool _blind = false;              // the join in progress was chosen without a scan result
   bool _drop_pending = false;       // a drop reported while joining, not yet counted (join_drop_settle_ms)
   WifiDrop _drop_reason = WifiDrop::Other;
+  uint8_t _drop_raw = 0;
   uint32_t _drop_at = 0;
   WifiAction _pending;
   uint32_t _backoff_ms = 0;
@@ -147,7 +155,7 @@ private:
   void connectTo(uint32_t now, uint8_t i);
   void chooseOrBackoff(uint32_t now);
   void enterBackoff(uint32_t now);
-  void failProfile(uint32_t now, uint8_t i, WifiFail why);
+  void failProfile(uint32_t now, uint8_t i, WifiFail why, uint8_t raw = 0);
   bool noteJoinTimeout(uint32_t now, bool in_view);   // true: restart the stack now
   void clearStuck() { _join_timeouts = 0; _restarts = 0; _stuck_since = 0; _reboot_wanted = false; }
   void beginScan(uint32_t now) { _state = WifiState::Scanning; _state_since = now; _scan_pending = true; }

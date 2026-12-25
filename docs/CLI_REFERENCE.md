@@ -86,7 +86,7 @@ The commands the Companion CLI accepts, reached by the app frame, the rescue con
 | `get audit [start]` | Read the audit log. | MECON | posture | Cable or paired phone. Two entries per reply, newest first. |
 | `get connectivity.mode` | `> ble` or `> wifi`. | MECON | read | Builds with `ENABLE_CONNMODE`. |
 | `set connectivity.mode ble\|wifi` | Switch the Companion between BLE and Wi-Fi; saves and restarts. | MECON | posture | Cable, paired phone, the device button, or a request a Deployment member signed, on any transport. Never an unsigned remote caller; on a device that belongs to a Deployment, only a signed request or the button switches it. Audited. `OK - connectivity.mode <mode>, restarting`, or `OK - already <mode>`. |
-| `get wifi.profile <n>` | One Wi-Fi profile: `<n>: <ssid> prio=<p> pwd=set\|unset last=<reason>`. | MECON | read | `n` is 0 to 9. Wi-Fi builds (`ENABLE_WIFI_INTERFACE`). |
+| `get wifi.profile <n>` | One Wi-Fi profile: `<n>: <ssid> prio=<p> pwd=set\|unset last=<reason>` (`<reason>` may read `other(<code>)`, the driver's own reason code; see [Wi-Fi](WIFI.md)). | MECON | read | `n` is 0 to 9. Wi-Fi builds (`ENABLE_WIFI_INTERFACE`). |
 | `get wifi.profiles [from]` | Every configured profile, paged with `... next:<n>`. | MECON | read |  |
 | `set wifi.profile <n> ssid <name>` | SSID of a profile (1-32 characters, spaces allowed). | MECON | write | Applies at once; the profile in use is rejoined. |
 | `set wifi.profile <n> pwd [passphrase]` | Passphrase of a profile (at most 63 characters); no value = open network. | MECON | write | Write-only: no reply carries it. |

@@ -1,5 +1,6 @@
 #include "WifiCore.h"
 #include <string.h>
+#include <stdio.h>
 
 WifiCore::WifiCore(const WifiProfiles* profiles, const WifiTiming& timing) : _profiles(profiles), _t(timing) {
   memset(_p, 0, sizeof(_p));
@@ -21,6 +22,30 @@ const char* WifiCore::stateName(WifiState s) {
     case WifiState::Backoff: return "backoff";
   }
   return "?";
+}
+
+int WifiCore::lastText(WifiFail f, uint8_t raw, char* out, size_t cap) {
+  if (f == WifiFail::Other && raw != 0) return snprintf(out, cap, "other(%u)", (unsigned)raw);
+  return snprintf(out, cap, "%s", failName(f));
+}
+
+// ESP-IDF wifi_err_reason_t numbers, as numbers so a differing IDF enum naming cannot break the build.
+WifiDrop WifiCore::dropFromReason(uint8_t r) {
+  switch (r) {
+    case 15:    // 4WAY_HANDSHAKE_TIMEOUT: wrong passphrase on WPA2
+    case 202:   // AUTH_FAIL
+    case 204:   // HANDSHAKE_TIMEOUT
+      return WifiDrop::AuthFailed;
+    case 201:   // NO_AP_FOUND
+      return WifiDrop::NotFound;
+    case 2:     // AUTH_EXPIRE: authentication was not answered in time
+    case 4:     // ASSOC_EXPIRE: association was not answered in time
+    case 39:    // TIMEOUT
+    case 200:   // BEACON_TIMEOUT: the access point went silent
+      return WifiDrop::Timeout;
+    default:
+      return WifiDrop::Other;
+  }
 }
 
 const char* WifiCore::failName(WifiFail f) {
@@ -67,6 +92,7 @@ void WifiCore::profileChanged(uint32_t now, uint8_t index, bool credentials) {
   p.auth_fails = 0;
   p.quick_drops = 0;
   p.fail = WifiFail::None;
+  p.raw = 0;
   p.blind_tried = false;
   p.skip_hold = true;   // the owner just fixed it: no reason to make them wait for the hold-down as well
   if (credentials) { p.vis = false; p.vis_since = 0; }
@@ -150,9 +176,10 @@ void WifiCore::chooseOrBackoff(uint32_t now) {
   else connectTo(now, pick);
 }
 
-void WifiCore::failProfile(uint32_t now, uint8_t i, WifiFail why) {
+void WifiCore::failProfile(uint32_t now, uint8_t i, WifiFail why, uint8_t raw) {
   Per& p = _p[i];
   p.fail = why;
+  p.raw = raw;
   switch (why) {
     case WifiFail::AuthFailed: {
       uint32_t ms = _t.auth_cooldown_ms;
@@ -207,7 +234,8 @@ WifiAction WifiCore::poll(uint32_t now) {
       if (_drop_pending && (uint32_t)(now - _drop_at) >= _t.join_drop_settle_ms) {   // no link followed: a real failure
         _drop_pending = false;
         failProfile(now, _cur, _drop_reason == WifiDrop::AuthFailed ? WifiFail::AuthFailed
-                               : _drop_reason == WifiDrop::NotFound ? WifiFail::NotFound : WifiFail::Other);
+                               : _drop_reason == WifiDrop::NotFound ? WifiFail::NotFound
+                               : _drop_reason == WifiDrop::Timeout ? WifiFail::Timeout : WifiFail::Other, _drop_raw);
         chooseOrBackoff(now);
         return poll(now);
       }
@@ -333,7 +361,7 @@ void WifiCore::onConnected(uint32_t now) {
   _p[_cur].auth_fails = 0;
 }
 
-void WifiCore::onDisconnected(uint32_t now, WifiDrop reason, const char* ssid) {
+void WifiCore::onDisconnected(uint32_t now, WifiDrop reason, const char* ssid, uint8_t raw) {
   // A drop for another network belongs to an attempt this one superseded: the driver can report a failed join after
   // the next profile's join has started, and charging it there cooled down a good profile with a right password
   // (#817: 2 min 20 s in backoff on a V3 with that network in view).
@@ -345,6 +373,7 @@ void WifiCore::onDisconnected(uint32_t now, WifiDrop reason, const char* ssid) {
     if (!_drop_pending) _drop_at = now;
     _drop_pending = true;
     _drop_reason = reason;
+    _drop_raw = raw;
   } else if (_state == WifiState::Connected) {
     uint8_t was = _cur;
     bool quick = (uint32_t)(now - _connected_at) < _t.stable_ms;

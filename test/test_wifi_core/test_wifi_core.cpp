@@ -789,3 +789,47 @@ TEST(WifiCore, AScanThatRanAndSawNothingStillEndsTheCountBeforeARestart) {
   EXPECT_EQ(0u, r.restarts);
   EXPECT_FALSE(r.core.rebootWanted());
 }
+
+TEST(WifiCore, DropReasonsMapByIdfNumber) {
+  // ESP-IDF wifi_err_reason_t numbers
+  for (uint8_t r : {15, 202, 204}) EXPECT_EQ(WifiDrop::AuthFailed, WifiCore::dropFromReason(r)) << (int)r;   // 4WAY_HANDSHAKE_TIMEOUT, AUTH_FAIL, HANDSHAKE_TIMEOUT
+  EXPECT_EQ(WifiDrop::NotFound, WifiCore::dropFromReason(201));                                              // NO_AP_FOUND
+  for (uint8_t r : {2, 4, 39, 200}) EXPECT_EQ(WifiDrop::Timeout, WifiCore::dropFromReason(r)) << (int)r;     // AUTH_EXPIRE, ASSOC_EXPIRE, TIMEOUT, BEACON_TIMEOUT
+  for (uint8_t r : {0, 1, 3, 5, 8, 203, 205}) EXPECT_EQ(WifiDrop::Other, WifiCore::dropFromReason(r)) << (int)r;
+}
+
+TEST(WifiCore, ATimeoutDropIsListedAsTimeoutAndCoolsDownLikeOther) {
+  WifiProfiles p;
+  p.setSsid(0, "home");
+  WifiCore core(&p);
+  core.begin(0);
+  core.poll(0); core.scanObserve("home", -40); core.scanDone(500); core.poll(500);   // Connect
+  core.onDisconnected(900, WifiCore::dropFromReason(2), nullptr, 2);
+  core.poll(900 + WifiTiming().join_drop_settle_ms);
+  EXPECT_EQ(WifiFail::Timeout, core.lastFail(0));
+  EXPECT_EQ(2u, core.lastRaw(0));
+  EXPECT_EQ(WifiState::Backoff, core.state());   // cooling down, like Other
+}
+
+TEST(WifiCore, TheRawReasonOfAnUnmappedDropIsKeptPerProfile) {
+  WifiProfiles p;
+  p.setSsid(0, "home");
+  p.setSsid(1, "phone");
+  WifiCore core(&p);
+  core.begin(0);
+  core.poll(0); core.scanObserve("home", -40); core.scanObserve("phone", -60); core.scanDone(500); core.poll(500);
+  core.onDisconnected(900, WifiCore::dropFromReason(203), nullptr, 203);
+  core.poll(900 + WifiTiming().join_drop_settle_ms);
+  EXPECT_EQ(WifiFail::Other, core.lastFail(0));
+  EXPECT_EQ(203u, core.lastRaw(0));
+  EXPECT_EQ(0u, core.lastRaw(1));
+  char b[16];
+  WifiCore::lastText(core.lastFail(0), core.lastRaw(0), b, sizeof b);
+  EXPECT_STREQ("other(203)", b);
+  WifiCore::lastText(WifiFail::Other, 0, b, sizeof b);
+  EXPECT_STREQ("other", b);
+  WifiCore::lastText(WifiFail::AuthFailed, 15, b, sizeof b);
+  EXPECT_STREQ("auth", b);
+  core.profileChanged(2000, 0, true);   // an edit forgets it
+  EXPECT_EQ(0u, core.lastRaw(0));
+}

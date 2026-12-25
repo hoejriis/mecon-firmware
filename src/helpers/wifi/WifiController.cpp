@@ -21,16 +21,7 @@ template <typename T> inline const char* cstr(const T& s) { return s.c_str(); }
 
 // ESP-IDF disconnect reasons (esp_wifi_types.h), as numbers so a differing IDF enum naming cannot break the build.
 const uint8_t REASON_ASSOC_LEAVE = 8;                 // we left on purpose
-const uint8_t REASON_4WAY_HANDSHAKE_TIMEOUT = 15;     // wrong passphrase on WPA2
-const uint8_t REASON_NO_AP_FOUND = 201;
-const uint8_t REASON_AUTH_FAIL = 202;
-const uint8_t REASON_HANDSHAKE_TIMEOUT = 204;
-
-WifiDrop dropFromReason(uint8_t r) {
-  if (r == REASON_AUTH_FAIL || r == REASON_4WAY_HANDSHAKE_TIMEOUT || r == REASON_HANDSHAKE_TIMEOUT) return WifiDrop::AuthFailed;
-  if (r == REASON_NO_AP_FOUND) return WifiDrop::NotFound;
-  return WifiDrop::Other;
-}
+// The other reasons are mapped in WifiCore::dropFromReason.
 
 // The scan is bounded by us: a full sweep with the dwell below takes about 1.5 s, so a scan still running after
 // SCAN_BOUND_MS has failed whatever the driver says. WifiTiming::scan_timeout_ms (20 s) is only the core's backstop.
@@ -216,7 +207,8 @@ void WifiController::loop() {
   if (_ev_got_ip) { _ev_got_ip = false; _core.onConnected(now); }
   if (_ev_disc) {
     _ev_disc = false;
-    if (_ev_reason != REASON_ASSOC_LEAVE) _core.onDisconnected(now, dropFromReason(_ev_reason), _ev_ssid);
+    WIFICTL_LOG("disconnected, reason %u (%s)", (unsigned)_ev_reason, _ev_reason == REASON_ASSOC_LEAVE ? "left on purpose" : "counted");
+    if (_ev_reason != REASON_ASSOC_LEAVE) _core.onDisconnected(now, WifiCore::dropFromReason(_ev_reason), _ev_ssid, _ev_reason);
   }
 #else
   // No Wi-Fi events here: follow the link state.

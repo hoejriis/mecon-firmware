@@ -31,7 +31,7 @@ mutate wifi_edit_keeps_the_link $WIFI_CORE "  if (on_it && credentials) {" "  if
 mutate wifi_edit_keeps_the_cooldown $WIFI_CORE "  p.cooling = false;
   p.auth_fails = 0;" "  p.auth_fails = 0;" unit:test_wifi_core
 mutate wifi_own_leave_counted_as_failure src/helpers/wifi/WifiController.cpp "if (_ev_reason != REASON_ASSOC_LEAVE) _core.onDisconnected" "_core.onDisconnected" $WIFI_SIM::test_a_switch_between_profiles_of_one_network_does_not_count_its_own_leave
-mutate wifi_auth_reason_unmapped src/helpers/wifi/WifiController.cpp "if (r == REASON_AUTH_FAIL || r == REASON_4WAY_HANDSHAKE_TIMEOUT || r == REASON_HANDSHAKE_TIMEOUT) return WifiDrop::AuthFailed;" "" $WIFI_SIM::test_fails_over_on_a_wrong_password
+mutate wifi_auth_reason_unmapped src/helpers/wifi/WifiCore.cpp "      return WifiDrop::AuthFailed;" "" $WIFI_SIM::test_fails_over_on_a_wrong_password
 mutate wifi_stock_ssid_key_changed src/helpers/net/NetPrefs.h 'def("ssid", w.ssid_[0], sizeof(w.ssid_[0]));   // profile 0 keeps the stock keys' 'def("ssid0", w.ssid_[0], sizeof(w.ssid_[0]));' $WIFI_SIM::test_a_stock_format_prefs_file_loads
 mutate wifi_stock_ssid_key_changed_unit src/helpers/net/NetPrefs.h 'def("ssid", w.ssid_[0], sizeof(w.ssid_[0]));   // profile 0 keeps the stock keys' 'def("ssid0", w.ssid_[0], sizeof(w.ssid_[0]));' unit:test_wifi_prefs
 mutate wifi_stock_set_ssid_misrouted src/helpers/net/NetCommands.h "StrHelper::strncpy(prefs.wifi_profiles.ssid_[0], &command[14]" "StrHelper::strncpy(prefs.wifi_profiles.ssid_[1], &command[14]" $WIFI_SIM::test_stock_wifi_commands_still_work

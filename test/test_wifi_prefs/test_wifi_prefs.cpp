@@ -229,6 +229,20 @@ TEST(WifiProfileCli, ListingShowsTheLastFailurePerProfile) {
   EXPECT_NE(std::string::npos, l.find("1: phone prio=50 pwd=unset last=none"));
 }
 
+TEST(WifiProfileCli, LastShowsTheRawReasonWhenItMapsToNothing) {
+  WifiProfiles p;
+  cmd(p, "set wifi.profile 0 ssid home");
+  WifiCore core(&p);
+  core.begin(0);
+  core.poll(0);
+  core.scanObserve("home", -40);
+  core.scanDone(500);
+  core.poll(500);
+  core.onDisconnected(900, WifiDrop::Other, nullptr, 203);   // ASSOC_FAIL
+  core.poll(900 + WifiTiming().join_drop_settle_ms);
+  EXPECT_EQ("> 0: home prio=50 pwd=unset last=other(203)", cmd(p, "get wifi.profile 0", &core));
+}
+
 TEST(WifiProfileCli, NoReplyEverCarriesAPassword) {
   const char* SECRET = "TopSecretPw-fake-0001";
   WifiProfiles p;

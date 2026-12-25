@@ -11,8 +11,10 @@ static bool parseIndex(const char*& p, uint8_t& idx) {
 }
 
 static int formatProfile(const WifiProfiles& pr, const WifiCore* core, uint8_t i, char* out, size_t cap) {
+  char last[16];
+  WifiCore::lastText(core ? core->lastFail(i) : WifiFail::None, core ? core->lastRaw(i) : 0, last, sizeof last);
   return snprintf(out, cap, "%u: %s prio=%u pwd=%s last=%s", (unsigned)i, pr.ssid(i), (unsigned)pr.priority(i),
-                  pr.hasPwd(i) ? "set" : "unset", WifiCore::failName(core ? core->lastFail(i) : WifiFail::None));
+                  pr.hasPwd(i) ? "set" : "unset", last);
 }
 
 bool wifiProfileCommand(WifiProfiles& pr, const WifiCore* core, const char* command, char* reply, size_t cap,

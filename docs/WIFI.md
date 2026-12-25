@@ -64,7 +64,7 @@ All of them run on a trusted local transport (USB console, or BLE with a non-def
 
 Over the device interface, `config.apply` sets the profile keys and `net.profile.clear` removes a profile ([managed operations](contract/OPERATIONS.md#51-device-interface-operations)).
 
-`last=` is the last failure of that profile: `none`, `not-found`, `auth`, `drops`, `timeout` or `other`. A profile edit applies at once (the profile in use is rejoined) with no reboot; `set wifi.enabled` and the first profile on a device that had none still need a reboot to start Wi-Fi.
+`last=` is the last failure of that profile: `none`, `not-found`, `auth`, `drops`, `timeout` or `other`. A drop the radio driver reports as an authentication, association or beacon timeout (ESP-IDF reasons 2, 4, 39 and 200) is listed as `timeout`. A drop with any other reason is listed as `other(<n>)`, `<n>` being the driver's own reason code (for example `other(203)`), so the cause can be looked up; `other` alone means no code is known. The serial log prints the reason of every disconnect. A profile edit applies at once (the profile in use is rejoined) with no reboot; `set wifi.enabled` and the first profile on a device that had none still need a reboot to start Wi-Fi.
 
 ## Passwords are write-only
 
