@@ -154,6 +154,29 @@ def test_real_repo_lists_are_consistent(tmp_path, monkeypatch):
         bp.main()
         got = dict(l.split("=", 1) for l in out.read_text().split("\n") if l)
         assert set(json.loads(got["envs"])) == want and got["full"] == "false"
+        # the groups hold exactly the envs, each once
+        assert sorted(e for g in json.loads(got["groups"]) for e in g["envs"]) == sorted(json.loads(got["envs"]))
+
+
+def test_group_puts_the_nrf52_envs_in_one_entry_and_the_rest_alone():
+    envs = ["heltec_v3_x", "t1000e_repeater", "WioTrackerL1_loader", "heltec_v4_y", "WioTrackerL1_repeater"]
+    assert bp.group(envs) == [
+        {"name": "heltec_v3_x", "envs": ["heltec_v3_x"]},
+        {"name": "nrf52", "envs": ["t1000e_repeater", "WioTrackerL1_loader", "WioTrackerL1_repeater"]},
+        {"name": "heltec_v4_y", "envs": ["heltec_v4_y"]}]
+
+
+def test_group_of_nothing_is_nothing_and_without_nrf52_has_no_group():
+    assert bp.group([]) == []
+    assert [g["name"] for g in bp.group(["a_usb", "b_usb"])] == ["a_usb", "b_usb"]
+
+
+def test_the_pr_set_is_the_stack_envs_in_one_group_and_the_esp32_envs_alone():
+    stack = json.loads(re.search(r"^  STACK_ENVS: '([^']*)'", open(os.path.join(ROOT, ".github/workflows/target-boards.yml")).read(), re.M).group(1))
+    g = bp.group(stack + bp.PR_EXTRA)
+    nrf = [x for x in g if x["name"] == "nrf52"]
+    assert len(nrf) == 1 and set(nrf[0]["envs"]) == set(e for e in stack + bp.PR_EXTRA if e.startswith(bp.GROUP_PREFIXES))
+    assert all(len(x["envs"]) == 1 for x in g if x["name"] != "nrf52")
 
 
 def test_every_repo_path_the_workflow_runs_is_a_build_input():

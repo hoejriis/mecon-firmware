@@ -121,6 +121,27 @@ def plan(changed, full_flag, all_envs, pr_set, variant_envs, extra_scripts=froze
     return [e for e in all_envs if e in envs], False
 
 
+# The envs built one after the other in one job: each takes 1 to 4 minutes, and no job under 2 minutes is worth its own
+# runner start (every other env, about 18 minutes for an ESP32 one, keeps its own job).
+GROUP_PREFIXES = ("t1000e_", "WioTrackerL1_")
+GROUP_NAME = "nrf52"
+
+
+def group(envs):
+    """The matrix entries for envs: [{"name", "envs"}]. Every env that starts with a GROUP_PREFIXES prefix goes into one entry
+    (named GROUP_NAME, at the place of its first member); each other env is an entry of its own, named after it."""
+    out, grouped = [], None
+    for e in envs:
+        if e.startswith(GROUP_PREFIXES):
+            if grouped is None:
+                grouped = {"name": GROUP_NAME, "envs": []}
+                out.append(grouped)
+            grouped["envs"].append(e)
+        else:
+            out.append({"name": e, "envs": [e]})
+    return out
+
+
 def main():
     changed = [l.strip() for l in open("changed.txt") if l.strip()]
     pr_set = json.loads(os.environ["STACK_ENVS"]) + PR_EXTRA
@@ -140,7 +161,7 @@ def main():
     out, full = plan(changed, os.environ["FULL"] == "true", ALL, pr_set, variant_envs, extra, budget_envs)
     print("%s: %d of %d envs" % ("full" if full else "pull request", len(out), len(ALL)))
     with open(os.environ["GITHUB_OUTPUT"], "a") as f:
-        f.write("envs=%s\nfull=%s\n" % (json.dumps(out), "true" if full else "false"))
+        f.write("envs=%s\ngroups=%s\nfull=%s\n" % (json.dumps(out), json.dumps(group(out)), "true" if full else "false"))
 
 
 if __name__ == "__main__":

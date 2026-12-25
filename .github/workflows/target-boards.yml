@@ -33,6 +33,7 @@ jobs:
     timeout-minutes: 15
     outputs:
       envs: ${{ steps.plan.outputs.envs }}
+      groups: ${{ steps.plan.outputs.groups }}
       full: ${{ steps.plan.outputs.full }}
     steps:
       - uses: actions/checkout@v4
@@ -53,7 +54,7 @@ jobs:
               "${{ github.sha }}" "$BASE_SHA" > called.txt
             if grep -qx skip=true called.txt; then SKIP=true; fi ;;
           esac
-          if [ "$SKIP" = true ]; then echo 'envs=[]' >> "$GITHUB_OUTPUT"; echo 'full=false' >> "$GITHUB_OUTPUT"; echo 'no work for this run (ci/called_plan.py)'; exit 0; fi
+          if [ "$SKIP" = true ]; then echo 'envs=[]' >> "$GITHUB_OUTPUT"; echo 'groups=[]' >> "$GITHUB_OUTPUT"; echo 'full=false' >> "$GITHUB_OUTPUT"; echo 'no work for this run (ci/called_plan.py)'; exit 0; fi
           # from where the PR left its base (GitHub checks a PR out as its merge commit, Forgejo as its head); no base found: every env
           : > changed.txt
           if [ "$EVENT" = pull_request ]; then
@@ -67,6 +68,9 @@ jobs:
   build:
     needs: plan
     if: needs.plan.outputs.envs != '[]'
+    # One job per group of the plan (ci/board_plan.py group): the nRF52 envs (t1000e_*, WioTrackerL1_*, the loader) build one
+    # after the other in one job, because each takes 1 to 4 minutes and a job that short costs more in runner starts and
+    # queueing than it builds; every other env has a job of its own. Every step below does its work for each env of the group.
     # The worst-case static stack depth of the nRF52 builds that run the device interface (#158). The Adafruit core runs
     # loop() on a fixed 4 KB stack; a first deployment.provision overflowed it on hardware. Interface requests now run on an
     # 8 KB worker (src/helpers/NrfWorker.h), and so does the handling of every received packet (#162: a remote CLI `set`
@@ -80,12 +84,14 @@ jobs:
     # The repository variable SELF_HOSTED_OVERFLOW set to off keeps every env on GitHub's runners.
     # on the forge every build runs in the CI image (the self-hosted labels there map to a bare image with no tools);
     # on github.com the nRF52 builds may overflow to the self-hosted runners as before
-    runs-on: ${{ github.server_url != 'https://github.com' && 'mecon-fw-ci' || ((startsWith(matrix.env, 't1000e_') || startsWith(matrix.env, 'WioTrackerL1_')) && vars.SELF_HOSTED_OVERFLOW != 'off' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted", "mecon-public", "X64"]') || 'ubuntu-latest') }}
+    runs-on: ${{ github.server_url != 'https://github.com' && 'mecon-fw-ci' || (matrix.group.name == 'nrf52' && vars.SELF_HOSTED_OVERFLOW != 'off' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted", "mecon-public", "X64"]') || 'ubuntu-latest') }}
     strategy:
       fail-fast: false
       matrix:
         # never an empty matrix (an empty vector can fail instead of skipping): with no envs the job's `if` skips it
-        env: ${{ fromJSON(needs.plan.outputs.envs != '[]' && needs.plan.outputs.envs || '["none"]') }}
+        group: ${{ fromJSON(needs.plan.outputs.envs != '[]' && needs.plan.outputs.groups || '[{"name":"none","envs":["none"]}]') }}
+    env:
+      ENVS: ${{ join(matrix.group.envs, ' ') }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v6
@@ -96,27 +102,33 @@ jobs:
         if: github.server_url == 'https://github.com' && runner.environment == 'github-hosted'   # a self-hosted runner keeps its PlatformIO directory on a volume
         with:
           path: ~/.platformio
-          key: pio-6.2.0-${{ matrix.env }}-${{ hashFiles('platformio.ini', 'variants/**/platformio.ini') }}
-          restore-keys: pio-6.2.0-${{ matrix.env }}-
+          key: pio-6.2.0-${{ matrix.group.name }}-${{ hashFiles('platformio.ini', 'variants/**/platformio.ini') }}
+          restore-keys: pio-6.2.0-${{ matrix.group.name }}-
       - if: github.server_url == 'https://github.com'
         run: pip install "platformio==6.2.0" PyYAML   # PyYAML: the hybrid IDF library compile (docs/PLATFORM.md)
       # The locked library set first (ci/lib-lock.json, tools/lib_lock.py): PlatformIO keeps an installed library that
       # satisfies a lib_deps range, so the build links exactly these, whatever the registry offers today.
       - name: Libraries from the lock
-        run: python3 tools/lib_lock.py install ${{ matrix.env }}
+        run: for env in $ENVS; do python3 tools/lib_lock.py install "$env"; done
       - name: PlatformIO packages, with retries
         # After the lock, whose libraries it must find in place; before the first build, so a download outage fails here as infrastructure, not as a broken build
-        run: python3 tools/pio_fetch.py ${{ matrix.env }}
+        run: for env in $ENVS; do python3 tools/pio_fetch.py "$env"; done
       - name: Rebuild the Arduino IDF libraries (Heltec V3 and V4 envs; skipped for the rest)
-        run: bin/idf5_libs.sh ${{ matrix.env }}
-      - env:
-          # The stack gate's envs build with GCC's call-graph files: side files only, the code is the same
-          PLATFORMIO_BUILD_FLAGS: ${{ contains(fromJSON(env.STACK_ENVS), matrix.env) && '-fstack-usage -fcallgraph-info=su' || '' }}
+        run: for env in $ENVS; do bin/idf5_libs.sh "$env"; done
+      - name: Build
         run: |
           set -o pipefail   # a failed build must fail the step, not be hidden by tee
-          pio run ${PIO_JOBS:+-j $PIO_JOBS} -e ${{ matrix.env }} | tee build.log
+          # every env of the group builds even when one fails, so each gets its own verdict; the step fails at the end
+          failed=''
+          for env in $ENVS; do
+            # The stack gate's envs build with GCC's call-graph files: side files only, the code is the same
+            flags=''; if jq -e --arg e "$env" 'index($e) != null' <<<"$STACK_ENVS" >/dev/null; then flags='-fstack-usage -fcallgraph-info=su'; fi
+            PLATFORMIO_BUILD_FLAGS="$flags" pio run ${PIO_JOBS:+-j $PIO_JOBS} -e "$env" | tee "build-$env.log" || failed="$failed $env"
+          done
+          if [ -n "$failed" ]; then echo "::error::build failed:$failed"; exit 1; fi
       - name: Worst-case stack depth (the stack gate, formerly stack-gate.yml)
-        if: contains(fromJSON(env.STACK_ENVS), matrix.env)
+        # after a failed build too: every env of the group that did build is still checked
+        if: ${{ !cancelled() }}
         # The --indirect pairs name the targets of the virtual and function-pointer calls on the paths that matter:
         # the jobs, the interface ops, the receive chain down to the prefs and advert-blob saves, the Stream writes of
         # those saves (through AtomicFile's TeeStream into a LittleFS File), LittleFS's flash callbacks (internal flash,
@@ -158,47 +170,60 @@ jobs:
           RECURSION+='|Adafruit_LittleFS_Namespace::File::write\(uint8_t\)|AtomicFile::TeeStream::write\('
           RECURSION+='|std::__introsort_loop'
           W='Adafruit_LittleFS_Namespace::File::(write|read|flush)\('
-          LOOPBACK=()   # a Companion also feeds an imported contact's advert in as if received (BaseChatMesh::feedLoopback)
-          case "${{ matrix.env }}" in *companion*) LOOPBACK=(--require 'BaseChatMesh::feedLoopback=NrfWorker::run') ;; esac
-          # a Companion with the device interface recovers a cut identity rotation at boot on the worker (#172)
-          case "${{ matrix.env }}" in *companion*) LOOPBACK+=(--require 'MyMesh::recoverRotationAtBoot=NrfWorker::run') ;; esac
-          python3 tools/stack_callgraph.py .pio/build/${{ matrix.env }} \
-            --root 'loop_task\(void\*\)=3840' \
-            --root 'NrfWorker::.*body=7936' \
-            --indirect 'NrfWorker::.*body|NrfWorker::run=answerJob|dispatchJob|recvJob|MyMesh::recoverRotationJob|RoleRotation<.*>::recoverJob' \
-            --indirect 'NrfWorker::run=Iface::signJob' \
-            --no-reentry 'Iface::Provenance::(sign|signResult|signResultInner|makeReport)\(=answerJob|dispatchJob|recvJob|MyMesh::recoverRotationJob|RoleRotation<.*>::recoverJob' \
-            --indirect 'Dispatcher::handleWith=Iface::.*::op[A-Z][A-Za-z]*\(Iface::OpContext&\)|MeconIface::op[A-Z]|Iface::DeployAuth::op[A-Z]' \
-            --indirect 'DeployAuth::dispatchSigned=ConsoleIface::runSigned|MeconIface::runSigned' \
-            --indirect 'recvJob|Dispatcher::recvOnLoop=MyMesh::onRecvPacket|mesh::Mesh::onRecvPacket' \
-            --indirect 'mesh::Mesh::onRecvPacket=MyMesh::on[A-Za-z]*Recv\(|BaseChatMesh::on[A-Za-z]*Recv\(' \
-            --indirect 'CommonCLI::savePrefs\(\)=MyMesh::savePrefs\(\)' \
-            --indirect 'BaseChatMesh::onAdvertRecv=MyMesh::putBlobByKey' \
-            --indirect "AtomicFile::TeeStream::=$W" \
-            --indirect "ConfigSerializer::saveSerial|DataStore::|AtomicFile::save|File::write\(uint8_t\)=AtomicFile::TeeStream::write|$W" \
-            --indirect 'Print::=Adafruit_USBD_CDC::write|AtomicFile::TeeStream::write' \
-            --indirect '^lfs_|lfs_cache=_internal_flash_(read|prog|erase|sync)|CustomLFS::_flash_|CustomLFS_QSPIFlash::_qspi_' \
-            --indirect 'flash_cache_=^fal_(read|program|erase|verify)$' \
-            --no-reentry 'loop_task=answerJob|dispatchJob|recvJob|MyMesh::recoverRotationJob|Dispatcher::recvOnLoop|MyMesh::recoverRotationOnLoop|Iface::signJob|Iface::signOnLoop' \
-            --require 'Dispatcher::processRecvPacket=NrfWorker::run' "${LOOPBACK[@]}" \
-            --require 'Iface::Provenance::sign\(=NrfWorker::run' --require 'Iface::Provenance::makeReport=NrfWorker::run' \
-            --no-reentry '^lfs_=AtomicFile::TeeStream::|Adafruit_LittleFS_Namespace::File::|Adafruit_LittleFS::' \
-            --recursion "loop_task\\(void\\*\\)=$RECURSION" --recursion "NrfWorker::.*body=$RECURSION" \
-            | tee -a "$GITHUB_STEP_SUMMARY"
+          failed=''
+          for env in $ENVS; do
+            # only the envs of the stack gate (STACK_ENVS) are checked, and only one that built (its build failed the job already)
+            jq -e --arg e "$env" 'index($e) != null' <<<"$STACK_ENVS" >/dev/null || continue
+            [ -f ".pio/build/$env/firmware.elf" ] || { echo "$env: not built, no stack check"; continue; }
+            LOOPBACK=()   # a Companion also feeds an imported contact's advert in as if received (BaseChatMesh::feedLoopback)
+            case "$env" in *companion*) LOOPBACK=(--require 'BaseChatMesh::feedLoopback=NrfWorker::run') ;; esac
+            # a Companion with the device interface recovers a cut identity rotation at boot on the worker (#172)
+            case "$env" in *companion*) LOOPBACK+=(--require 'MyMesh::recoverRotationAtBoot=NrfWorker::run') ;; esac
+            python3 tools/stack_callgraph.py ".pio/build/$env" \
+              --root 'loop_task\(void\*\)=3840' \
+              --root 'NrfWorker::.*body=7936' \
+              --indirect 'NrfWorker::.*body|NrfWorker::run=answerJob|dispatchJob|recvJob|MyMesh::recoverRotationJob|RoleRotation<.*>::recoverJob' \
+              --indirect 'NrfWorker::run=Iface::signJob' \
+              --no-reentry 'Iface::Provenance::(sign|signResult|signResultInner|makeReport)\(=answerJob|dispatchJob|recvJob|MyMesh::recoverRotationJob|RoleRotation<.*>::recoverJob' \
+              --indirect 'Dispatcher::handleWith=Iface::.*::op[A-Z][A-Za-z]*\(Iface::OpContext&\)|MeconIface::op[A-Z]|Iface::DeployAuth::op[A-Z]' \
+              --indirect 'DeployAuth::dispatchSigned=ConsoleIface::runSigned|MeconIface::runSigned' \
+              --indirect 'recvJob|Dispatcher::recvOnLoop=MyMesh::onRecvPacket|mesh::Mesh::onRecvPacket' \
+              --indirect 'mesh::Mesh::onRecvPacket=MyMesh::on[A-Za-z]*Recv\(|BaseChatMesh::on[A-Za-z]*Recv\(' \
+              --indirect 'CommonCLI::savePrefs\(\)=MyMesh::savePrefs\(\)' \
+              --indirect 'BaseChatMesh::onAdvertRecv=MyMesh::putBlobByKey' \
+              --indirect "AtomicFile::TeeStream::=$W" \
+              --indirect "ConfigSerializer::saveSerial|DataStore::|AtomicFile::save|File::write\(uint8_t\)=AtomicFile::TeeStream::write|$W" \
+              --indirect 'Print::=Adafruit_USBD_CDC::write|AtomicFile::TeeStream::write' \
+              --indirect '^lfs_|lfs_cache=_internal_flash_(read|prog|erase|sync)|CustomLFS::_flash_|CustomLFS_QSPIFlash::_qspi_' \
+              --indirect 'flash_cache_=^fal_(read|program|erase|verify)$' \
+              --no-reentry 'loop_task=answerJob|dispatchJob|recvJob|MyMesh::recoverRotationJob|Dispatcher::recvOnLoop|MyMesh::recoverRotationOnLoop|Iface::signJob|Iface::signOnLoop' \
+              --require 'Dispatcher::processRecvPacket=NrfWorker::run' "${LOOPBACK[@]}" \
+              --require 'Iface::Provenance::sign\(=NrfWorker::run' --require 'Iface::Provenance::makeReport=NrfWorker::run' \
+              --no-reentry '^lfs_=AtomicFile::TeeStream::|Adafruit_LittleFS_Namespace::File::|Adafruit_LittleFS::' \
+              --recursion "loop_task\\(void\\*\\)=$RECURSION" --recursion "NrfWorker::.*body=$RECURSION" \
+              | tee -a "$GITHUB_STEP_SUMMARY" || failed="$failed $env"
+          done
+          if [ -n "$failed" ]; then echo "::error::stack gate failed:$failed"; exit 1; fi
       - name: The libraries this build linked are the locked ones
         run: |
-          LIB_LOCK_FILE=resolved-libs.json python3 tools/lib_lock.py generate ${{ matrix.env }}
-          python3 tools/lib_lock.py check ${{ matrix.env }}
+          for env in $ENVS; do
+            mkdir -p "out/libs/$env"
+            LIB_LOCK_FILE="out/libs/$env/resolved-libs.json" python3 tools/lib_lock.py generate "$env"
+            python3 tools/lib_lock.py check "$env"
+          done
+      # One artifact for the group, a folder for each env in it: an upload cannot loop over the group
       - uses: forgejo/upload-artifact@v4
         if: always()
         with:
-          name: libs-${{ matrix.env }}
-          path: resolved-libs.json
+          name: libs-${{ matrix.group.name }}
+          path: out/libs
       - name: Record RAM and flash
         run: |
-          python3 - "${{ matrix.env }}" <<'PY'
+          for env in $ENVS; do
+            mkdir -p "out/memory/$env"
+            python3 - "$env" "out/memory/$env/memory.json" <<'PY'
           import json, re, sys
-          env = sys.argv[1]; log = open('build.log').read()
+          env = sys.argv[1]; log = open('build-%s.log' % env).read()
           def used(kind):
               m = re.search(kind + r':\s*\[[^\]]*\]\s*[\d.]+% \(used (\d+) bytes from (\d+) bytes\)', log)
               return [int(m.group(1)), int(m.group(2))] if m else None
@@ -208,13 +233,15 @@ jobs:
                         if os.path.exists(p)), None)
           sha = hashlib.sha256(open(image, 'rb').read()).hexdigest() if image else None
           json.dump({'env': env, 'ram': used('RAM'), 'flash': used('Flash'), 'image': image and os.path.basename(image),
-                     'sha256': sha}, open('memory.json', 'w'))
+                     'sha256': sha}, open(sys.argv[2], 'w'))
           PY
-          cat memory.json
+            cat "out/memory/$env/memory.json"; echo
+          done
+      # One artifact for the group, a folder for each env in it (the memory job reads every memory.json below its download)
       - uses: forgejo/upload-artifact@v4
         with:
-          name: memory-${{ matrix.env }}
-          path: memory.json
+          name: memory-${{ matrix.group.name }}
+          path: out/memory
 
   memory:
     needs: [plan, build]
@@ -244,7 +271,7 @@ jobs:
           import glob, json, os
           def load(root):
               out = {}
-              for f in glob.glob(root + '/*/memory.json'):
+              for f in glob.glob(root + '/**/memory.json', recursive=True):
                   d = json.load(open(f)); out[d['env']] = d
               return out
           now, base = load('now'), load('base')
@@ -274,7 +301,7 @@ jobs:
               f = line.split('#', 1)[0].split()
               if f: budget[f[0]] = (int(f[1]), int(f[2]))
           now = {}
-          for p in glob.glob('now/*/memory.json'):
+          for p in glob.glob('now/**/memory.json', recursive=True):
               d = json.load(open(p)); now[d['env']] = d
           bad = []
           for env in sorted(now):

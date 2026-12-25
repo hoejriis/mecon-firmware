@@ -347,14 +347,17 @@ def test_no_release_build_defines_the_bench_offset():
     releases = json.load(open(os.path.join(ROOT, "ci", "release-variants.json")))["variants"]
     assert releases and all(not v["variant"].startswith("sim_") for v in releases)
     # The one extra build flag a workflow may pass: Target boards builds the stack gate's envs with GCC's call-graph files,
-    # which write side files and add no define. This exact line, and nothing else, is allowed.
-    stack_gate = ("PLATFORMIO_BUILD_FLAGS: ${{ contains(fromJSON(env.STACK_ENVS), matrix.env) && "
-                  "'-fstack-usage -fcallgraph-info=su' || '' }}")
+    # which write side files and add no define. These exact two lines (the flags, and the one build that takes them), and
+    # nothing else, are allowed.
+    stack_gate = ("flags=''; if jq -e --arg e \"$env\" 'index($e) != null' <<<\"$STACK_ENVS\" >/dev/null; "
+                  "then flags='-fstack-usage -fcallgraph-info=su'; fi",
+                  'PLATFORMIO_BUILD_FLAGS="$flags" pio run')
     for wf in ("signed-release.yml", "target-boards.yml", "all-boards.yml"):
         p = os.path.join(ROOT, ".github", "workflows", wf)
         if os.path.exists(p):
             text = open(p, encoding="utf-8").read()
             if wf == "target-boards.yml":
-                assert text.count(stack_gate) == 1, "the stack gate's flags line changed: check it adds no define"
-                text = text.replace(stack_gate, "")
+                for line in stack_gate:
+                    assert text.count(line) == 1, "the stack gate's flags lines changed: check they add no define"
+                    text = text.replace(line, "")
             assert "MECON_BATTERY_TEST_OFFSET" not in text and "PLATFORMIO_BUILD_FLAGS" not in text, wf
