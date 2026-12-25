@@ -5,16 +5,30 @@
 
 Prints one line: `full`, `none`, or `files <test file> ...`.
 
-- full: a change to anything the simulated boards are built from or run on (FULL below). The suite is integration
-  tests: a change in one helper breaks tests named for another area, so a firmware change runs every test. main, a
-  dispatch and a full-ci pull request run full without asking this script.
+- full: a change to anything the simulated boards are built from or run on (FULL below), to a firmware source the map
+  places in SHARED or does not place at all, or to docs/contract/ (the schemas and fixtures the tests load). The suite is
+  integration tests: a change in a shared helper breaks tests named for another area. main, a dispatch and a full-ci pull
+  request run full without asking this script.
 - full also for a changed module every test runs through: one the harness or conftest.py imports, directly or through
   another module, by whole module name (the harness imports tools/bench/meshcore_companion.py, which imports tools/mecon_iface.py).
-- files: a change to nothing in FULL runs the test files that name a changed file, by its name or, for a Python file,
-  its module name (some tests read workflows, ci/ files and tools/ modules, and a test file can import another's
-  fixtures), or, for a file that is not Python, its directory (a test that reads every workflow by a pattern), and
-  every changed test file itself. They run in one job, so a set estimated (sim/shard_times.json) above one shard's
-  time runs full instead, on the six shards.
+- files, for a firmware source (src/, examples/, variants/; Issue #44): ci/sim_areas.py places every tracked source in
+  SHARED (full, above), in an area (the area's test files, and every test that names the file: by its base name, by its
+  whole path for a name too common to tell apart), or in the set the simulator never builds. A source of that last set
+  adds no test of its own: the other boards' variants are covered by the board builds, a hardware-only class has no
+  simulated build. Two exceptions are kept because tests read them: every src/ and examples/ file runs the CLI reference
+  check (it walks the sources), and a board's platformio.ini runs the board-plan and bench-offset checks (they read every
+  variants/*/platformio.ini). A file in two areas runs both. sim/tests/test_sim_areas.py fails, naming the file, for a
+  tracked source in none of the three places.
+- files, for docs/: the tests read docs/contract/ (full), docs/ui/ and docs/UI.md (the capture check) and
+  docs/CLI_REFERENCE.md (the reference check) by a path they build at run time, so those are mapped in sim_areas.DOCS. No
+  test or tool reads any other file under docs/ (checked over sim/, tools/ and ci/, and test_sim_areas.py keeps it so), and a
+  test whose text only mentions one in a docstring is no reason to run it: such a file adds no test.
+- files, for anything else not in FULL: the test files that name a changed file, by its name or, for a Python file, its
+  module name (some tests read workflows, ci/ files and tools/ modules, and a test file can import another's fixtures), or,
+  for a file that is not Python, its directory (a test that reads every workflow by a pattern; not for the files in
+  sim_areas.NO_DIRECTORY_MATCH, which no test opens), and every changed test file itself. All files run in one job, so a
+  set estimated (sim/shard_times.json) above one shard's time runs full instead, on the six shards: an area that shares
+  tests with the LoRa suite is such a set.
 - none: no test names a changed file or its directory. Name matching sees literal names only: a test that builds a
   path at run time from parts is not seen, which is why main runs every test on each merge.
 """
@@ -23,10 +37,12 @@ import os
 import re
 import sys
 
+import sim_areas
+
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
 TESTS = "sim/tests/"
-FULL = ("src/", "examples/", "variants/", "lib/", "boards/", "arch/", "bin/", "platformio.ini", "docs/",
-        ".github/workflows/sim-tests.yml", "ci/sim_plan.py")
+FULL = ("lib/", "boards/", "arch/", "bin/", "platformio.ini", "docs/contract/",
+        ".github/workflows/sim-tests.yml", "ci/sim_plan.py", "ci/sim_areas.py")
 
 
 def word(name, text):
@@ -52,8 +68,32 @@ def plan(changed, tests, shared=""):
     harness and conftest.py). Returns "full", "none" or a sorted list of test files."""
     picked = set()
     for c in changed:
+        if c.startswith(sim_areas.FIRMWARE):
+            kind, areas = sim_areas.place(c)
+            if kind in (None, "shared"):
+                return "full"   # a shared source, or one the map does not place
+            base = os.path.basename(c)
+            if c.startswith(("src/", "examples/")):
+                picked |= set(sim_areas.SOURCE_SCANNERS)
+            if kind == "areas":
+                for a in areas:
+                    picked |= set(sim_areas.AREAS[a]["tests"])
+                # and a test that names the file: one that reads its text (a stricter name for a generic one)
+                needle = c if base in sim_areas.GENERIC else base
+                picked |= {t for t, text in tests.items() if needle in text}
+            elif base == "platformio.ini":
+                picked |= set(sim_areas.INI_TESTS)   # a board's own file: no simulated build, but tests read the ini files
+            continue
         if c.startswith(FULL) or (c.startswith("sim/") and not c.startswith(TESTS)):
             return "full"
+        if c.startswith("docs/"):
+            # docs/contract/ is in FULL. The three documents the tests read are in sim_areas.DOCS (they build the path at run
+            # time, so a name match cannot see them). No other file under docs/ is read by any test; a test's text that
+            # merely mentions one (a docstring, a comment) is no reason to run it.
+            for prefix, want in sim_areas.DOCS.items():
+                if c == prefix or (prefix.endswith("/") and c.startswith(prefix)):
+                    picked |= set(want)
+            continue
         base = os.path.basename(c)
         if c.startswith(TESTS) and not (base.startswith("test_") and base.endswith(".py")):
             return "full"   # conftest.py and helpers are shared by every test file
@@ -66,7 +106,7 @@ def plan(changed, tests, shared=""):
         picked |= {t for t, text in tests.items() if any(n in text for n in names)}
         # a data file: also every test that names its directory (one that reads all the workflows by a pattern)
         d = os.path.dirname(c)
-        if d and not base.endswith(".py"):
+        if d and not base.endswith(".py") and c not in sim_areas.NO_DIRECTORY_MATCH:
             picked |= {t for t, text in tests.items() if word(d, text)}
     return sorted(picked) if picked else "none"
 

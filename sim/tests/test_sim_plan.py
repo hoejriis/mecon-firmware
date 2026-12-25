@@ -15,7 +15,7 @@ SHARED = "import mecon_iface\n"
 
 def test_firmware_and_build_inputs_run_everything():
     for c in ["src/main.cpp", "variants/sim/x.h", "platformio.ini", "lib/x/y.c", "boards/b.json", "bin/idf5_libs.sh",
-              "examples/x.cpp", "arch/a.c", "docs/MQTT.md", ".github/workflows/sim-tests.yml", "ci/sim_plan.py"]:
+              "examples/x.cpp", "arch/a.c", "docs/contract/OPERATIONS.md", ".github/workflows/sim-tests.yml", "ci/sim_plan.py"]:
         assert sim_plan.plan([c], TESTS, SHARED) == "full", c
 
 
@@ -113,3 +113,11 @@ def test_a_files_set_longer_than_one_shard_runs_full_on_the_shards():
     assert sim_plan.capped(["sim/tests/test_slow.py", "sim/tests/test_fast.py"], times, limit=1000.0) == "full"
     assert sim_plan.capped(["sim/tests/test_slow.py"], times, limit=1000.0) == ["sim/tests/test_slow.py"]
     assert sim_plan.capped("none", times) == "none" and sim_plan.capped("full", times) == "full"
+
+
+def test_a_firmware_change_runs_its_areas_tests_not_everything():
+    # the map itself is checked in test_sim_areas.py; here, that plan() uses it: a mapped source adds its areas' tests
+    # (and the source scan), a shared or unplaced one runs everything
+    got = sim_plan.plan(["src/helpers/mqtt/MqttCore.cpp"], TESTS, SHARED)
+    assert "sim/tests/test_companion_mqtt.py" in got and "sim/tests/test_mqtt_ws.py" in got
+    assert sim_plan.plan(["src/helpers/mqtt/MqttCore.cpp", "src/Mesh.cpp"], TESTS, SHARED) == "full"
