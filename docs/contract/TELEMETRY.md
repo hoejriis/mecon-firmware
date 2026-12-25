@@ -164,7 +164,7 @@ One event per new entry of the audit ring, when it is recorded (an event stream:
 | `count` | how many times this (event, caller, what) has been recorded |
 | `dropped` | entries not sent since the previous event |
 
-Names, never codes. The audit ring holds no secret, password or command argument, so none can appear here. At most 5 events a second (a burst of 5); an entry over the rate, or one that finds the 8-entry queue full, is dropped and counted in `dropped` of the next event. Available on the Companion and on the Repeater and Room server, over their console and, on the Heltec boards, MQTT. Bounded diagnostics (a general log ring) are not built: its size and retention are set when it is.
+Names, never codes. The audit ring holds no secret, password or command argument, so none can appear here. At most 5 events a second (a burst of 5); an entry over the rate, or one that finds the 8-entry queue full, is dropped and counted in `dropped` of the next event. Available on the Companion and on the Repeater and Room server, over their console and, on the Heltec boards, MQTT. Bounded diagnostics (a general log ring) are not built. They are designed in [Debugging](DEBUG.md): the `debug` stream, its ring's size and retention, and who may read it.
 
 ### `location`
 | Field | Unit | Notes |
