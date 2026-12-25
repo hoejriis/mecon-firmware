@@ -375,7 +375,8 @@ SOURCE_SCANNERS = tests("cli_reference_sync")
 INI_TESTS = tests("board_plan battery_sleep")
 
 # Documentation the tests read, by a path they build at run time, so a literal name match cannot see it. Any other docs/
-# file is read by no test (checked 2026-12 over sim/, tools/ and ci/) and goes through the literal name match like any file.
+# file is read by no test (checked 2026-12 over sim/, tools/ and ci/), so sim_plan.py picks no test for it: a test that
+# merely mentions one in a docstring or a comment is no reason to run it.
 # docs/contract/ (schemas, fixtures, the operations matrix, release keys) is in FULL in sim_plan.py.
 DOCS = {
     "docs/ui/": tests("ui_captures"),

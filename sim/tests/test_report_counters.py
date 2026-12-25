@@ -45,7 +45,11 @@ def test_a_report_with_counters_carries_what_the_radio_stream_counts(ether, node
             v = v[p]
         assert c[key] >= v, (key, v, c[key])
     assert before["queue"]["depth"] >= 0 and 0 <= c["queue_depth"] <= 255 and 1 <= c["queue_free"] <= 255, c
-    assert c["queue_depth"] + c["queue_free"] == before["queue"]["depth"] + before["queue"]["free"], (c, before["queue"])
+    # Depth and free count the same pool, but a packet the dispatcher holds outside the queue (the one on the air, or one
+    # being handled after reception) is in neither. Either reading can catch one or two such packets, so the two sums may
+    # differ by up to two (CI run 895 under host load: 31 in the report against 32 in the stream).
+    pool = before["queue"]["depth"] + before["queue"]["free"]
+    assert abs(c["queue_depth"] + c["queue_free"] - pool) <= 2, (c, before["queue"])
 
 
 @pytest.mark.parametrize("kind", ["repeater"])
