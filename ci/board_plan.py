@@ -4,6 +4,10 @@ A pull request that changes no firmware input builds nothing. One that changes o
 that directory's envs. One that changes other firmware inputs builds the PR set plus the envs of any changed variants
 directory. One that changes what every build shares (platformio.ini, boards/, the build-input files under ci/, this
 module, the workflow) builds every env, as does main, a tag, a manual run and a ready pull request labelled full-ci.
+
+ci/size-budget.txt is the exception among the ci/ files (Issue #30): each row is one env's budget, so a change to it builds
+the PR set plus the envs whose row changed, was added or was removed, compared with the base's copy (budget-base.txt, written
+by the workflow). A change to its comments alone changes no row. If the base's copy cannot be read, it builds every env.
 """
 import glob
 import json
@@ -39,7 +43,8 @@ FIRMWARE_FILES = ("platformio.ini", "ci/lib-lock.json", "ci/release-variants.jso
 SHARED_DIRS = ("boards/",)
 # the tools the workflow's build job runs: a change to one can change or break every build
 BUILD_TOOLS = ("tools/lib_lock.py", "tools/pio_fetch.py", "tools/stack_callgraph.py")
-SHARED_FILES = ("platformio.ini", "ci/lib-lock.json", "ci/release-variants.json", "ci/size-budget.txt",
+BUDGET = "ci/size-budget.txt"
+SHARED_FILES = ("platformio.ini", "ci/lib-lock.json", "ci/release-variants.json",
                 "ci/known-upstream-failures.txt", "ci/board_plan.py", "ci/called_plan.py",
                 ".github/workflows/target-boards.yml") + BUILD_TOOLS
 
@@ -66,11 +71,33 @@ def extra_scripts_of(text):
     return out
 
 
-def plan(changed, full_flag, all_envs, pr_set, variant_envs, extra_scripts=frozenset()):
-    """(envs in all_envs order, full) for a pull request's changed paths."""
+def budget_rows(text):
+    """{env: its budget line, whitespace normalised} for the rows of a size-budget text (comments and blank lines skipped)."""
+    rows = {}
+    for line in text.splitlines():
+        line = line.split("#", 1)[0].split()
+        if line:
+            rows[line[0]] = " ".join(line)
+    return rows
+
+
+def budget_changed_envs(base_text, head_text):
+    """The envs whose budget row differs between two size-budget texts (changed, added or removed), or None when the base
+    text is unknown."""
+    if base_text is None:
+        return None
+    a, b = budget_rows(base_text), budget_rows(head_text)
+    return {e for e in set(a) | set(b) if a.get(e) != b.get(e)}
+
+
+def plan(changed, full_flag, all_envs, pr_set, variant_envs, extra_scripts=frozenset(), budget_envs=None):
+    """(envs in all_envs order, full) for a pull request's changed paths. budget_envs: the envs whose size-budget row the
+    pull request changed (budget_changed_envs), or None when that is unknown; read only when ci/size-budget.txt changed."""
     inputs = [c for c in changed
               if c.startswith(FIRMWARE_DIRS) or c in FIRMWARE_FILES or c in extra_scripts]
     shared = any(c in SHARED_FILES or c.startswith(SHARED_DIRS) for c in changed)
+    if BUDGET in changed and budget_envs is None:
+        shared = True   # the rows that changed are unknown: build every env, as before
     if full_flag or shared:
         return list(all_envs), True
     if not inputs:
@@ -88,6 +115,8 @@ def plan(changed, full_flag, all_envs, pr_set, variant_envs, extra_scripts=froze
         envs |= set(pr_set)
     for d in dirs:
         envs |= variant_envs.get(d, set())
+    if BUDGET in changed:
+        envs |= set(budget_envs)
     envs &= set(all_envs)
     return [e for e in all_envs if e in envs], False
 
@@ -104,7 +133,11 @@ def main():
     for ini in ["platformio.ini"] + inis:
         if os.path.exists(ini):
             extra |= extra_scripts_of(open(ini).read())
-    out, full = plan(changed, os.environ["FULL"] == "true", ALL, pr_set, variant_envs, extra)
+    budget_envs = None
+    if BUDGET in changed and os.path.exists("budget-base.txt") and os.path.exists(BUDGET):
+        budget_envs = budget_changed_envs(open("budget-base.txt").read(), open(BUDGET).read())
+        print("size-budget rows changed: %s" % (", ".join(sorted(budget_envs)) or "none"))
+    out, full = plan(changed, os.environ["FULL"] == "true", ALL, pr_set, variant_envs, extra, budget_envs)
     print("%s: %d of %d envs" % ("full" if full else "pull request", len(out), len(ALL)))
     with open(os.environ["GITHUB_OUTPUT"], "a") as f:
         f.write("envs=%s\nfull=%s\n" % (json.dumps(out), "true" if full else "false"))

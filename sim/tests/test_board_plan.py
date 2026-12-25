@@ -53,10 +53,51 @@ def test_variant_plus_source_is_pr_set_and_variant():
 
 
 def test_shared_inputs_build_everything():
-    for path in ["platformio.ini", "ci/lib-lock.json", "ci/release-variants.json", "ci/size-budget.txt",
+    for path in ["platformio.ini", "ci/lib-lock.json", "ci/release-variants.json",
                  "ci/known-upstream-failures.txt", "ci/board_plan.py", "boards/x.json",
                  ".github/workflows/target-boards.yml"]:
         assert run([path]) == (ALL, True), path
+
+
+BASE_BUDGET = """# budgets
+a_usb      1000  100
+b_repeater 2000  200
+c_loader   300   30
+"""
+
+
+def test_a_budget_row_change_builds_the_pr_set_and_that_env():
+    head = BASE_BUDGET.replace("b_repeater 2000", "b_repeater 2048")
+    got = bp.plan(["ci/size-budget.txt"], False, ALL, PR, VARIANTS, budget_envs=bp.budget_changed_envs(BASE_BUDGET, head))
+    assert got == (in_order(set(PR) | {"b_repeater"}), False)
+
+
+def test_a_budget_comment_or_spacing_change_builds_the_pr_set_only():
+    head = BASE_BUDGET.replace("# budgets", "# budgets, raised for a reason") .replace("a_usb      1000", "a_usb 1000")
+    assert bp.budget_changed_envs(BASE_BUDGET, head) == set()
+    got = bp.plan(["ci/size-budget.txt"], False, ALL, PR, VARIANTS, budget_envs=set())
+    assert got == (in_order(set(PR)), False)
+
+
+def test_an_added_or_removed_budget_row_builds_that_env():
+    head = BASE_BUDGET.replace("a_usb      1000  100\n", "") + "b_usb 500 50\n"
+    assert bp.budget_changed_envs(BASE_BUDGET, head) == {"a_usb", "b_usb"}
+
+
+def test_a_budget_row_for_an_env_outside_the_list_builds_nothing_extra():
+    got = bp.plan(["ci/size-budget.txt"], False, ALL, PR, VARIANTS, budget_envs={"parked_env"})
+    assert got == (in_order(set(PR)), False)
+
+
+def test_a_budget_change_with_no_base_copy_builds_everything():
+    assert bp.budget_changed_envs(None, BASE_BUDGET) is None
+    assert bp.plan(["ci/size-budget.txt"], False, ALL, PR, VARIANTS, budget_envs=None) == (ALL, True)
+    assert run(["ci/size-budget.txt"]) == (ALL, True)   # the default: unknown rows
+
+
+def test_a_budget_change_with_a_shared_input_still_builds_everything():
+    got = bp.plan(["ci/size-budget.txt", "platformio.ini"], False, ALL, PR, VARIANTS, budget_envs={"b_repeater"})
+    assert got == (ALL, True)
 
 
 def test_full_flag_builds_everything():
