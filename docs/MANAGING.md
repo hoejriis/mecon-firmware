@@ -46,6 +46,23 @@ A request names an operation and carries an id. The result repeats the id:
 
 `tools/mecon_iface_hw.py` runs the published request fixtures against a board over `serial`, `ble`, `console` or `mqtt`, and is a quick way to see the interface answer. Some fixtures change settings, so use it on a spare board.
 
+### Debugging a device over USB
+
+A device that cannot join its Wi-Fi, reach its broker or finish an update says little on its own. The [debug contract](contract/DEBUG.md) defines what it reports to whoever holds a key to it: the `debug` event stream (the ring of this boot first, then each new entry), `debug.list` for the ring of this boot or the one before, and `diag.wifi.scan` for the networks it hears. On a device that belongs to a Deployment every one of these needs a member's signature, the cable included; a device in no Deployment answers unsigned over the cable only. **None of this is in a release yet:** the stream and `debug.list` are being built, and `diag.wifi.scan` is not built; a build without them answers `unknown-op`, which the tool prints.
+
+`tools/mecon_debug.py` is the host tool for it, over USB, ready for the firmware that carries them:
+
+```
+python3 tools/mecon_debug.py /dev/ttyUSB0 --key ~/.mecon/member.json              # the stream, 5 minutes
+python3 tools/mecon_debug.py /dev/ttyUSB0 --key ~/.mecon/member.json --list previous
+python3 tools/mecon_debug.py /dev/ttyUSB0 --key ~/.mecon/member.json --scan --fresh
+python3 tools/mecon_debug.py /dev/ttyACM0 --console --key ~/.mecon/member.json   # a Repeater or Room server console
+```
+
+The key file is JSON, mode 600, owned by you: `{"seed_hex": "<64 hex>"}` and, when the member's id is not derived from its key, `"instance_id"`. The tool reads the seed to sign and never prints it; the Deployment id, the authority revision and the member's sequence mark come from the device's own `deployment.get`, so the job numbers continue above the mark. `--test-keys` signs with the public test keys, for test boards only. Each event is one line: the device's time (or its uptime), `sub/ev`, `code`, the event's fields, then `[history]`, `[dropped n]` and `[cut]`. A refusal is printed with the device's reason (`enrolled-unsigned` for a missing signature, `bad_channel_nonce` for a stale link) and the exit code is 2.
+
+Opening the port must not reset the board, or the entries of the boot before are lost: the tool opens it the way the bench tools do (`tools/serial_lines.py`), and on a board whose lines it would set before the open it says so first.
+
 ### Settings and actions from the stock CLI
 
 The settings and actions that stock MeshCore offers only on its CLI also run through the interface, on every role:
