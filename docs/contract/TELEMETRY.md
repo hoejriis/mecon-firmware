@@ -29,6 +29,7 @@ This page is the one telemetry model. The device interface ([DEVICE_INTERFACE](D
 | `inventory` | contacts, channels, neighbours, clients: counts; on the Companion a paged snapshot of the entries | private | 3600 s / 300 s |
 | `rf` | the replies to this Companion's `rf.request`: `{"from","xid","message"}`, as they came. A reply is never dropped silently: one too large for an event once escaped is `{"from","xid","error":"too-large","size"}`; one whose event waits for room on a subscribed link's queue is held up to 10 s (one at a time), with other events on that queue leaving room for it meanwhile, then sent as `"error":"queue-full"` if it still cannot go (since v0.3.6). A Companion, and *since v0.4.12* a Repeater, which relays `rf.request` and sends each reply event as it completes, holding none | private | event |
 | `screen` | framebuffer snapshots of the device's own display | private | 60 s; at most 1 per 5 s |
+| `debug` | the debug ring's entries: this boot's first, marked history, then each new one ([Debugging](DEBUG.md)) *(on main, not yet in a release)* | posture; a key to the device only | event per entry, at most 20/s (no period) |
 
 ## 3. Fields
 
@@ -164,7 +165,7 @@ One event per new entry of the audit ring, when it is recorded (an event stream:
 | `count` | how many times this (event, caller, what) has been recorded |
 | `dropped` | entries not sent since the previous event |
 
-Names, never codes. The audit ring holds no secret, password or command argument, so none can appear here. At most 5 events a second (a burst of 5); an entry over the rate, or one that finds the 8-entry queue full, is dropped and counted in `dropped` of the next event. Available on the Companion and on the Repeater and Room server, over their console and, on the Heltec boards, MQTT. Bounded diagnostics (a general log ring) are not built. They are designed in [Debugging](DEBUG.md): the `debug` stream, its ring's size and retention, and who may read it.
+Names, never codes. The audit ring holds no secret, password or command argument, so none can appear here. At most 5 events a second (a burst of 5); an entry over the rate, or one that finds the 8-entry queue full, is dropped and counted in `dropped` of the next event. Available on the Companion and on the Repeater and Room server, over their console and, on the Heltec boards, MQTT. The bounded diagnostics are the `debug` stream and its ring, in [Debugging](DEBUG.md): its size and retention, and who may read it.
 
 ### `location`
 | Field | Unit | Notes |
