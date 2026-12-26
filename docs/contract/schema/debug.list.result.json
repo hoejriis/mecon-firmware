@@ -1,0 +1,29 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/hoejriis/mecon-firmware/docs/contract/schema/debug.list.result.json",
+  "title": "Result of debug.list",
+  "description": "The debug ring's entries (DEBUG.md section 4), oldest first, as many as fit about 900 bytes (one at least), from `from`: an entry's seq for this boot, an index for the boot before. next is the from of the next page, null on the last. The entries have the debug event's members without dropped and history. The boot before holds the last entries of the previous boot when it ended in a soft reset, a watchdog reset or a crash, and none after a power-on reset.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["boot", "entries", "next"],
+  "properties": {
+    "boot": {"enum": ["this", "previous"]},
+    "entries": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["seq", "up_ms", "ts", "sub", "ev"],
+        "properties": {
+          "seq": {"type": "integer", "minimum": 0},
+          "up_ms": {"type": "integer", "minimum": 0},
+          "ts": {"type": ["integer", "null"]},
+          "sub": {"type": "string"},
+          "ev": {"type": "string"},
+          "code": {"type": ["integer", "null"]},
+          "cut": {"const": true}
+        }
+      }
+    },
+    "next": {"type": ["integer", "null"], "minimum": 0}
+  }
+}

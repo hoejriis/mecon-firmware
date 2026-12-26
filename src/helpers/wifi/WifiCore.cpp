@@ -1,4 +1,5 @@
 #include "WifiCore.h"
+#include "../DebugRing.h"
 #include <string.h>
 #include <stdio.h>
 
@@ -166,6 +167,14 @@ void WifiCore::enterBackoff(uint32_t now) {
   _state = WifiState::Backoff;
   _state_since = now;
   _backoff_until = now + _backoff_ms;
+  // Why (DEBUG.md): nothing configured; a configured network heard but cooling down; or none heard.
+  bool configured = false, cooling_heard = false;
+  for (uint8_t i = 0; i < WifiProfiles::COUNT; i++) {
+    if (!_profiles->configured(i)) continue;
+    configured = true;
+    if (_p[i].vis && cooling(i, now)) cooling_heard = true;
+  }
+  Debug::Rec(Debug::E_WIFI_BACKOFF).unum("ms", _backoff_ms).str("why", !configured ? "no-profile" : cooling_heard ? "cooling" : "none-heard");
   _cur = NONE;
   _pending.kind = WifiAction::Disconnect;   // stop any join still in progress
 }
@@ -220,6 +229,7 @@ WifiAction WifiCore::poll(uint32_t now) {
         _scan_pending = false;
         _scan_running = true;
         _scan_started = now;
+        _scan_heard = 0;
         for (auto& p : _p) p.seen_now = false;
         a.kind = WifiAction::Scan;
       } else if (_scan_running && (uint32_t)(now - _scan_started) >= _t.scan_timeout_ms) {
@@ -259,6 +269,7 @@ WifiAction WifiCore::poll(uint32_t now) {
         _scan_running = true;
         _scan_upgrade = true;
         _scan_started = now;
+        _scan_heard = 0;
         for (auto& p : _p) p.seen_now = false;
         a.kind = WifiAction::Scan;
       } else if (_upgrade_scan_due_now || (uint32_t)(now - _last_upgrade_scan) >= _t.rescan_ms) {
@@ -284,6 +295,7 @@ bool WifiCore::noteJoinTimeout(uint32_t now, bool in_view) {
 
 void WifiCore::scanObserve(const char* ssid, int8_t rssi) {
   if (!_scan_running) return;
+  _scan_heard++;
   for (uint8_t i = 0; i < WifiProfiles::COUNT; i++) {
     if (_profiles->configured(i) && strcmp(_profiles->ssid(i), ssid) == 0) {
       if (!_p[i].seen_now || rssi > _p[i].rssi) _p[i].rssi = rssi;   // several access points: the strongest
@@ -295,6 +307,17 @@ void WifiCore::scanObserve(const char* ssid, int8_t rssi) {
 void WifiCore::scanDone(uint32_t now) {
   if (!_scan_running) return;
   _scan_running = false;
+  {   // the debug ring: how many networks, and which configured ones with their signal (never another network's name)
+    char buf[64];
+    Debug::List heard(buf, sizeof(buf));
+    for (uint8_t i = 0; i < WifiProfiles::COUNT; i++) {
+      if (!_profiles->configured(i) || !_p[i].seen_now) continue;
+      char item[32];
+      snprintf(item, sizeof(item), "{\"profile\":%u,\"rssi\":%d}", (unsigned)i, (int)_p[i].rssi);
+      heard.add(item);
+    }
+    Debug::Rec(Debug::E_WIFI_SCAN).unum("heard", _scan_heard).list("profiles", heard).unum("ms", now - _scan_started);
+  }
   for (auto& p : _p) {
     if (p.seen_now) {
       if (!p.vis) p.vis_since = now;   // a new run of sightings begins

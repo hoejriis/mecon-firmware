@@ -18,6 +18,7 @@
 #include <helpers/iface/KeyExportOps.h>
 #include <helpers/iface/IfaceFrames.h>
 #include <helpers/iface/Streams.h>
+#include <helpers/iface/DebugOps.h>
 #include <helpers/cli/CliPolicy.h>
 #include <helpers/AuditLog.h>
 #include <helpers/iface/DeployAuth.h>
@@ -78,7 +79,7 @@ public:
   static const uint32_t STREAMS_PRODUCED = (1u << Iface::SID_HEALTH) | (1u << Iface::SID_RADIO) |
                                            (1u << Iface::SID_POWER) | (1u << Iface::SID_RUNTIME) |
                                            (1u << Iface::SID_OBSERVATIONS) | (1u << Iface::SID_INVENTORY) |
-                                           (1u << Iface::SID_LOGS) | (1u << Iface::SID_RF);
+                                           (1u << Iface::SID_LOGS) | (1u << Iface::SID_RF) | (1u << Iface::SID_DEBUG);
 public:
   Iface::Status rfRequest(Iface::OpContext& c);
   Iface::Status rfBulk(Iface::OpContext& c);     // rf.bulk and rf.status: LORA_UPDATES.md section 6
@@ -127,6 +128,9 @@ public:
   }
 
   static bool streamAllow(void* self, uint8_t cls);   // may the caller of the request being handled use a stream of this class
+  // The debug stream and debug.list (DebugOps.h): null to allow, else the reason; a refusal is audited.
+  static const char* debugAllow(void* self, uint8_t cls);
+  void debugReplay() { _debug.replay(); }
   MyMesh* mesh() const { return _mesh; }
   Iface::Status cliRunOp(Iface::OpContext& c);   // the cli.run operation (CliRunOps.h)
   Iface::ConfigHost configHost() { return Iface::ConfigHost{cliRun, cliAllow, this, nullptr, 0, &_confirm, [](void* u) { return static_cast<MeconIface*>(u)->onLora(); }}; }
@@ -301,6 +305,8 @@ private:
   Iface::LoopGap _gap;
   bool _boot_sent = false, _boot_pending = false;   // the runtime boot event: once per epoch
   Iface::LogFeed _logs;
+  Iface::DebugFeed _debug;
+  void drainDebug();   // beside drainLogs, for the same reason
   void sendEvent(int stream, const char* ev, size_t n);
   void drainLogs();
   // The inventory stream's snapshot (TELEMETRY.md): started when the stream is due (a new subscription, each period),

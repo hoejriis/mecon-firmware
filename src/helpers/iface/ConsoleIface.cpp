@@ -58,7 +58,7 @@ const size_t HELLO_LORA_BUDGET = 700;
 const char* const CAPABILITIES[] = {"hello", "status.get", "config.schema", "config.get", "config.apply",
                                     "sub.start", "sub.stop", "posture.set", "report.now", "standing.put", "standing.list", "standing.remove", "report.list", "report.ack", "deployment.get", "deployment.provision",
                                     "deployment.authority_update", "deployment.reset", "deployment.set_unlock",
-                                    "deployment.unlock_challenge", "deployment.unlock", "identity.rotate", "identity.rotation", "identity.get", "clock.get", "clock.set", "advert.send", "device.reboot", "device.reset", "identity.key.export", "acl.list", "acl.put", "password.set", "audit.list", "board.get", "board.adc.set", "power.saving.set", "sensor.list", "sensor.get", "sensor.set", "clock.reset", "stats.clear", "log.start", "log.stop", "log.erase", "log.read", "radio.temp",
+                                    "deployment.unlock_challenge", "deployment.unlock", "identity.rotate", "identity.rotation", "identity.get", "clock.get", "clock.set", "advert.send", "device.reboot", "device.reset", "identity.key.export", "acl.list", "acl.put", "password.set", "audit.list", "debug.list", "board.get", "board.adc.set", "power.saving.set", "sensor.list", "sensor.get", "sensor.set", "clock.reset", "stats.clear", "log.start", "log.stop", "log.erase", "log.read", "radio.temp",
                                     "channel.list", "channel.get", "channel.put", "channel.remove", "mgmt.channel.get",
                                     "mgmt.channel.bind", "mgmt.channel.rotate", "mgmt.channel.unbind", "job.get", "job.list",
                                     "job.ack", "job.cancel", "job.confirm", "update.manifest", "update.status",
@@ -89,6 +89,7 @@ const char* const REGION_CAPABILITIES[] = {"region.list", "region.put", "region.
                                            "region.default"};
 
 Status opAuditListW(OpContext& c) { return opAuditList(c, ConsoleIface::streamAllow, self(c)); }
+Status opDebugListW(OpContext& c) { return opDebugList(c, ConsoleIface::debugAllow(self(c), Cli::C_POSTURE)); }
 Status opCliRunW(OpContext& c) { return self(c)->cliRunOp(c); }
 Status opNetClear(OpContext& c) {
   NetProfileHost h = self(c)->netHost();
@@ -212,9 +213,12 @@ Status opStatus(OpContext& c) {
 Status opSubStart(OpContext& c) {
   int started;
   const uint32_t now = millis();
-  Status st = subStart(c, &self(c)->subs(), self(c)->produced(), now, &started, ConsoleIface::streamAllow,
-                      self(c));
+  SubSet& set = self(c)->subs();
+  const bool had_debug = set.s[SID_DEBUG].active;
+  Status st = subStart(c, &set, self(c)->produced(), now, &started, ConsoleIface::streamAllow, self(c),
+                       ConsoleIface::debugAllow);
   self(c)->scheduleStream(started, now);
+  if (st == ST_OK && !had_debug && set.s[SID_DEBUG].active) self(c)->debugReplay();   // the history first (DEBUG.md)
   return st;
 }
 
@@ -872,6 +876,7 @@ const OpEntry OPS[] = {
   {"device.reboot", opDeviceReboot, PRIV_REBOOT, true},
   {"device.reset", opDeviceResetW, PRIV_DESTRUCTIVE, true},
   {"audit.list", opAuditListW, PRIV_READ, false},   // the posture class is checked in the handler
+  {"debug.list", opDebugListW, PRIV_READ, false},   // a key to the device, on a link that may carry it: checked in the handler
 #if defined(ENABLE_WIFI_INTERFACE) || defined(ENABLE_MQTT)
   {"net.profile.clear", opNetClear, PRIV_WRITE, true},
   {"net.restart", opNetRestartW, PRIV_REBOOT, true},   // the reboot class: it interrupts the links, as a reboot does (#800)
@@ -945,6 +950,13 @@ void ConsoleIface::begin(const Host& host, const uint8_t device_id[16], uint32_t
   hexOf(_id_hex, device_id, 16);
   _epoch = epoch;
   _ctx = Cli::Context(Cli::T_USB, Cli::A_CABLE, _host.posture(_host.user));
+  Debug::clockUser() = this;
+  Debug::clockFn() = [](void* u) -> uint32_t { bool k; return static_cast<ConsoleIface*>(u)->knownSeconds(&k); };
+  if (_host.board) {   // the first entry of the boot: how it started
+    const uint32_t why = _host.board->getResetReason();
+    const char* name = _host.board->getResetReasonString(why);
+    Debug::Rec(Debug::E_BOOT_RESET).code((int32_t)why).str("name", name && strcmp(name, "Not available") ? name : nullptr);
+  }
   _updates.begin(_host.hardware, _host.role, _host.board ? _host.board->getManufacturerNames() : nullptr);
   if (_host.snap_store)
     _confirm = ConfirmHost{&_jobs, _host.snap_store, confirmCable, confirmLineClass,
@@ -1084,6 +1096,19 @@ Status ConsoleIface::rotateIdentity(OpContext& c) {
 // broker, as on the Companion: the caller's real context, and a stream beyond read also needs the session itself to be
 // allowed it, since a signature authorises the request and not the wire. The logs go to a subscriber a Deployment member
 // signed for, over a session that may carry private data; a plain broker login never gets that far.
+// The debug ring: the request's context and its transport's own (the cable, or the broker session), DebugOps.h.
+const char* ConsoleIface::debugAllow(void* user, uint8_t cls) {
+  ConsoleIface* s = static_cast<ConsoleIface*>(user);
+  const Cli::Context link = s->_on_mqtt ? s->_link_ctx : Cli::Context(Cli::T_USB, Cli::A_CABLE, s->_host.posture(s->_host.user));
+  uint8_t caller = 0;
+  const char* why = debugRefusal(s->_ctx, link, s->_auth.enrolled(), cls, &caller);
+  if (why) {
+    bool known;
+    auditDebugRefusal(s->knownSeconds(&known), caller);
+  }
+  return why;
+}
+
 bool ConsoleIface::streamAllow(void* user, uint8_t cls) {
   ConsoleIface* s = static_cast<ConsoleIface*>(user);
   if (s->_on_mqtt) {
@@ -1841,6 +1866,23 @@ void ConsoleIface::loop(uint32_t now, Print& out) {
       int n = writeLog(ev, sizeof(ev), _clock, _epoch, known, ts, a[j], j == 0 ? dropped : 0);
       if (n > 0) n = _prov.sign(STREAMS[SID_LOGS].name, ev, (size_t)n, sizeof(ev));   // signed like every event (#234)
       if (n > 0) emit(SID_LOGS, ev, (size_t)n);
+    }
+  }
+  if (!_subs.s[SID_DEBUG].active && !_mqtt_subs.s[SID_DEBUG].active) {
+    _debug.skip();
+  } else {
+    for (int j = 0; j < 4; j++) {   // a few a pass, so a replay does not hold the loop
+      bool history;
+      uint32_t dropped;
+      const Debug::Entry* e = _debug.poll(now, &history, &dropped);
+      if (!e) break;
+      // static for the loop task's stack, as the logs' (#234); loop only
+      static char data[DEBUG_DATA_MAX];
+      static char ev[EVENT_ENVELOPE_FIXED + STREAM_NAME_MAX + DEBUG_DATA_MAX + EVENT_SIGN_ROOM];
+      int n = formatDebugData(data, sizeof(data), *e, history, dropped);
+      if (n > 0) n = writeEvent(ev, sizeof(ev), STREAMS[SID_DEBUG].name, ++_clock.seq[SID_DEBUG], _epoch, known, ts, data);
+      if (n > 0) n = _prov.sign(STREAMS[SID_DEBUG].name, ev, (size_t)n, sizeof(ev));
+      if (n > 0) emit(SID_DEBUG, ev, (size_t)n);
     }
   }
 }

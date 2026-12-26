@@ -1,5 +1,6 @@
 #include "WifiController.h"
 #include "../RebootLoop.h"
+#include "../DebugRing.h"
 #include <WiFi.h>
 #if defined(ESP32)
 #include <esp_wifi.h>
@@ -22,6 +23,16 @@ template <typename T> inline const char* cstr(const T& s) { return s.c_str(); }
 // ESP-IDF disconnect reasons (esp_wifi_types.h), as numbers so a differing IDF enum naming cannot break the build.
 const uint8_t REASON_ASSOC_LEAVE = 8;                 // we left on purpose
 // The other reasons are mapped in WifiCore::dropFromReason.
+
+// A drop's class, as the debug event names it (DEBUG.md section 5).
+const char* dropName(WifiDrop d) {
+  switch (d) {
+    case WifiDrop::NotFound: return "not-found";
+    case WifiDrop::AuthFailed: return "auth";
+    case WifiDrop::Timeout: return "timeout";
+    default: return "other";
+  }
+}
 
 // The scan is bounded by us: a full sweep with the dwell below takes about 1.5 s, so a scan still running after
 // SCAN_BOUND_MS has failed whatever the driver says. WifiTiming::scan_timeout_ms (20 s) is only the core's backstop.
@@ -96,6 +107,8 @@ void WifiController::profileChanged(uint8_t index, bool credentials) {
 
 void WifiController::doConnect(uint8_t i) {
   WIFICTL_LOG("joining profile %u (%s)", (unsigned)i, _profiles->ssid(i));
+  _join_at = millis();
+  Debug::Rec(Debug::E_WIFI_JOIN).unum("profile", i).str("ssid", _profiles->ssid(i)).boolean("blind", _core.blind());
   if (WiFi.status() == WL_CONNECTED) WiFi.disconnect(false);
 #if defined(RP2040_PLATFORM)
   WiFi.setTimeout(5000);   // the join blocks inside the core: cap how long one attempt may stall the mesh loop
@@ -204,11 +217,27 @@ void WifiController::loop() {
   uint32_t now = millis();
 
 #if defined(ESP32)
-  if (_ev_got_ip) { _ev_got_ip = false; _core.onConnected(now); }
+  if (_ev_got_ip) {
+    _ev_got_ip = false;
+    const uint8_t was = _core.current();
+    _core.onConnected(now);
+    if (connected()) {
+      char ip[20];
+      formatIp(ip, sizeof(ip));
+      Debug::Rec(Debug::E_WIFI_JOINED).unum("profile", was).num("rssi", (int32_t)WiFi.RSSI()).str("ip", ip).unum("ms", now - _join_at);
+    }
+  }
   if (_ev_disc) {
     _ev_disc = false;
     WIFICTL_LOG("disconnected, reason %u (%s)", (unsigned)_ev_reason, _ev_reason == REASON_ASSOC_LEAVE ? "left on purpose" : "counted");
-    if (_ev_reason != REASON_ASSOC_LEAVE) _core.onDisconnected(now, WifiCore::dropFromReason(_ev_reason), _ev_ssid, _ev_reason);
+    const WifiDrop d = WifiCore::dropFromReason(_ev_reason);
+    {   // the debug ring: every drop with its raw reason, our own leave included
+      const uint8_t cur = _core.current();
+      Debug::Rec r(Debug::E_WIFI_DROP);
+      if (cur != WifiCore::NONE) r.unum("profile", cur); else r.null("profile");
+      r.code(_ev_reason).str("name", _ev_reason == REASON_ASSOC_LEAVE ? "left" : dropName(d));
+    }
+    if (_ev_reason != REASON_ASSOC_LEAVE) _core.onDisconnected(now, d, _ev_ssid, _ev_reason);
   }
 #else
   // No Wi-Fi events here: follow the link state.

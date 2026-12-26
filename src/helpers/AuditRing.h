@@ -37,6 +37,7 @@ enum What : uint8_t {
   W_APP_FRAME = 18, W_UNLOCK = 19,
   W_CLOCK_BACK = 21,
   W_GUARD_SLEEP = 22,  // the battery guard wanted the device asleep and could not arm its wake (BatterySleepRun.h)
+  W_DEBUG = 23,        // a debug read (the debug stream, debug.list) refused (DebugOps.h)
   W_STALE_LOGIN = 20   // a correct password whose login timestamp was not newer than the client's last one (issue #112)
 };
 
@@ -228,6 +229,7 @@ public:
       case W_UNLOCK: return "unlock";
       case W_STALE_LOGIN: return "stale-login";
       case W_GUARD_SLEEP: return "guard-sleep";
+      case W_DEBUG: return "debug";
     }
     return "?";
   }

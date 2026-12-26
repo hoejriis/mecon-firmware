@@ -87,6 +87,7 @@ public:
 
   // ---- status
   WifiState state() const { return _state; }
+  bool blind() const { return _blind; }   // the join in progress was chosen without a scan result
   uint8_t current() const { return _state == WifiState::Connecting || _state == WifiState::Connected ? _cur : NONE; }
   uint8_t lastRaw(uint8_t i) const { return i < WifiProfiles::COUNT ? _p[i].raw : 0; }   // raw reason of the last failure, 0 if none known
   WifiFail lastFail(uint8_t i) const { return i < WifiProfiles::COUNT ? _p[i].fail : WifiFail::None; }
@@ -130,6 +131,7 @@ private:
   uint32_t _connect_count = 0;
   bool _scan_pending = false;       // a Scan action is owed
   bool _scan_running = false;       // a scan was started and has not reported
+  uint16_t _scan_heard = 0;         // networks the running scan reported (the debug ring's scan entry)
   bool _scan_upgrade = false;       // ... while connected, looking for a better profile
   uint32_t _scan_started = 0;
   uint32_t _last_upgrade_scan = 0;
