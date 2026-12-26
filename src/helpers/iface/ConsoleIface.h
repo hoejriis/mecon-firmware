@@ -133,6 +133,8 @@ public:
   // The role's duty window, for the multi-frame messages over this link: a reply starts once it fits, and rf.request answers
   // busy/duty at once when its message does not.
   void setLoraDuty(DutyWaitFn fn, void* user) { _duty_wait = fn; _duty_user = user; }
+  // The role's airtime: a reply on the management channel waits out its repeaters' copies (LoraLink::channelWait).
+  void setLoraAirtime(AirtimeFn fn, void* user) { _lora.setAirtime(fn, user); }
   LoraLink::Counts loraCounts() const { return _lora.counts(); }
   // The role's way to put a report on the air: to a node, or on the bound channel.
   typedef bool (*ReportSendFn)(void* user, const uint8_t* to, int slot, const uint8_t* bytes, size_t n);

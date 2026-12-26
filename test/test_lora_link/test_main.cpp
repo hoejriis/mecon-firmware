@@ -338,6 +338,88 @@ TEST(LoraLink, TheUpdateOperationsAreCarriedPointToPointAndNeverOnTheChannel) {
 }
 
 // #800: a board whose own network is down is rebooted through a neighbour's radio, without a posture change as a side effect.
+// The airtime of a packet at a slow setting: about 10 ms a byte, so a full channel reply frame is near 1.7 s (SF10, BW 125 kHz).
+static uint32_t slowAir(void*, size_t bytes) { return (uint32_t)(bytes * 10); }
+static uint32_t fastAir(void*, size_t bytes) { return (uint32_t)(bytes / 4); }
+
+TEST(LoraLink, ChannelWaitsCoverTheRepeatsOfASlowFrameAndNeverShrink) {
+  EXPECT_EQ(LORA_CH_SETTLE_MS, loraChannelWait(100, LORA_CH_SETTLE_MS)) << "never shorter than the fixed value";
+  EXPECT_EQ(1700u * 9 / 2 + LORA_CH_REPEAT_MARGIN_MS, loraChannelWait(1700, LORA_FRAME_GAP_MS))
+      << "the frame, five airtimes x 0.5 of repeat delay, then the copy: 4.5 airtimes, and a margin";
+  EXPECT_EQ(LORA_REASSEMBLY_MS, loraChannelWait(60000, LORA_FRAME_GAP_MS)) << "bounded";
+  const size_t full = loraChannelPacketBytes(LORA_REPLY_HDR + LORA_CH_REPLY_PAYLOAD, 0);
+  EXPECT_EQ(181u, full) << "a full reply frame on the channel, as the simulator sends it";
+
+  LoraLink none;
+  EXPECT_EQ(LORA_FRAME_GAP_MS, none.channelWait(LORA_FRAME_GAP_MS)) << "no airtime given: the fixed values";
+  LoraLink fast;
+  fast.setAirtime(fastAir, nullptr);
+  EXPECT_EQ(LORA_CH_SETTLE_MS, fast.channelWait(LORA_CH_SETTLE_MS)) << "a fast radio keeps today's settle";
+
+  LoraLink l;
+  l.setAirtime(slowAir, nullptr);
+  const uint32_t w = l.channelWait(LORA_FRAME_GAP_MS);
+  EXPECT_GT(w, LORA_CH_SETTLE_MS) << "at the slow setting the copies outlast both fixed waits";
+  const uint8_t prefix[LORA_CH_PREFIX] = {1, 2, 3, 4, 5, 6, 7, 8};
+  std::vector<uint8_t> f = frame(5, 0, 1, 10);
+  ASSERT_EQ(LoraLink::F_COMPLETE, l.feedChannel(prefix, f.data(), f.size(), 1000));
+  LoraLink::Peer* p = l.nextComplete();
+  ASSERT_NE(nullptr, p);
+  std::string msg(LORA_CH_REPLY_PAYLOAD + 1, 'r');
+  ASSERT_TRUE(l.queueReply(*p, msg.data(), msg.size(), true, 1000));
+  l.release(*p);
+  Sent s;
+  l.tick(1000 + LORA_CH_SETTLE_MS, sendTo, &s);
+  EXPECT_TRUE(s.frames.empty()) << "the settle scales with the airtime (#81)";
+  l.tick(1000 + w - 1, sendTo, &s);
+  EXPECT_TRUE(s.frames.empty());
+  l.tick(1000 + w, sendTo, &s);
+  ASSERT_EQ(1u, s.frames.size());
+  l.tick(1000 + w + LORA_FRAME_GAP_MS, sendTo, &s);
+  EXPECT_EQ(1u, s.frames.size()) << "so does the gap between frames";
+  l.tick(1000 + 2 * w - 1, sendTo, &s);
+  EXPECT_EQ(1u, s.frames.size());
+  l.tick(1000 + 2 * w, sendTo, &s);
+  EXPECT_EQ(2u, s.frames.size());
+
+  // A point-to-point reply on the same link keeps the fixed gap.
+  LoraLink pp;
+  pp.setAirtime(slowAir, nullptr);
+  ASSERT_EQ(LoraLink::F_COMPLETE, feed(pp, KEY_A, frame(3, 0, 1, 10)));
+  LoraLink::Peer* q = pp.nextComplete();
+  ASSERT_NE(nullptr, q);
+  std::string big(LORA_REPLY_PAYLOAD + 1, 'p');
+  ASSERT_TRUE(pp.queueReply(*q, big.data(), big.size(), true, 1000));
+  pp.release(*q);
+  Sent t;
+  pp.tick(1000, sendTo, &t);
+  pp.tick(1000 + LORA_FRAME_GAP_MS, sendTo, &t);
+  EXPECT_EQ(2u, t.frames.size());
+}
+
+TEST(LoraLink, AChannelMessageHasTimeForAllItsFramesToArrive) {
+  LoraLink l;
+  l.setAirtime(slowAir, nullptr);
+  const uint32_t w = l.channelWait(LORA_FRAME_GAP_MS);
+  LoraLink::Peer p{};
+  p.count = 8;
+  EXPECT_EQ(LORA_REASSEMBLY_MS, l.reassemblyMs(p, false)) << "point to point: the fixed window";
+  EXPECT_EQ(9 * w, l.reassemblyMs(p, true)) << "eight frames a channel wait apart, and one more";
+  EXPECT_GT(l.reassemblyMs(p, true), LORA_REASSEMBLY_MS);
+  p.count = 1;
+  EXPECT_EQ(LORA_REASSEMBLY_MS, l.reassemblyMs(p, true)) << "never shorter than the fixed window";
+
+  // The manager's end: a reply with frames still to come on the channel is not expired at the fixed window.
+  LoraLink m;
+  m.setAirtime(slowAir, nullptr);
+  std::vector<uint8_t> r0 = frame(4, 0, 8, LORA_CH_REPLY_PAYLOAD);
+  ASSERT_EQ(LoraLink::F_PARTIAL, m.feed(KEY_A, SECRET, NO_PATH, LoraLink::PATH_UNKNOWN, r0.data(), r0.size(), LORA_CH_REPLY_PAYLOAD, 1000));
+  m.expireReplies(1000 + LORA_REASSEMBLY_MS, true);
+  EXPECT_EQ(0u, m.counts().incomplete) << "its frames are still on their way";
+  m.expireReplies(1000 + 9 * w, true);
+  EXPECT_EQ(1u, m.counts().incomplete);
+}
+
 TEST(LoraLink, ARebootIsCarriedPointToPointAndOnTheChannel) {
   EXPECT_TRUE(loraOpAllowed("device.reboot"));
   EXPECT_TRUE(loraChannelOpAllowed("device.reboot")) << "it answers nothing a member could not know";

@@ -44,6 +44,17 @@ const uint32_t LORA_FRAME_GAP_MS = 800;
 // to five of its airtimes times its txdelay. A reply begun at once lost its first frame to those copies (#578), so a channel
 // reply starts this long after the request completed. A point-to-point reply goes at once.
 const uint32_t LORA_CH_SETTLE_MS = 4000;
+// Those two values hold at a fast radio setting. A channel frame is followed by its repeaters' copies until its own airtime,
+// then up to five airtimes times their txdelay (0.5 by default), then the copy's own airtime have passed: 4.5 airtimes from its
+// start. At a slow setting that runs past both (about 8 s for a full reply frame at SF10, BW 125 kHz), so on the channel the
+// settle and the gap between frames wait it out, never shorter than the fixed value (#81). The role gives the airtime.
+typedef uint32_t (*AirtimeFn)(void* user, size_t packet_bytes);
+const uint32_t LORA_CH_REPEAT_MARGIN_MS = 500;
+const size_t LORA_CH_PATH_ALLOW = 8;   // the path a repeater's copy carries, a few hops, in the airtime estimate
+inline uint32_t loraChannelWait(uint32_t airtime_ms, uint32_t floor_ms) {
+  const uint64_t w = (uint64_t)airtime_ms * 9 / 2 + LORA_CH_REPEAT_MARGIN_MS;
+  return w < floor_ms ? floor_ms : (w > LORA_REASSEMBLY_MS ? LORA_REASSEMBLY_MS : (uint32_t)w);
+}
 const uint32_t LORA_UNVERIFIED_PER_MIN = 4;
 // A point-to-point reply the same peer has had before under the same xid can repeat a frame byte for byte, the same packet: a
 // repeater that carried it, and the manager's own radio, drop it as already seen, so the retry it answers never gets back.
@@ -65,6 +76,14 @@ const size_t LORA_PACKET_MAX = 255;
 inline size_t loraPacketBytes(size_t plain, size_t path_len) {
   const size_t cipher = (plain + LORA_CIPHER_BLOCK - 1) / LORA_CIPHER_BLOCK * LORA_CIPHER_BLOCK;
   const size_t n = 1 + 4 + 1 + path_len + 1 + 32 + 2 + cipher;
+  return n > LORA_PACKET_MAX ? LORA_PACKET_MAX : n;
+}
+// A channel frame on the air: the group datagram's header, path, channel hash and MAC, then the cipher of its type, length and
+// addresses ahead of the frame.
+inline size_t loraChannelPacketBytes(size_t frame, size_t path_len) {
+  const size_t plain = 3 + LORA_CH_ADDR + frame;
+  const size_t cipher = (plain + LORA_CIPHER_BLOCK - 1) / LORA_CIPHER_BLOCK * LORA_CIPHER_BLOCK;
+  const size_t n = 1 + 1 + path_len + 1 + 2 + cipher;
   return n > LORA_PACKET_MAX ? LORA_PACKET_MAX : n;
 }
 // A request frame: the anonymous datagram's tag, the frame header and a full payload.
@@ -232,16 +251,17 @@ public:
     p.last_xid = p.xid;
     p.last_valid = true;
     p.tx_rep = p.last_rep;
-    _next_send = p.channel ? now + LORA_CH_SETTLE_MS : now;
+    _next_send = p.channel ? now + channelWait(LORA_CH_SETTLE_MS) : now;
     return true;
   }
 
   // The receiving end of replies (a manager's link): a message still missing frames at its deadline is counted, its frames
   // kept as a mask, and freed. Nothing is sent: parts-missing is the answer of the end a request was sent to.
-  void expireReplies(uint32_t now) {
+  // channel: the replies come on the management channel, their frames as far apart as channelWait() makes them.
+  void expireReplies(uint32_t now, bool channel = false) {
     for (Peer& p : _p) {
       if (!p.used) continue;
-      if (p.rx && !p.complete && (int32_t)(now - p.first_ms) >= (int32_t)LORA_REASSEMBLY_MS) {
+      if (p.rx && !p.complete && (int32_t)(now - p.first_ms) >= (int32_t)reassemblyMs(p, channel)) {
         _c.incomplete++;
         _last_inc = { p.xid, p.count, p.have, true };
         freeRx(p);
@@ -259,7 +279,7 @@ public:
   void tick(uint32_t now, SendFn send, void* user, DutyWaitFn wait = nullptr, void* wait_user = nullptr) {
     for (Peer& p : _p) {
       if (!p.used) continue;
-      if (p.rx && !p.complete && (int32_t)(now - p.first_ms) >= (int32_t)LORA_REASSEMBLY_MS) partsMissing(p, now);
+      if (p.rx && !p.complete && (int32_t)(now - p.first_ms) >= (int32_t)reassemblyMs(p, p.channel)) partsMissing(p, now);
       if (p.tx && (int32_t)(now - p.tx_deadline) >= 0) { _c.dropped_deadline++; freeTx(p); }
       if (!p.tx && !p.rx && (int32_t)(now - p.last_ms) >= (int32_t)LORA_SESSION_MS) clear(p);
     }
@@ -288,9 +308,25 @@ public:
       p.tx_off += take;
       p.tx_idx++;
       if (p.tx_off >= p.tx_len) freeTx(p);
-      _next_send = now + LORA_FRAME_GAP_MS;
+      _next_send = now + (p.channel ? channelWait(LORA_FRAME_GAP_MS) : LORA_FRAME_GAP_MS);
       return;
     }
+  }
+
+  // The role's airtime, for the waits on the management channel; without it they are the fixed values.
+  void setAirtime(AirtimeFn fn, void* user) { _air = fn; _air_user = user; }
+  // A wait on the channel after a frame: its repeaters' copies over (loraChannelWait), never shorter than floor_ms.
+  uint32_t channelWait(uint32_t floor_ms) const {
+    if (!_air) return floor_ms;
+    const size_t frame = LORA_REPLY_HDR + LORA_CH_REPLY_PAYLOAD + LORA_REPEAT_TRAILER;
+    return loraChannelWait(_air(_air_user, loraChannelPacketBytes(frame, LORA_CH_PATH_ALLOW)), floor_ms);
+  }
+  // How long a message may take to arrive whole: on the channel its frames come a channel wait apart, so the window holds
+  // them all, never shorter than LORA_REASSEMBLY_MS.
+  uint32_t reassemblyMs(const Peer& p, bool channel) const {
+    if (!channel) return LORA_REASSEMBLY_MS;
+    const uint32_t w = (uint32_t)(p.count + 1) * channelWait(LORA_FRAME_GAP_MS);
+    return w > LORA_REASSEMBLY_MS ? w : LORA_REASSEMBLY_MS;
   }
 
   bool takeBudget(uint32_t now) {
@@ -311,6 +347,8 @@ private:
   Counts _c;
   LastIncomplete _last_inc = { 0, 0, 0, false };
   uint32_t _next_send = 0, _tok = 0, _tok_ms = 0;
+  AirtimeFn _air = nullptr;
+  void* _air_user = nullptr;
   bool _tok_init = false;
 
   static uint8_t fullMask(uint8_t cnt) { return cnt >= 8 ? 0xFF : (uint8_t)((1u << cnt) - 1); }

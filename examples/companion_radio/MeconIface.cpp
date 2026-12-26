@@ -1191,6 +1191,9 @@ size_t MeconIface::onMqtt(const Cli::Context& ctx, const uint8_t* msg, size_t le
 void MeconIface::begin(MyMesh* mesh, const uint8_t device_id[16], uint32_t epoch, bool epoch_saved) {
   _mesh = mesh;
   hexOf(_id_hex, device_id, 16);
+  // the management channel's waits follow the radio in use (#81): a channel reply here, and the window for rf.request's replies on a slot
+  _lora.setAirtime([](void*, size_t bytes) { return radio_driver.getEstAirtimeFor((int)bytes); }, nullptr);
+  _rf.setAirtime([](void*, size_t bytes) { return radio_driver.getEstAirtimeFor((int)bytes); }, nullptr);
   _epoch = epoch;
   deployLoad();
   _prov.begin(&_mesh->self_id, &_auth, epoch, epoch_saved);
@@ -2317,7 +2320,7 @@ void MeconIface::loop(uint32_t now) {
   fmcTick(now);
   rfTick(now);
   bulkTick(now);
-  _rf.expireReplies(now);   // a reply still missing frames at its deadline is counted and freed (#539)
+  _rf.expireReplies(now, _rf_slot >= 0);   // a reply still missing frames at its deadline is counted and freed (#539)
   _standing.tick(now);
   if (!receiving) screenTick(now);
   const bool cable_up = cableLineUp();

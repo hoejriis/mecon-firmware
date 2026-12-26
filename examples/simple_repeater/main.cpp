@@ -326,6 +326,7 @@ void setup() {
     the_iface.setLoraDuty([](void* u, size_t bytes, unsigned frames) {
       return static_cast<MyMesh*>(u)->dutyWaitFor(bytes, frames);
     }, &the_mesh);
+    the_iface.setLoraAirtime([](void*, size_t bytes) { return radio_driver.getEstAirtimeFor((int)bytes); }, nullptr);
     // rf.request (#800): this Repeater relays a manager's signed request to a node; the reply comes back on the rf stream
     the_iface.setRfSend([](void* u, const uint8_t* to, const uint8_t* f, size_t n) {
       return static_cast<MyMesh*>(u)->rfSend(to, f, n);
