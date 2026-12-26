@@ -143,18 +143,21 @@
 # (+80). Each cell raised to the measured use rounded up to a whole KB.
 # The front page's USB-host rule (src/helpers/ui/UsbHost.h) and its MQTT-free last row: measured flash WioTrackerL1_repeater 728,988 B
 # and Heltec_v3_repeater 1,639,312 B, both over their rows; raised to the measured use rounded up to a whole KB. Other rows not measured here.
+# Wi-Fi join failure classes with the raw reason (For Issue #59): main's memory job after the merge (996a0f25) measured RAM
+# Heltec_v3_room_server 89,100 B (+12) and flash heltec_v4_room_server 1,605,656 B (+24), rows PR CI does not build. Each cell
+# raised to the measured use rounded up to a whole KB.
 Heltec_v3_companion_radio_ble           1477632     122880
 Heltec_v3_companion_radio_standalone    1880064     142336
 Heltec_v3_companion_radio_usb            731136      41984
 Heltec_v3_companion_radio_wifi          1462272     118784
 Heltec_v3_repeater                      1639424      86016
-Heltec_v3_room_server                   1617920      89088
+Heltec_v3_room_server                   1617920      90112
 heltec_v4_companion_radio_ble           1498112     122880
 heltec_v4_companion_radio_standalone    1868800     142336
 heltec_v4_companion_radio_usb            722944      41984
 heltec_v4_companion_radio_wifi          1451008     118784
 heltec_v4_repeater                      1626112      86016
-heltec_v4_room_server                   1605632      89088
+heltec_v4_room_server                   1606656      89088
 t1000e_companion_radio_ble               659456     168960
 t1000e_companion_radio_usb               653312     164864
 t1000e_repeater                          595968      45056
