@@ -17,3 +17,5 @@ mutate debug_drop_without_code src/helpers/wifi/WifiController.cpp "r.code(_ev_r
 mutate debug_before_never_kept src/helpers/DebugRing.cpp "  if (keep_before && s.magic == MAGIC && s.written < 0x40000000u) {" "  if (false) {" unit:test_debug_ring
 mutate debug_before_kept_after_power_on src/helpers/DebugRing.cpp "  if (keep_before && s.magic == MAGIC && s.written < 0x40000000u) {" "  if (s.magic == MAGIC && s.written < 0x40000000u) {" unit:test_debug_ring
 mutate debug_half_written_slot_shown src/helpers/DebugRing.cpp "      if (valid(e) && e.seq == q) keep[n++] = e;" "      if (e.seq == q) keep[n++] = e;" unit:test_debug_ring
+# AUTHORITY.md section 7.1: debug.list is sensitive, so a signed one needs the link's nonce
+mutate debug_list_needs_no_nonce src/helpers/deployment/DepWrapper.cpp '  if (strcmp(op, "debug.list") == 0) return OPC_SENSITIVE;' '' $DEBUG_SIM::test_an_enrolled_device_answers_only_a_signed_request_even_on_the_cable

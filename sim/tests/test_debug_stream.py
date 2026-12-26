@@ -178,6 +178,8 @@ def test_an_enrolled_device_answers_only_a_signed_request_even_on_the_cable(node
     evs = debug_events(d.i, 5.0, until=is_auth_drop)
     assert any(is_auth_drop(check(e)) for e in evs), evs
     r = d.send(wrap(d.node_key, "debug.list", {"from": 0}, job=12))
+    assert r["status"] == "refused" and r["error"] == "bad_channel_nonce", "sensitive: it needs the link's nonce: %s" % r
+    r = d.send(wrap(d.node_key, "debug.list", {"from": 0}, job=12, nonce=d.nonce()))
     assert r["status"] == "ok" and r["result"]["entries"][0]["ev"] == "reset", r
     # each refusal was audited, under its own name
     r = d.send(wrap(d.node_key, "audit.list", None, job=13))
@@ -209,7 +211,8 @@ def test_a_signed_request_over_a_default_pin_ble_link_is_refused(nodes):
     h = signed("hello", None, None)
     r = signed("sub.start", {"stream": "debug", "lifetime_s": 60}, 3, h["result"]["channel_nonce"])
     assert r["status"] == "refused" and r["error"] == "untrusted-transport", r
-    r = signed("debug.list", None, 4)
+    h = signed("hello", None, None)
+    r = signed("debug.list", None, 4, h["result"]["channel_nonce"])
     assert r["status"] == "refused" and r["error"] == "untrusted-transport", r
 
 
