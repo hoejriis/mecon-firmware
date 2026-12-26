@@ -35,7 +35,7 @@ A device that cannot join its Wi-Fi, reach its broker or finish an update often 
   | nRF52 | 32 | 8 |
 
   An entry is at most 96 bytes, so the ring takes 7.5 KB on an ESP32 and 3.75 KB on an nRF52, and the stream needs no queue beyond it (section 4). A field that would not fit is cut, and the entry says so (`cut`). The size budget records the RAM the ring actually takes.
-- **The boot before.** The last entries of the previous boot are kept in RAM that survives a soft reset, a watchdog reset or a crash (ESP32 RTC no-init memory, an nRF52 no-init section). A power-on reset clears them, and so does a power cut. A host that opens a USB port in a way that power-cycles the board loses them, so the debug tool must not do that.
+- **The boot before.** The last entries of the previous boot are kept in RAM that survives a soft reset, a watchdog reset or a crash (an ESP32's no-init DRAM, an nRF52's no-init section). A power-on reset clears them, and so do a power cut, a brownout and a wake from deep sleep or System OFF: only a reset known to leave RAM alone keeps them. A host that opens a USB port in a way that power-cycles the board loses them, so the debug tool must not do that.
 - **An entry.**
   - `seq` counts per boot.
   - `up_ms` is the time since boot; `ts` is Unix seconds, or `null` while the clock is not set.

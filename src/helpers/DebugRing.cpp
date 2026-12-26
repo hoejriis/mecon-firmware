@@ -42,10 +42,12 @@ uint32_t upMs() { return millis(); }
 
 bool resetKeepsRam() {
 #if defined(ESP_PLATFORM)
-  const esp_reset_reason_t r = esp_reset_reason();
-  return r != ESP_RST_POWERON && r != ESP_RST_UNKNOWN && r != ESP_RST_BROWNOUT;
+  static_assert(ESP_RST_SW == 3 && ESP_RST_PANIC == 4 && ESP_RST_INT_WDT == 5 && ESP_RST_TASK_WDT == 6 && ESP_RST_WDT == 7,
+                "espResetKeepsRam names the reasons by number");
+  static_assert(ESP_RST_POWERON == 1 && ESP_RST_DEEPSLEEP == 8 && ESP_RST_BROWNOUT == 9, "and these keep nothing");
+  return espResetKeepsRam((int)esp_reset_reason());
 #elif defined(NRF52_PLATFORM)
-  return ::g_nrf52_reset_reason != 0;   // no bit set: power-on, or the supply dropped below the reset threshold
+  return nrfResetKeepsRam(::g_nrf52_reset_reason);
 #else
   return true;   // nothing survives a process anyway: the store starts zeroed, so its magic does not match
 #endif
@@ -151,7 +153,7 @@ bool List::add(const char* item) {
 
 int format(char* out, size_t cap, const Entry& e, bool history) {
   const EvDef& d = evDef(e.ev);
-  char ts[12], code[14];
+  char ts[12], code[24];   // ,"code":-2147483648 is 19 characters
   if (e.ts >= 1704067200) snprintf(ts, sizeof(ts), "%lu", (unsigned long)e.ts); else snprintf(ts, sizeof(ts), "null");
   code[0] = 0;
   if (d.has_code) {

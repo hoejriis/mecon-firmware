@@ -116,6 +116,46 @@ TEST_F(DebugRingTest, ASlotHalfWrittenWhenTheBoardResetIsNotShown) {
   EXPECT_EQ(beforeAt(1)->code, 12);
 }
 
+TEST_F(DebugRingTest, AWrappedRingKeepsItsNewestEntriesAcrossAReset) {
+  writeDrops(CAPACITY + 5, 1000);                   // the ring wrapped: slot q % CAPACITY holds seq q only for the newest
+  bootForTests(true);
+  ASSERT_EQ(beforeCount(), BEFORE);
+  EXPECT_EQ(beforeAt(0)->code, 1000 + (int)(CAPACITY + 5 - BEFORE));
+  EXPECT_EQ(beforeAt(BEFORE - 1)->code, 1000 + (int)(CAPACITY + 4));
+}
+
+TEST_F(DebugRingTest, AStoreWithoutTheMagicKeepsNothingThoughItsEntriesHold) {
+  writeDrops(3, 10);
+  store().magic ^= 1;                               // every entry still seals, only the store's mark is wrong
+  bootForTests(true);
+  EXPECT_EQ(beforeCount(), 0u);
+}
+
+TEST_F(DebugRingTest, AnEntrySealedUnderAnotherSeqIsNotShownOrKept) {
+  writeDrops(3, 10);
+  Entry& mid = store().cur[1];
+  mid.seq = 1 + CAPACITY;                           // sealed whole, but for another turn of the ring
+  mid.check = checkOf(mid);
+  EXPECT_EQ(at(1), nullptr);
+  bootForTests(true);
+  ASSERT_EQ(beforeCount(), 2u);
+  EXPECT_EQ(beforeAt(0)->code, 10);
+  EXPECT_EQ(beforeAt(1)->code, 12);
+}
+
+TEST(DebugResetReasons, OnlyTheResetsKnownToLeaveRamAloneKeepIt) {
+  // ESP32 esp_reset_reason_t: 0 unknown, 1 power-on, 2 reset pin, 3 software, 4 panic, 5-7 watchdogs, 8 deep sleep,
+  // 9 brownout, 10 SDIO; anything later is unknown here
+  const bool esp[] = {false, false, false, true, true, true, true, true, false, false, false, false, false};
+  for (int r = 0; r < (int)(sizeof(esp) / sizeof(esp[0])); r++) EXPECT_EQ(espResetKeepsRam(r), esp[r]) << "reason " << r;
+  // nRF52 RESETREAS: bit 0 pin, 1 watchdog, 2 soft reset, 3 lockup, 16 System OFF wake, 17 LPCOMP, 18 debug, 19 NFC
+  EXPECT_FALSE(nrfResetKeepsRam(0));                // power-on or a supply dip
+  for (int b = 0; b < 4; b++) EXPECT_TRUE(nrfResetKeepsRam(1u << b)) << "bit " << b;
+  EXPECT_TRUE(nrfResetKeepsRam(0x6));               // watchdog and soft reset together
+  for (int b = 16; b < 20; b++) EXPECT_FALSE(nrfResetKeepsRam(1u << b)) << "bit " << b;
+  EXPECT_FALSE(nrfResetKeepsRam((1u << 16) | 4));   // a System OFF wake beside a soft reset
+}
+
 TEST_F(DebugRingTest, AMemberThatDoesNotFitIsLeftOutAndTheEntrySaysCut) {
   std::string longv(50, 'a');
   Rec(E_WIFI_JOIN).num("profile", 1).str("ssid", longv.c_str()).str("bssid", "aa:bb:cc:dd:ee:ff");
@@ -155,7 +195,16 @@ TEST_F(DebugRingTest, TheWidestEntryFormats) {
   e.ts = 4294967295u;
   e.check = checkOf(e);
   char b[FORMAT_MAX];
-  EXPECT_GT(format(b, sizeof(b), e, true), 0);
+  const int n = format(b, sizeof(b), e, true);
+  ASSERT_GT(n, 0);
+  const std::string out(b, (size_t)n);
+  EXPECT_NE(out.find("\"code\":-2147483648,"), std::string::npos) << out;   // the whole code, not cut
+  EXPECT_EQ(out.back(), '}') << out;
+}
+
+TEST_F(DebugRingTest, ASixCharacterCodeIsWhole) {
+  Rec(E_WIFI_DROP).code(-32640);
+  EXPECT_NE(fmt(*at(0)).find("\"code\":-32640}"), std::string::npos) << fmt(*at(0));
 }
 
 int main(int argc, char** argv) {

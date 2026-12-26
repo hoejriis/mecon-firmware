@@ -17,13 +17,14 @@ const char* debugRefusal(const Cli::Context& req, const Cli::Context& link, bool
   const Cli::Verdict lv = Cli::decide(bare, Cli::C_PRIVATE);
   *caller = lv.caller;
   if (!lv.allow) return Cli::reasonName(lv.reason);
+  // A device in no Deployment answers the cable only, a signed request too: it has no member to have signed it.
+  if (!enrolled && Cli::principalOf(link) != Cli::P_CABLE) return Cli::reasonName(Cli::R_UNTRUSTED);
   const Cli::Verdict rv = Cli::decide(req, cls);
   if (Cli::principalOf(req) == Cli::P_SIGNED) {
     *caller = rv.caller;
     return rv.allow ? nullptr : Cli::reasonName(rv.reason);
   }
   if (enrolled) return Cli::reasonName(Cli::R_ENROLLED);   // a key, not the cable, on an enrolled device
-  if (Cli::principalOf(link) != Cli::P_CABLE) return Cli::reasonName(Cli::R_UNTRUSTED);
   return rv.allow ? nullptr : Cli::reasonName(rv.reason);
 }
 

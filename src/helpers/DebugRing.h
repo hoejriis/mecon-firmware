@@ -105,8 +105,16 @@ uint32_t upMs();   // millis()
 // after a power-on reset or a power cut). Called once, at the first use of the boot.
 Store& store();
 void capture(Store& s, bool keep_before);
-// The platform's answer for this boot: false after a power-on reset (DebugRing.cpp).
+// The platform's answer for this boot (DebugRing.cpp). An allowlist: only the resets known to leave RAM alone keep it.
 bool resetKeepsRam();
+// ESP32, by esp_reset_reason_t's number (checked against the SDK's names in DebugRing.cpp): a software reset, a panic and
+// the watchdogs keep RAM. A power-on, a brownout, a wake from deep sleep (its DRAM was off), the reset pin, SDIO, an
+// unknown reason or one a later SDK adds do not.
+inline bool espResetKeepsRam(int r) { return r == 3 || r == 4 || r == 5 || r == 6 || r == 7; }
+// nRF52, by RESETREAS: the reset pin, the watchdog, a soft reset and a CPU lockup keep RAM. None set (a power-on or a
+// supply dip), or a wake from System OFF or any other source set beside them, does not.
+const uint32_t NRF_KEEPS_RAM = 0x0000000Fu;   // RESETPIN, DOG, SREQ, LOCKUP
+inline bool nrfResetKeepsRam(uint32_t resetreas) { return resetreas != 0 && (resetreas & ~NRF_KEEPS_RAM) == 0; }
 // For the native tests: start a boot on this store as the firmware would (the store survives, as RAM does).
 void bootForTests(bool keep_before);
 
