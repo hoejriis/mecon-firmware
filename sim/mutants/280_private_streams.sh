@@ -1,7 +1,7 @@
 # Mutants for sim/mutate.sh, sourced in file-name order into its shell (variables set here are seen by later files).
 # the private class and the location stream (TELEMETRY.md; owner's rule 2026-10-28: "All this should go via the broker to the backend")
 PS=sim/tests/test_private_streams.py
-mutate location_class_posture src/helpers/iface/Streams.cpp '  {"location", 30, 3600, 300, Cli::C_PRIVATE},' '  {"location", 30, 3600, 300, Cli::C_POSTURE},' $PS::test_location_reaches_a_verified_broker_session
+mutate location_class_posture src/helpers/iface/Streams.cpp '  {"location", 30, 3600, 300, Cli::C_PRIVATE, false},' '  {"location", 30, 3600, 300, Cli::C_POSTURE, false},' $PS::test_location_reaches_a_verified_broker_session
 mutate private_refused_to_the_broker src/helpers/cli/CliPolicy.h '/* MQTT verified  N */ { CLI_ROW(ALLOW,           ALLOW,           NOT_PERMITTED,   NOT_PERMITTED,   NOT_PERMITTED,   ALLOW, ALLOW, NOT_PERMITTED),' '/* MQTT verified  N */ { CLI_ROW(ALLOW,           ALLOW,           NOT_PERMITTED,   NOT_PERMITTED,   NOT_PERMITTED,   ALLOW, NOT_PERMITTED, NOT_PERMITTED),' unit:test_cli_engine
 mutate private_to_a_lora_admin src/helpers/cli/CliPolicy.h '/* remote admin   N */ { CLI_ROW(ALLOW,           ALLOW,           LOCAL_ONLY,      NOT_PERMITTED,   LOCAL_ONLY,      ALLOW, NOT_PERMITTED, NOT_PERMITTED),' '/* remote admin   N */ { CLI_ROW(ALLOW,           ALLOW,           LOCAL_ONLY,      NOT_PERMITTED,   LOCAL_ONLY,      ALLOW, ALLOW, NOT_PERMITTED),' unit:test_cli_engine
 mutate location_position_without_fix src/helpers/iface/Streams.h '  w.key("lat_e6"); if (f.fix) w.num(f.lat_e6); else w.null();' '  w.key("lat_e6"); w.num(f.lat_e6);' unit:test_streams
@@ -29,7 +29,7 @@ mutate screen_pin_mark_never_clears variants/sim/sim_display.cpp 'void SimDispla
 mutate screen_one_part_only src/helpers/iface/ScreenFeed.h 'const bool last = _withheld || _off + n >= _bytes;' 'const bool last = true;' $TS::test_a_screen_frame_arrives_in_parts_and_is_what_the_display_shows
 mutate screen_offset_stuck src/helpers/iface/ScreenFeed.h '    _off += n;' '' $TS::test_a_screen_frame_arrives_in_parts_and_is_what_the_display_shows
 mutate screen_frame_not_copied variants/sim/sim_display.cpp 'memcpy(out, _frame.data(), _frame.size() < 1024 ? _frame.size() : 1024);' '' $TS::test_a_screen_frame_arrives_in_parts_and_is_what_the_display_shows
-mutate screen_period_unbounded src/helpers/iface/Streams.cpp '{"screen", 5, 3600, 60, Cli::C_PRIVATE}' '{"screen", 1, 3600, 60, Cli::C_PRIVATE}' $TS::test_a_stream_period_under_five_seconds_is_refused
+mutate screen_period_unbounded src/helpers/iface/Streams.cpp '{"screen", 5, 3600, 60, Cli::C_PRIVATE, false}' '{"screen", 1, 3600, 60, Cli::C_PRIVATE, false}' $TS::test_a_stream_period_under_five_seconds_is_refused
 mutate screen_console_not_wired src/helpers/iface/ConsoleIface.cpp '  screenTick(now);
 ' '' $TS::test_a_repeater_with_a_display_streams_it_over_the_console_and_one_without_has_no_stream
 mutate screen_companion_frame_unsigned examples/companion_radio/MeconIface.cpp '    if (n > 0) n = _prov.sign(STREAMS[SID_SCREEN].name, ev, (size_t)n, ScreenFeed::EVENT_CAP);' '' sim/tests/test_private_streams.py::test_an_enrolled_device_signs_its_screen_frames
