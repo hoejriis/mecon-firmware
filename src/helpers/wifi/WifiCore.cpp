@@ -74,7 +74,7 @@ const char* WifiCore::failName(WifiFail f) {
 void WifiCore::begin(uint32_t now) {
   memset(_p, 0, sizeof(_p));
   _cur = NONE;
-  _scan_running = _scan_upgrade = _scan_pending = false;
+  _scan_running = _scan_upgrade = _scan_pending = _force_scan = false;
   _blind = false;
   _pending = WifiAction();
   _backoff_ms = 0;
@@ -95,7 +95,7 @@ void WifiCore::begin(uint32_t now) {
 void WifiCore::stop() {
   _state = WifiState::Off;
   _cur = NONE;
-  _scan_running = _scan_upgrade = _scan_pending = false;
+  _scan_running = _scan_upgrade = _scan_pending = _force_scan = false;
   _pending = WifiAction();
 }
 
@@ -237,6 +237,17 @@ WifiAction WifiCore::poll(uint32_t now) {
     return a;
   }
   WifiAction a;
+  if (_force_scan && !_scan_running && (_state == WifiState::Idle || _state == WifiState::Backoff || _state == WifiState::Connected)) {
+    _force_scan = false;
+    if (_state == WifiState::Connected) _last_upgrade_scan = now;
+    _scan_running = true;
+    _scan_upgrade = true;   // a background scan: scanDone() and scanFailed() leave the state and the link alone
+    _scan_started = now;
+    _scan_heard = 0;
+    for (auto& p : _p) p.seen_now = false;
+    a.kind = WifiAction::Scan;
+    return a;
+  }
   switch (_state) {
     case WifiState::Off:
     case WifiState::Idle:
@@ -255,7 +266,7 @@ WifiAction WifiCore::poll(uint32_t now) {
       }
       break;
     case WifiState::Backoff:
-      if (reached(now, _backoff_until)) beginScan(now);
+      if (reached(now, _backoff_until) && !_scan_running) beginScan(now);
       break;
     case WifiState::Connecting:
       if (_drop_pending && (uint32_t)(now - _drop_at) >= _t.join_drop_settle_ms) {   // no link followed: a real failure
@@ -321,7 +332,57 @@ void WifiCore::scanObserve(const char* ssid, int8_t rssi) {
   }
 }
 
+ScanAsk WifiCore::askScan() {
+  switch (_state) {
+    case WifiState::Off: return ScanAsk::Off;
+    case WifiState::Scanning: return ScanAsk::Running;   // the join logic's own scan is owed or running
+    case WifiState::Connecting: return ScanAsk::Joining;
+    default: break;
+  }
+  if (_scan_running || _force_scan) return ScanAsk::Running;
+  _force_scan = true;
+  return ScanAsk::Started;
+}
+
+WifiAuth WifiCore::authFromIdf(uint8_t m) {
+  switch (m) {
+    case 0: return WifiAuth::Open;
+    case 1: return WifiAuth::Wep;
+    case 2: return WifiAuth::Wpa;
+    case 3: case 4: return WifiAuth::Wpa2;       // WPA2-PSK, and WPA/WPA2-PSK, which a WPA2 station joins
+    case 5: case 10: return WifiAuth::Enterprise; // WPA2-Enterprise, WPA3-Enterprise 192-bit
+    case 6: case 11: return WifiAuth::Wpa3;
+    case 7: case 12: return WifiAuth::Wpa2Wpa3;
+    case 9: return WifiAuth::Open;               // OWE: encrypted with no passphrase
+    default: return WifiAuth::Unknown;           // WAPI and what a newer driver adds
+  }
+}
+
+WifiAuth WifiCore::authFromRp2040(uint8_t e) {
+  switch (e) {
+    case 7: return WifiAuth::Open;   // ENC_TYPE_NONE
+    case 5: return WifiAuth::Wep;
+    case 2: return WifiAuth::Wpa;    // TKIP
+    case 4: return WifiAuth::Wpa2;   // CCMP
+    default: return WifiAuth::Unknown;
+  }
+}
+
+const char* WifiCore::authName(WifiAuth a) {
+  switch (a) {
+    case WifiAuth::Open: return "open";
+    case WifiAuth::Wep: return "wep";
+    case WifiAuth::Wpa: return "wpa";
+    case WifiAuth::Wpa2: return "wpa2";
+    case WifiAuth::Wpa3: return "wpa3";
+    case WifiAuth::Wpa2Wpa3: return "wpa2-wpa3";
+    case WifiAuth::Enterprise: return "enterprise";
+    default: return nullptr;
+  }
+}
+
 void WifiCore::scanEnded(uint32_t now, bool ok) {
+  _scan_seq++;
   _scan_known = true;
   _last_scan_ok = ok;
   _last_scan_heard = ok ? _scan_heard : 0;

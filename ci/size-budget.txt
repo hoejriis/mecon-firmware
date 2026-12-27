@@ -153,6 +153,10 @@
 # The debug ring (Issue #127): 64 entries of this boot and 16 of the boot before, 96 B each (32 and 8 on nRF52), in
 # no-init RAM, plus the debug stream and debug.list. CI's memory job measured 33 cells over, RAM +2.0 to +8.5 KB and flash
 # +1.2 to +6.1 KB. Each raised to the measured use rounded up to a whole KB.
+# diag.wifi.scan (Issue #131): the Wi-Fi controller keeps a table of the 48 strongest networks of its last scan, 48 x 42 B =
+# 2,016 B of RAM, plus about 20 B of state, in every Wi-Fi build (the Companion standalone and Wi-Fi builds, the Repeater and
+# Room server Wi-Fi builds); flash is the operation and the scan's extra fields, estimated at 2 to 3 KB. Not measured: written
+# without a board build, so the cells CI's memory job finds over are raised then, to the measured use rounded up to a whole KB.
 Heltec_v3_companion_radio_ble           1477632     128000
 Heltec_v3_companion_radio_standalone    1887232     150528
 Heltec_v3_companion_radio_usb            731136      41984

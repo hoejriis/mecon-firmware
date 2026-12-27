@@ -91,6 +91,7 @@ OpClass contractOpClass(const char* op, const JsonDoc& body) {
     return OPC_SENSITIVE;
   if (strcmp(op, "identity.delegate.put") == 0) return OPC_SENSITIVE;   // the sealed key of a delegated identity (AUTHORITY 10b)
   if (strcmp(op, "debug.list") == 0) return OPC_SENSITIVE;   // the debug ring's entries: what the debug stream carries (DEBUG.md)
+  if (strcmp(op, "diag.wifi.scan") == 0) return OPC_SENSITIVE;   // the networks the device hears: it locates the device (DEBUG.md)
   return OPC_JOB;
 }
 

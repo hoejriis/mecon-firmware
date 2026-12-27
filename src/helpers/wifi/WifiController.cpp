@@ -39,6 +39,7 @@ const char* dropName(WifiDrop d) {
 const uint32_t SCAN_BOUND_MS = 5000;
 const uint32_t SCAN_ARDUINO_GRACE_MS = 300;   // after the done event, Arduino's own tables get this long to fill
 const uint16_t SCAN_MAX_RECORDS = 48;         // strongest first, as the driver sorts them
+const uint32_t FRESH_HOLD_MS = 30000;         // a fresh scan's answer is kept for its caller this long
 }  // namespace
 
 #if defined(ESP32)
@@ -156,7 +157,13 @@ void WifiController::scanPoll(uint32_t now) {
     if (!_scan_ev_at) _scan_ev_at = now ? now : 1;
     int n = WiFi.scanComplete();   // Arduino's handler, when it ran, read the driver's list into its own table
     if (n >= 0) {
-      for (int k = 0; k < n; k++) _core.scanObserve(cstr(WiFi.SSID(k)), (int8_t)WiFi.RSSI(k));
+      tableBegin();
+      for (int k = 0; k < n; k++) {
+        _core.scanObserve(cstr(WiFi.SSID(k)), (int8_t)WiFi.RSSI(k));
+        tableAdd(cstr(WiFi.SSID(k)), WiFi.BSSID((uint8_t)k), (uint8_t)WiFi.channel((uint8_t)k), (int8_t)WiFi.RSSI(k),
+                 WifiCore::authFromIdf((uint8_t)WiFi.encryptionType((uint8_t)k)));
+      }
+      tableEnd();
       WiFi.scanDelete();
     } else if ((uint32_t)(now - _scan_ev_at) >= SCAN_ARDUINO_GRACE_MS) {
       // Arduino never took the event: the list is still in the driver. Read it (and free it) ourselves.
@@ -166,7 +173,13 @@ void WifiController::scanPoll(uint32_t now) {
       wifi_ap_record_t* rec = cnt ? static_cast<wifi_ap_record_t*>(malloc(sizeof(wifi_ap_record_t) * cnt)) : nullptr;
       if (cnt && !rec) { scanAbort(); _core.scanFailed(now); return; }
       if (cnt && esp_wifi_scan_get_ap_records(&cnt, rec) != ESP_OK) cnt = 0;
-      for (uint16_t k = 0; k < cnt; k++) _core.scanObserve(reinterpret_cast<const char*>(rec[k].ssid), rec[k].rssi);
+      tableBegin();
+      for (uint16_t k = 0; k < cnt; k++) {
+        _core.scanObserve(reinterpret_cast<const char*>(rec[k].ssid), rec[k].rssi);
+        tableAdd(reinterpret_cast<const char*>(rec[k].ssid), rec[k].bssid, rec[k].primary, rec[k].rssi,
+                 WifiCore::authFromIdf((uint8_t)rec[k].authmode));
+      }
+      tableEnd();
       free(rec);
     } else {
       return;   // give Arduino's tables a moment
@@ -201,7 +214,13 @@ void WifiController::scanAbort() {
 void WifiController::scanPoll(uint32_t now) {
   int n = WiFi.scanComplete();
   if (n >= 0) {
-    for (int k = 0; k < n; k++) _core.scanObserve(cstr(WiFi.SSID(k)), (int8_t)WiFi.RSSI(k));
+    tableBegin();
+    for (int k = 0; k < n; k++) {
+      _core.scanObserve(cstr(WiFi.SSID(k)), (int8_t)WiFi.RSSI(k));
+      tableAdd(cstr(WiFi.SSID(k)), WiFi.BSSID((uint8_t)k), (uint8_t)WiFi.channel((uint8_t)k), (int8_t)WiFi.RSSI(k),
+               WifiCore::authFromRp2040((uint8_t)WiFi.encryptionType((uint8_t)k)));
+    }
+    tableEnd();
     WiFi.scanDelete();
     _scanning = false;
     _core.scanDone(now);
@@ -211,6 +230,63 @@ void WifiController::scanPoll(uint32_t now) {
   }
 }
 #endif
+
+// One network of a finished scan. The table keeps the strongest SCAN_KEEP: a stronger one replaces the weakest held.
+void WifiController::tableAdd(const char* ssid, const uint8_t* bssid, uint8_t channel, int8_t rssi, WifiAuth auth) {
+  uint8_t at = _scan_n;
+  if (_scan_n >= SCAN_KEEP) {
+    at = 0;
+    for (uint8_t i = 1; i < _scan_n; i++) if (_scan_tbl[i].rssi < _scan_tbl[at].rssi) at = i;
+    if (rssi <= _scan_tbl[at].rssi) return;
+  } else {
+    _scan_n++;
+  }
+  ScanRecord& r = _scan_tbl[at];
+  memset(&r, 0, sizeof(r));
+  if (ssid) strncpy(r.ssid, ssid, sizeof(r.ssid) - 1);
+  if (bssid) memcpy(r.bssid, bssid, sizeof(r.bssid));
+  r.channel = channel;
+  r.rssi = rssi;
+  r.auth = (uint8_t)auth;
+}
+
+void WifiController::tableEnd() {   // insertion sort, stable: equal signals keep the order the scan gave
+  for (uint8_t i = 1; i < _scan_n; i++) {
+    ScanRecord t = _scan_tbl[i];
+    int j = i - 1;
+    while (j >= 0 && _scan_tbl[j].rssi < t.rssi) { _scan_tbl[j + 1] = _scan_tbl[j]; j--; }
+    _scan_tbl[j + 1] = t;
+  }
+}
+
+// diag.wifi.scan's view of the last scan. `fresh` asks for a scan that ends after the request: the first request starts one
+// (or joins the one running) and is told to ask again, and the request that finds a scan ended since has its answer. The
+// device is not made to wait: a main loop that blocks for the scan's seconds would stall everything else.
+WifiController::ScanView WifiController::scanView(bool fresh, uint32_t* wait_s) {
+  *wait_s = 0;
+  if (!fresh) return ScanView::Ready;
+  if (!_started) return ScanView::Off;
+  const uint32_t now = millis();
+  if (_fresh_open) {
+    if (_core.scanSeq() != _fresh_seq) { _fresh_open = false; return ScanView::Ready; }
+    if ((uint32_t)(now - _fresh_at) < FRESH_HOLD_MS) { *wait_s = 1; return ScanView::Wait; }
+    _fresh_open = false;   // nobody came for it: this is a new request
+  }
+  switch (_core.askScan()) {
+    case ScanAsk::Started:
+    case ScanAsk::Running:
+      _fresh_open = true;
+      _fresh_seq = _core.scanSeq();
+      _fresh_at = now;
+      *wait_s = 1;
+      return ScanView::Wait;
+    case ScanAsk::Joining:
+      *wait_s = 3;   // a join is under way: a scan beside it would disturb it
+      return ScanView::Wait;
+    default:
+      return ScanView::Off;
+  }
+}
 
 void WifiController::loop() {
   if (!_started) return;

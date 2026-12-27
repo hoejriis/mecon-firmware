@@ -48,7 +48,7 @@ A request names an operation and carries an id. The result repeats the id:
 
 ### Debugging a device over USB
 
-A device that cannot join its Wi-Fi, reach its broker or finish an update says little on its own. The [debug contract](contract/DEBUG.md) defines what it reports to whoever holds a key to it: the `debug` event stream (the ring of this boot first, then each new entry), `debug.list` for the ring of this boot or the one before, and `diag.wifi.scan` for the networks it hears. On a device that belongs to a Deployment every one of these needs a member's signature, the cable included; a device in no Deployment answers unsigned over the cable only. **None of this is in a release yet:** the stream and `debug.list` are being built, and `diag.wifi.scan` is not built; a build without them answers `unknown-op`, which the tool prints.
+A device that cannot join its Wi-Fi, reach its broker or finish an update says little on its own. The [debug contract](contract/DEBUG.md) defines what it reports to whoever holds a key to it: the `debug` event stream (the ring of this boot first, then each new entry), `debug.list` for the ring of this boot or the one before, and `diag.wifi.scan` for the networks it hears. On a device that belongs to a Deployment every one of these needs a member's signature, the cable included; a device in no Deployment answers unsigned over the cable only. **None of this is in a release yet:** the stream, `debug.list` and `diag.wifi.scan` are built on main; a build without them answers `unknown-op`, which the tool prints.
 
 `tools/mecon_debug.py` is the host tool for it, over USB, ready for the firmware that carries them:
 

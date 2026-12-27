@@ -57,6 +57,11 @@ struct WifiTiming {
   uint32_t reboot_after_ms = 600000;
 };
 
+// The security of a network a scan heard, as diag.wifi.scan names it (docs/contract/DEBUG.md section 4).
+enum class WifiAuth : uint8_t { Open, Wep, Wpa, Wpa2, Wpa3, Wpa2Wpa3, Enterprise, Unknown };
+// What askScan() found: a scan was started or is already coming or running; the controller is joining (not now); no controller.
+enum class ScanAsk : uint8_t { Started, Running, Joining, Off };
+
 struct WifiAction {
   enum Kind : uint8_t { None, Scan, Connect, Disconnect, Restart } kind = None;   // Restart: the Wi-Fi stack off and on
   uint8_t profile = 0;   // for Connect
@@ -87,6 +92,15 @@ public:
   // `ssid`: the network the drop was for, where the platform reports it (ESP32); null or empty when unknown.
   // `raw`: the platform's own reason code (ESP-IDF wifi_err_reason_t), 0 when unknown; kept per profile for the listing.
   void onDisconnected(uint32_t now, WifiDrop reason, const char* ssid = nullptr, uint8_t raw = 0);
+
+  // A scan for diag.wifi.scan, outside the join logic's own schedule. While connected (or idle, or backing off) it is the
+  // background scan of the upgrade check: the link stays up and no join follows it. While scanning already, it is that scan.
+  ScanAsk askScan();
+  uint32_t scanSeq() const { return _scan_seq; }   // counts the scans that have ended, by finishing or failing
+  // ESP-IDF's wifi_auth_mode_t, and the encryption codes of the RP2040 Arduino core, as the contract names them.
+  static WifiAuth authFromIdf(uint8_t mode);
+  static WifiAuth authFromRp2040(uint8_t enc);
+  static const char* authName(WifiAuth a);   // null for Unknown
 
   // ---- status
   WifiState state() const { return _state; }
@@ -149,6 +163,8 @@ private:
   bool _scan_pending = false;       // a Scan action is owed
   bool _scan_running = false;       // a scan was started and has not reported
   uint16_t _scan_heard = 0;         // networks the running scan reported (the debug ring's scan entry)
+  bool _force_scan = false;         // askScan(): a background scan is owed
+  uint32_t _scan_seq = 0;           // scans ended since begin(), by finishing or failing
   bool _scan_upgrade = false;       // ... while connected, looking for a better profile
   uint32_t _scan_started = 0;
   uint32_t _last_upgrade_scan = 0;

@@ -1,0 +1,32 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/hoejriis/mecon-firmware/docs/contract/schema/diag.wifi.scan.result.json",
+  "title": "Result of diag.wifi.scan",
+  "description": "The networks the Wi-Fi controller's last scan heard (DEBUG.md section 4), strongest first, and the scan's age. At most 16 to an answer (fewer when the answer would outgrow about 900 bytes, one at least), from index `from`; next is the from of the next page, null on the last. At most 48 networks are kept, so heard can be more than the pages hold. ok is false and networks empty when no scan has ended since the controller started (age_s null) or the last one failed. A fresh scan that has not ended is answered busy with result {\"wait_s\"} instead of this. Never a passphrase.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["ok", "age_s", "heard", "networks", "next"],
+  "properties": {
+    "ok": {"type": "boolean"},
+    "age_s": {"type": ["integer", "null"], "minimum": 0},
+    "heard": {"type": "integer", "minimum": 0},
+    "networks": {
+      "type": "array",
+      "maxItems": 16,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["ssid", "bssid", "channel", "rssi", "auth", "profile"],
+        "properties": {
+          "ssid": {"type": "string", "maxLength": 32},
+          "bssid": {"type": "string", "pattern": "^[0-9a-f]{2}(:[0-9a-f]{2}){5}$"},
+          "channel": {"type": ["integer", "null"], "minimum": 1},
+          "rssi": {"type": "integer"},
+          "auth": {"enum": ["open", "wep", "wpa", "wpa2", "wpa3", "wpa2-wpa3", "enterprise", null]},
+          "profile": {"type": ["integer", "null"], "minimum": 0}
+        }
+      }
+    },
+    "next": {"type": ["integer", "null"], "minimum": 0}
+  }
+}
