@@ -155,7 +155,8 @@ private:
   char _iface_req[48] = {0};
   char _iface_resp[48] = {0};
   char _probe_topic[48] = {0};       // mecon/<device_id or node id>/probe: the silent-upstream probe (#804)
-  char _probe_nonce[17] = {0};       // the latest probe's nonce, 16 hex digits
+  char _probe_nonce[17] = {0};
+  char _beacon_topic[48] = {0};      // mecon/<device_id or node id>/beacon: the Backend's beacon (Issue #27)       // the latest probe's nonce, 16 hex digits
   bool (*_hold_fn)(void*) = nullptr;
   void* _hold_user = nullptr;
   uint32_t (*_audit_now)() = nullptr;

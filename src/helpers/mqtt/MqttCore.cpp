@@ -265,6 +265,20 @@ MqttAction MqttCore::poll(uint32_t now) {
       a.kind = MqttAction::Disconnect;
       return a;
     }
+    if (_beacon_armed && _t.beacon_periods > 0) {
+      if (_probe_hold) {
+        _beacon_last = now;   // an update holds the link: count again from its end
+      } else if ((int32_t)(now - _beacon_last) >= (int32_t)((uint32_t)_t.beacon_periods * _beacon_period_ms)) {
+        // Signed: a beacon taken in after this poll's clock was read is a little ahead of `now`, not 49 days behind.
+        // The broker is up but the Backend behind it is not heard (Issue #27): fail over as for a silent probe.
+        failCurrent(now, MqttFail::Silent, false);
+        _state = MqttState::Idle;
+        _cur = _cur_cand = NONE;
+        _beacon_armed = false;
+        a.kind = MqttAction::Disconnect;
+        return a;
+      }
+    }
     if (_t.probe_period_ms > 0 && _t.probe_misses > 0) {
       if (_probe_hold) {
         _probe_out = false;
@@ -427,6 +441,51 @@ void MqttCore::onConnected(uint32_t now, bool verified) {
   _probe_out = false;
   _probe_missed = 0;
   _next_probe = now + _t.probe_period_ms;
+  _beacon_armed = false;   // armed per session, by its first beacon
+}
+
+bool MqttCore::beaconPeriod(const uint8_t* p, unsigned len, uint32_t* out) {
+  if (!p || len < 2 || len > 128) return false;
+  unsigned i = 0;
+  while (i < len && (p[i] == ' ' || p[i] == '\t' || p[i] == '\r' || p[i] == '\n')) i++;
+  if (i >= len || p[i] != '{') return false;
+  unsigned e = len;
+  while (e > i && (p[e - 1] == ' ' || p[e - 1] == '\t' || p[e - 1] == '\r' || p[e - 1] == '\n')) e--;
+  if (p[e - 1] != '}') return false;
+  static const char KEY[] = "\"period_s\"";
+  const unsigned k = sizeof(KEY) - 1;
+  for (unsigned j = i + 1; j + k <= e; j++) {
+    if (memcmp(p + j, KEY, k) != 0) continue;
+    unsigned q = j + k;
+    while (q < e && p[q] == ' ') q++;
+    if (q >= e || p[q] != ':') return false;
+    q++;
+    while (q < e && p[q] == ' ') q++;
+    uint32_t v = 0;
+    unsigned digits = 0;
+    while (q < e && p[q] >= '0' && p[q] <= '9' && digits < 6) { v = v * 10 + (p[q] - '0'); q++; digits++; }
+    if (digits == 0 || (q < e && p[q] >= '0' && p[q] <= '9')) return false;
+    while (q < e && p[q] == ' ') q++;
+    if (q >= e || (p[q] != ',' && p[q] != '}')) return false;
+    if (v < 1 || v > 86400) return false;
+    *out = v;
+    return true;
+  }
+  return false;
+}
+
+void MqttCore::onBeacon(uint32_t now, uint32_t period_s) {
+  if (_state != MqttState::Connected || _t.beacon_periods == 0) return;
+  uint64_t ms = (uint64_t)period_s * 1000;
+  if (ms < _t.beacon_min_period_ms) ms = _t.beacon_min_period_ms;
+  if (ms > _t.beacon_max_period_ms) ms = _t.beacon_max_period_ms;
+  _beacon_period_ms = (uint32_t)ms;
+  _beacon_armed = true;
+  _beacon_last = now;
+  // A session the Backend is heard through is a good one, as after a probe echo.
+  Per& p = _p[_cur];
+  p.silent_fails = 0;
+  p.silent_cooling = false;
 }
 
 void MqttCore::onProbeEcho() {

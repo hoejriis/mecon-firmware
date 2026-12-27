@@ -1184,3 +1184,135 @@ TEST(MqttCore, AnAnswerWithNoFreeCandidateSlotIsCountedAsFull) {
   EXPECT_EQ(2, b.full) << "an answer that found no slot fell into no bucket";
   EXPECT_EQ(0, b.addr); EXPECT_EQ(0, b.plain); EXPECT_EQ(0, b.site);
 }
+
+// ------------------------------------------------------------------ Backend beacon (Issue #27)
+
+namespace {
+// The Backend beacons every `period_s` while `beacon` is set; the rig feeds them as the platform layer would.
+void runBeacons(Rig& r, uint32_t ms, uint32_t period_s, const bool& beacon) {
+  uint32_t next = r.now;
+  for (uint32_t e = r.now + ms; (int32_t)(r.now - e) < 0;) {
+    if (beacon && (int32_t)(r.now - next) >= 0 && r.core.state() == MqttState::Connected) {
+      r.core.onBeacon(r.now, period_s);
+      next = r.now + period_s * 1000;
+    }
+    r.tick();
+  }
+}
+}  // namespace
+
+TEST(MqttCoreBeacon, ABeaconArmsTheWatchAndItsSilenceFailsOverAfterFivePeriods) {
+  Rig r;
+  twoBrokers(r);
+  r.runUntilConnected();
+  ASSERT_EQ(0, r.cur());
+  EXPECT_FALSE(r.core.beaconArmed());
+  bool beacon = true;
+  runBeacons(r, 3 * MIN + 100, 60, beacon);   // beacons at 0, 1, 2 and 3 min
+  EXPECT_TRUE(r.core.beaconArmed());
+  EXPECT_EQ(5u * 60000u, r.core.beaconWindowMs());
+  beacon = false;                        // the local broker is up, its link to the Backend is not
+  const int before = r.disconnects;
+  runBeacons(r, 4 * MIN + 50000, 60, beacon);
+  EXPECT_EQ(before, r.disconnects);      // just under five periods since the last: not yet
+  runBeacons(r, 20000, 60, beacon);
+  EXPECT_EQ(before + 1, r.disconnects);  // five: silent
+  EXPECT_EQ(MqttFail::Silent, r.core.lastFail(0));
+  r.runUntilConnected();
+  EXPECT_EQ(1, r.cur());
+  EXPECT_FALSE(r.core.beaconArmed());    // a new session starts unarmed
+}
+
+TEST(MqttCoreBeacon, NoBeaconEverMeansNoWatchForADay) {
+  Rig r;
+  twoBrokers(r);
+  r.run(24 * 60 * MIN);
+  EXPECT_EQ(0, r.disconnects);
+  EXPECT_FALSE(r.core.beaconArmed());
+}
+
+TEST(MqttCoreBeacon, ABeaconEveryPeriodKeepsTheSessionForADay) {
+  Rig r;
+  twoBrokers(r);
+  r.runUntilConnected();
+  bool beacon = true;
+  runBeacons(r, 24 * 60 * MIN, 300, beacon);
+  EXPECT_EQ(0, r.disconnects);
+  EXPECT_EQ(0, r.cur());
+}
+
+TEST(MqttCoreBeacon, AnUpdateHoldsTheCountAndItRestartsAfter) {
+  Rig r;
+  twoBrokers(r);
+  r.runUntilConnected();
+  bool beacon = true;
+  runBeacons(r, 2 * MIN, 60, beacon);
+  beacon = false;
+  r.core.setProbeHold(true);             // an image transfer holds the link for 10 minutes
+  runBeacons(r, 10 * MIN, 60, beacon);
+  EXPECT_EQ(0, r.disconnects);
+  r.core.setProbeHold(false);
+  runBeacons(r, 4 * MIN, 60, beacon);
+  EXPECT_EQ(0, r.disconnects);           // the five periods count from the end of the hold
+  runBeacons(r, 1 * MIN + 1000, 60, beacon);
+  EXPECT_EQ(1, r.disconnects);
+}
+
+TEST(MqttCoreBeacon, TheStatedPeriodIsHeldToItsBounds) {
+  Rig r;
+  twoBrokers(r);
+  r.runUntilConnected();
+  r.core.onBeacon(r.now, 1);
+  EXPECT_EQ(5u * 10000u, r.core.beaconWindowMs());       // 1 s is held to 10 s
+  r.core.onBeacon(r.now, 86400);
+  EXPECT_EQ(5u * 3600000u, r.core.beaconWindowMs());     // a day is held to an hour
+}
+
+TEST(MqttCoreBeacon, ZeroPeriodsTurnsItOff) {
+  Rig r;
+  r.t.beacon_periods = 0;
+  twoBrokers(r);
+  r.runUntilConnected();
+  r.core.onBeacon(r.now, 60);
+  EXPECT_FALSE(r.core.beaconArmed());
+  r.run(60 * MIN);
+  EXPECT_EQ(0, r.disconnects);
+}
+
+TEST(MqttCoreBeacon, ThePayloadNeedsAPeriodInRange) {
+  auto ok = [](const char* s, uint32_t want) {
+    uint32_t v = 0;
+    return MqttCore::beaconPeriod((const uint8_t*)s, (unsigned)strlen(s), &v) && v == want;
+  };
+  auto bad = [](const char* s) {
+    uint32_t v = 0;
+    return !MqttCore::beaconPeriod((const uint8_t*)s, (unsigned)strlen(s), &v);
+  };
+  EXPECT_TRUE(ok("{\"v\":1,\"period_s\":300}", 300));
+  EXPECT_TRUE(ok(" { \"period_s\" : 60 , \"ts\":1798000000 }\n", 60));
+  EXPECT_TRUE(ok("{\"period_s\":86400}", 86400));
+  EXPECT_TRUE(bad("{\"period_s\":0}"));
+  EXPECT_TRUE(bad("{\"period_s\":86401}"));
+  EXPECT_TRUE(bad("{\"period_s\":1234567}"));
+  EXPECT_TRUE(bad("{\"period_s\":\"60\"}"));
+  EXPECT_TRUE(bad("{\"period_s\":-5}"));
+  EXPECT_TRUE(bad("{\"period_s\":60x}"));
+  EXPECT_TRUE(bad("{\"v\":1}"));
+  EXPECT_TRUE(bad("period_s:60"));
+  EXPECT_TRUE(bad("{\"period_s\":60"));
+  EXPECT_TRUE(bad(""));
+  std::string big = "{\"period_s\":60,\"pad\":\"" + std::string(120, 'x') + "\"}";
+  EXPECT_TRUE(bad(big.c_str()));
+}
+
+// The platform layer reads the clock for a beacon after the loop read it for the poll, so a beacon can be a little
+// ahead of the next poll's `now`. That is a fresh beacon, not one from 49 days ago.
+TEST(MqttCoreBeacon, ABeaconStampedJustAfterThePollsClockIsFresh) {
+  Rig r;
+  twoBrokers(r);
+  r.runUntilConnected();
+  r.core.onBeacon(r.now + 1, 10);
+  r.act(r.core.poll(r.now));
+  EXPECT_EQ(0, r.disconnects);
+  EXPECT_TRUE(r.core.beaconArmed());
+}

@@ -91,7 +91,7 @@ AREAS = {
             "src/helpers/mqtt/MqttWsClient.h",
         ),
         "tests": tests("""
-            companion_mqtt mqtt_interleave mqtt_nonblocking mqtt_ws mqtt_broker_roles server_mqtt
+            companion_mqtt mqtt_interleave mqtt_nonblocking mqtt_ws mqtt_broker_roles server_mqtt mqtt_beacon
             broker_switch_replay disconnect_before_reboot net_restart net_profile_ops
             update_broker_push update_mqtt_bound update_download connectivity_mode connmode_reply
             report_connectivity companion_wifi companion_cli_secrets companion_transport

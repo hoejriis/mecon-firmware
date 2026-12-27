@@ -217,3 +217,10 @@ void MqttCore::onProbeEcho() {" "  _next_probe = now;
 }
 
 void MqttCore::onProbeEcho() {" unit:test_mqtt_core
+# Backend beacon (Issue #27): its silence fails over, an update holds the count, and a session starts unarmed
+mutate mqtt_beacon_silence_ignored src/helpers/mqtt/MqttCore.cpp "      } else if ((int32_t)(now - _beacon_last) >= (int32_t)((uint32_t)_t.beacon_periods * _beacon_period_ms)) {" "      } else if (false) {" unit:test_mqtt_core
+mutate mqtt_beacon_hold_ignored src/helpers/mqtt/MqttCore.cpp "        _beacon_last = now;   // an update holds the link: count again from its end" "" unit:test_mqtt_core
+mutate mqtt_beacon_armed_at_connect src/helpers/mqtt/MqttCore.cpp "  _beacon_armed = false;   // armed per session, by its first beacon" "  _beacon_armed = true; _beacon_last = now; _beacon_period_ms = 60000;" unit:test_mqtt_core
+mutate mqtt_beacon_period_unbounded src/helpers/mqtt/MqttCore.cpp "  if (ms < _t.beacon_min_period_ms) ms = _t.beacon_min_period_ms;" "" unit:test_mqtt_core
+mutate mqtt_beacon_payload_any_number src/helpers/mqtt/MqttCore.cpp "    if (v < 1 || v > 86400) return false;" "" unit:test_mqtt_core
+mutate mqtt_beacon_unsigned_age src/helpers/mqtt/MqttCore.cpp "(int32_t)(now - _beacon_last) >= (int32_t)((uint32_t)_t.beacon_periods * _beacon_period_ms)" "(uint32_t)(now - _beacon_last) >= (uint32_t)_t.beacon_periods * _beacon_period_ms" unit:test_mqtt_core

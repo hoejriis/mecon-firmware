@@ -69,9 +69,11 @@ void MqttController::begin(MqttProfiles* profiles, MqttNet* net, const uint8_t* 
     snprintf(_iface_req, sizeof(_iface_req), "mecon/%s/req", _device_id);
     snprintf(_iface_resp, sizeof(_iface_resp), "mecon/%s/resp", _device_id);
     snprintf(_probe_topic, sizeof(_probe_topic), "mecon/%s/probe", _device_id);
+    snprintf(_beacon_topic, sizeof(_beacon_topic), "mecon/%s/beacon", _device_id);
   } else {
     snprintf(_topic, sizeof(_topic), "mecon/%s/status", node_id);
     snprintf(_probe_topic, sizeof(_probe_topic), "mecon/%s/probe", node_id);
+    snprintf(_beacon_topic, sizeof(_beacon_topic), "mecon/%s/beacon", node_id);
   }
   Cli::Mqtt::requestTopic(_req_topic, sizeof(_req_topic), node_id);
   Cli::Mqtt::responseTopic(_resp_topic, sizeof(_resp_topic), node_id);
@@ -314,6 +316,7 @@ void MqttController::takeResult() {
   // arms there (MqttCore::onProbeEcho).
   _probe_nonce[0] = 0;
   _psc.subscribe(_probe_topic);
+  _psc.subscribe(_beacon_topic);   // the Backend's beacon (Issue #27); unarmed until one comes
   if (_cli_fn || _iface_fn) {
     // The status waits for the window onMessage() ignores requests in, so a client that sees "online" can send at once.
     _cli_open_at = millis() + CLI_SETTLE_MS;
@@ -393,6 +396,11 @@ void MqttController::onMessage(const char* topic, const uint8_t* payload, unsign
   if (strcmp(topic, _probe_topic) == 0) {
     // Only the latest nonce counts: an old or foreign one proves nothing about this probe.
     if (_probe_nonce[0] && len == 16 && memcmp(payload, _probe_nonce, 16) == 0) _core.onProbeEcho();
+    return;
+  }
+  if (strcmp(topic, _beacon_topic) == 0) {
+    uint32_t period_s = 0;
+    if (MqttCore::beaconPeriod(payload, len, &period_s)) _core.onBeacon(millis(), period_s);
     return;
   }
   if ((int32_t)(millis() - _cli_open_at) < 0) return;

@@ -51,6 +51,14 @@ struct MqttTiming {
   // for `silent_cooldown_ms`, doubling with each further silent exit up to `silent_cooldown_max_ms`; a good session
   // (one with at least one echo) resets it. This gate is in addition to the ordinary failure cool-down.
   uint32_t probe_period_ms = 300000;
+  // Backend beacon (Issue #27): the probe's echo comes from the broker the device talks to, so it cannot see a local
+  // broker whose own link to the Backend is dead. A beacon the Backend publishes on `mecon/<id>/beacon`, stating its
+  // period, can. Armed for a session only once a beacon has come in, so a Backend or broker without beacons never trips
+  // it; once armed, `beacon_periods` stated periods with no beacon end the session as `silent`, like the probe.
+  // The stated period is held to [beacon_min_period_ms, beacon_max_period_ms]. 0 periods turns it off.
+  uint8_t beacon_periods = 5;
+  uint32_t beacon_min_period_ms = 10000;
+  uint32_t beacon_max_period_ms = 3600000;
   uint8_t probe_misses = 3;
   uint32_t silent_cooldown_ms = 300000;
   uint32_t silent_cooldown_max_ms = 3600000;
@@ -111,6 +119,15 @@ public:
   void onSessionLost(uint32_t now, MqttFail why);
   // The nonce of the latest Probe came back on the probe topic (the platform layer compares it). Arms the watchdog.
   void onProbeEcho();
+  // A beacon came in on the beacon topic, stating its period in seconds (the platform layer parses it). Arms the
+  // beacon watch for this session and restarts its count.
+  void onBeacon(uint32_t now, uint32_t period_s);
+  // A beacon payload: a JSON object of at most 128 bytes with `"period_s"`, a whole number from 1 to 86400. Other
+  // members are ignored. False for anything else, which then neither arms nor feeds the watch.
+  static bool beaconPeriod(const uint8_t* payload, unsigned len, uint32_t* period_s);
+  bool beaconArmed() const { return _state == MqttState::Connected && _beacon_armed; }
+  // ms the armed watch allows before the session counts as silent (0 when not armed)
+  uint32_t beaconWindowMs() const { return beaconArmed() ? _t.beacon_periods * _beacon_period_ms : 0; }
   // While true (an update download holds the link, #796) no probe is sent and none is counted missing; the next one
   // is due a full period after the hold ends.
   void setProbeHold(bool hold) { _probe_hold = hold; }
@@ -177,6 +194,9 @@ private:
   bool _probe_armed = false;      // this session has echoed a probe
   bool _probe_out = false;        // the latest probe has not come back yet
   bool _probe_hold = false;
+  bool _beacon_armed = false;     // this session has received a beacon (Issue #27)
+  uint32_t _beacon_last = 0;      // when the latest one came, or the count restarted
+  uint32_t _beacon_period_ms = 0; // the period it stated, held to the bounds
   uint8_t _probe_missed = 0;      // consecutive probes not answered while armed
   uint32_t _next_probe = 0;
   uint8_t _tier[MqttProfiles::COUNT];   // TIER_NONE until setTiers(); kept across configure(), which may come later
