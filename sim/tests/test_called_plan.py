@@ -298,7 +298,7 @@ def test_the_nightly_label_comes_from_the_matrix_not_the_event():
     assert json.loads(fallback) == [{"id": 0, "envs": "", "nightly": False}]
     step = next(s for s in plan["steps"] if s.get("id") == "plan")
     assert "github.event_name == 'schedule'" in step["env"]["NIGHTLY"]
-    assert "'nightly': nightly" in step["run"] and '"nightly": false' in step["run"]
+    assert '--nightly "$NIGHTLY"' in step["run"] and '"nightly": false' in step["run"]
     listing = next(s for s in _wf("mutation.yml")["jobs"]["list"]["steps"] if s.get("id") == "list")["run"]
     assert 'nightly: $nightly' in listing and '--argjson nightly "$NIGHTLY"' in listing
     assert listing.index("NIGHTLY=false") < listing.index("batches=$(jq")

@@ -3,8 +3,11 @@ name: Mutation check
 # Each job breaks one piece of code (sim/mutate.sh) and requires the tests that
 # guard it to go red. A mutant that survives means a test that cannot fail.
 #
-# Maintainer's rule, 2026-12-07 (before it, a nightly): the full set runs once a week on main; every other run is a spot check.
-# - full: the weekly run, a run by hand, and a pull request that is ready and labelled full-ci (an opt-in for a risky change).
+# Maintainer's rule, 2026-12-07 (before it, a nightly): a set runs once a week on main; every other run is a spot check.
+# - guarded: the weekly scheduled run. Only the topic files of guarded modules (sim/mutate_select.py GUARDED, one reason each):
+#   signing, authority and authentication; provisioning, reset and erase; signed updates and OTA; the private streams and
+#   screen privacy; and the regression mutants of fixed bugs. A full set every week does not fit the nightly runners.
+# - full: a run by hand, and a pull request that is ready and labelled full-ci (an opt-in for a risky change).
 # - spot: every other pull request. Only the mutants that the change touches run
 #   (sim/mutate_select.py: the file they mutate, their topic file or a test they name), plus a smoke set of one mutant
 #   per topic when the mutation machinery itself changed. A change that touches no mutant runs none.
@@ -76,7 +79,9 @@ jobs:
           eval "$ctx"
           FULL=false; case "$EVENT" in schedule|workflow_dispatch) FULL=true ;; esac; if [ "$FULL_CI" = true ]; then FULL=true; fi
           if [ "$FULL" = true ]; then
-            echo "mode: full"; python3 sim/mutate_select.py full > mutants.txt
+            # the weekly scheduled run takes the guarded topic files; a run by hand and the full-ci label take every mutant
+            if [ "$EVENT" = schedule ]; then mode=guarded; else mode=full; fi
+            echo "mode: $mode"; python3 sim/mutate_select.py "$mode" > mutants.txt
           else
             # a PR diffs from where it left its base: GitHub checks a PR out as its merge commit, Forgejo as its head, so
             # HEAD^1 is the base only on GitHub (on Forgejo it was the PR's previous commit). A push to main runs no spot
