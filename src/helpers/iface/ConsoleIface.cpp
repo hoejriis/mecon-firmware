@@ -69,6 +69,9 @@ const char* const CAPABILITIES[] = {"hello", "status.get", "config.schema", "con
 #ifdef UPD_FLOOR_RECOVER
                                     , "update.floor.recover"
 #endif
+#ifdef ENABLE_WIFI_INTERFACE
+                                    , "diag.wifi.scan"
+#endif
                                     };
 // Listed only on a role with a region tree.
 // The network-profile operations, on a build with Wi-Fi or MQTT (NetProfileOps.h).
@@ -90,6 +93,7 @@ const char* const REGION_CAPABILITIES[] = {"region.list", "region.put", "region.
 
 Status opAuditListW(OpContext& c) { return opAuditList(c, ConsoleIface::streamAllow, self(c)); }
 Status opDebugListW(OpContext& c) { return opDebugList(c, ConsoleIface::debugAllow(self(c), Cli::C_POSTURE)); }
+Status opWifiScanW(OpContext& c) { return opWifiScan(c, ConsoleIface::debugAllow(self(c), Cli::C_PRIVATE)); }
 Status opCliRunW(OpContext& c) { return self(c)->cliRunOp(c); }
 Status opNetClear(OpContext& c) {
   NetProfileHost h = self(c)->netHost();
@@ -877,6 +881,9 @@ const OpEntry OPS[] = {
   {"device.reset", opDeviceResetW, PRIV_DESTRUCTIVE, true},
   {"audit.list", opAuditListW, PRIV_READ, false},   // the posture class is checked in the handler
   {"debug.list", opDebugListW, PRIV_READ, false},   // a key to the device, on a link that may carry it: checked in the handler
+#ifdef ENABLE_WIFI_INTERFACE
+  {"diag.wifi.scan", opWifiScanW, PRIV_READ, false},   // as debug.list, with the private class (DEBUG.md section 1)
+#endif
 #if defined(ENABLE_WIFI_INTERFACE) || defined(ENABLE_MQTT)
   {"net.profile.clear", opNetClear, PRIV_WRITE, true},
   {"net.restart", opNetRestartW, PRIV_REBOOT, true},   // the reboot class: it interrupts the links, as a reboot does (#800)

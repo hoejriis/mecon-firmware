@@ -73,6 +73,9 @@ const char* const CAPABILITIES[] = {"hello", "status.get", "config.schema", "con
 #if defined(BLE_PIN_CODE)
                                     , "ble.bonds", "ble.pin.get", "ble.pin.set"
 #endif
+#ifdef ENABLE_WIFI_INTERFACE
+                                    , "diag.wifi.scan"
+#endif
 #if defined(ENABLE_WIFI_INTERFACE) || defined(ENABLE_MQTT)
                                     , "net.profile.clear", "net.restart"
 #endif
@@ -95,6 +98,7 @@ Status opDeviceResetW(OpContext& c);
 Status opBleBonds(OpContext& c);
 Status opAuditListW(OpContext& c);
 Status opDebugListW(OpContext& c);
+Status opWifiScanW(OpContext& c);
 Status opCliRunW(OpContext& c);
 Status opNetClear(OpContext& c);
 Status opNetAnchor(OpContext& c);
@@ -232,6 +236,9 @@ const OpEntry OPS[] = {
   // The posture class (the CLI's `get audit`, the logs stream) is checked in the handler, as for sub.start logs.
   {"audit.list", opAuditListW, PRIV_READ, false},
   {"debug.list", opDebugListW, PRIV_READ, false},   // a key to the device, on a link that may carry it: checked in the handler
+#ifdef ENABLE_WIFI_INTERFACE
+  {"diag.wifi.scan", opWifiScanW, PRIV_READ, false},   // as debug.list, with the private class (DEBUG.md section 1)
+#endif
   // One console line, signed (CliRunOps.h): the handler refuses an unsigned caller, the line is decided by the table.
   {"cli.run", opCliRunW, PRIV_WRITE, true},
 #if defined(ENABLE_WIFI_INTERFACE) || defined(ENABLE_MQTT)
@@ -447,6 +454,7 @@ Status opDeviceResetW(OpContext& c) {
 
 Status opAuditListW(OpContext& c) { return opAuditList(c, MeconIface::streamAllow, self(c)); }
 Status opDebugListW(OpContext& c) { return opDebugList(c, MeconIface::debugAllow(self(c), Cli::C_POSTURE)); }
+Status opWifiScanW(OpContext& c) { return opWifiScan(c, MeconIface::debugAllow(self(c), Cli::C_PRIVATE)); }
 Status opCliRunW(OpContext& c) { return self(c)->cliRunOp(c); }
 Status opNetClear(OpContext& c) {
   NetProfileHost h = self(c)->netHost();

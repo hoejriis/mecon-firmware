@@ -27,6 +27,7 @@
 #include "StandingOps.h"
 #include "Streams.h"
 #include "DebugOps.h"
+#include "WifiScanOps.h"
 #include "MgmtChannel.h"
 #include "RegionOps.h"
 #include "MgmtSlot.h"

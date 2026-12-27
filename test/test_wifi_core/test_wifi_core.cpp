@@ -930,3 +930,76 @@ TEST(WifiCore, TheRawReasonOfAnUnmappedDropIsKeptPerProfile) {
   core.profileChanged(2000, 0, true);   // an edit forgets it
   EXPECT_EQ(0u, core.lastRaw(0));
 }
+
+// ---- a scan asked for from outside (diag.wifi.scan)
+
+TEST(WifiCore, AScanAskedForWhileConnectedLeavesTheLinkAlone) {
+  Rig r;
+  r.profile(0, "home", 50);
+  r.ap("home");
+  r.start(); r.run(3000);
+  ASSERT_EQ(WifiState::Connected, r.state());
+  const uint32_t seq = r.core.scanSeq(), scans = r.scans, joins = r.joins.size();
+  EXPECT_EQ(ScanAsk::Started, r.core.askScan());
+  EXPECT_EQ(ScanAsk::Running, r.core.askScan());   // once is enough
+  r.run(1000);
+  EXPECT_EQ(scans + 1, r.scans);
+  EXPECT_EQ(seq + 1, r.core.scanSeq());
+  EXPECT_TRUE(r.core.lastScanOk());
+  EXPECT_EQ(1u, r.core.lastScanHeard());
+  EXPECT_EQ(WifiState::Connected, r.state());
+  EXPECT_EQ(joins, r.joins.size());   // no join followed
+  EXPECT_EQ(ScanAsk::Started, r.core.askScan());   // and it can be asked again
+}
+
+TEST(WifiCore, AScanAskedForWithNoProfileLeavesTheCoreIdle) {
+  Rig r;
+  r.start(); r.run(1000);
+  ASSERT_EQ(WifiState::Idle, r.state());
+  EXPECT_EQ(ScanAsk::Started, r.core.askScan());
+  r.run(1000);
+  EXPECT_EQ(1u, r.scans);
+  EXPECT_TRUE(r.core.scanKnown());
+  EXPECT_EQ(WifiState::Idle, r.state());
+}
+
+TEST(WifiCore, AScanAskedForInBackoffDoesNotStartTheBackoffsOwnScanOnTopOfIt) {
+  Rig r;
+  r.profile(0, "gone", 50);
+  r.start(); r.run(1000);   // nothing there: the scan found none, backoff
+  ASSERT_EQ(WifiState::Backoff, r.state());
+  const uint32_t scans = r.scans;
+  EXPECT_EQ(ScanAsk::Started, r.core.askScan());
+  r.run(500);
+  EXPECT_EQ(scans + 1, r.scans);
+  EXPECT_EQ(WifiState::Backoff, r.state());
+  r.run(60000);   // the backoff's own scans go on
+  EXPECT_GT(r.scans, scans + 1);
+}
+
+TEST(WifiCore, AScanAskedForWhileScanningOrJoiningOrOff) {
+  Rig r;
+  r.profile(0, "home", 50);
+  r.ap("home");
+  EXPECT_EQ(ScanAsk::Off, r.core.askScan());   // not begun
+  r.start();
+  EXPECT_EQ(ScanAsk::Running, r.core.askScan());   // the core's own scan is owed
+  r.run(500);
+  ASSERT_EQ(WifiState::Connecting, r.state());
+  EXPECT_EQ(ScanAsk::Joining, r.core.askScan());
+}
+
+TEST(WifiCore, SecurityModesAreNamedAsTheContractSays) {
+  EXPECT_STREQ("open", WifiCore::authName(WifiCore::authFromIdf(0)));
+  EXPECT_STREQ("wep", WifiCore::authName(WifiCore::authFromIdf(1)));
+  EXPECT_STREQ("wpa", WifiCore::authName(WifiCore::authFromIdf(2)));
+  EXPECT_STREQ("wpa2", WifiCore::authName(WifiCore::authFromIdf(3)));
+  EXPECT_STREQ("wpa2", WifiCore::authName(WifiCore::authFromIdf(4)));
+  EXPECT_STREQ("enterprise", WifiCore::authName(WifiCore::authFromIdf(5)));
+  EXPECT_STREQ("wpa3", WifiCore::authName(WifiCore::authFromIdf(6)));
+  EXPECT_STREQ("wpa2-wpa3", WifiCore::authName(WifiCore::authFromIdf(7)));
+  EXPECT_EQ(nullptr, WifiCore::authName(WifiCore::authFromIdf(8)));   // WAPI: no name in the contract
+  EXPECT_STREQ("open", WifiCore::authName(WifiCore::authFromRp2040(7)));
+  EXPECT_STREQ("wpa2", WifiCore::authName(WifiCore::authFromRp2040(4)));
+  EXPECT_EQ(nullptr, WifiCore::authName(WifiCore::authFromRp2040(8)));
+}

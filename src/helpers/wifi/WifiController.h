@@ -52,6 +52,23 @@ public:
     uint16_t scan_heard = 0;               // networks it heard
   };
   void snapshot(Snapshot* out);
+
+  // The networks the last scan heard (diag.wifi.scan, docs/contract/DEBUG.md section 4): a fixed table of the strongest
+  // SCAN_KEEP, strongest first, filled when a scan ends. It holds no passphrase: the scan does not see one.
+  struct ScanRecord {
+    char ssid[33];     // empty when hidden
+    uint8_t bssid[6];
+    uint8_t channel;   // 0 when the platform does not say
+    int8_t rssi;
+    uint8_t auth;      // a WifiAuth
+  };
+  static const uint8_t SCAN_KEEP = 48;
+  uint8_t scanCount() const { return _scan_n; }
+  const ScanRecord* scanRecord(uint8_t i) const { return i < _scan_n ? &_scan_tbl[i] : nullptr; }
+  // What an answer may say now. Ready: the table is the last scan's (for `fresh`, a scan newer than the request's start).
+  // Wait: ask again in *wait_s seconds. Off: `fresh` asked on a controller that is not running.
+  enum class ScanView : uint8_t { Ready, Wait, Off };
+  ScanView scanView(bool fresh, uint32_t* wait_s);
   void formatIp(char* out, size_t cap);   // "" when not connected
 
 private:
@@ -78,6 +95,13 @@ private:
   void scanStart(uint32_t now);           // start a scan, or report it failed to the core
   void scanPoll(uint32_t now);            // finish a running scan: results, failure, or the bound
   void scanAbort();                       // stop a scan that is still running in the driver
+  ScanRecord _scan_tbl[SCAN_KEEP];        // 48 x 42 bytes of RAM
+  uint8_t _scan_n = 0;
+  bool _fresh_open = false;               // scanView(fresh): a scan was asked for and its answer not yet given
+  uint32_t _fresh_seq = 0, _fresh_at = 0;
+  void tableBegin() { _scan_n = 0; }
+  void tableAdd(const char* ssid, const uint8_t* bssid, uint8_t channel, int8_t rssi, WifiAuth auth);
+  void tableEnd();                        // strongest first
 };
 
 // The one controller of the device (function-local static: safe to touch from any translation unit).

@@ -1,6 +1,6 @@
 # Debugging a device over its link
 
-> **Status: version 1 (2026-12-25), partly built, on `main` and in no release yet.** Built: the ring, the `debug` stream, `debug.list`, the rules of section 1 and the `boot` and `wifi` events of section 5. Not built: `diag.wifi.scan`, and the `dns`, `mqtt`, `tls`, `mdns` and `update` events. Each part loses its mark when a release carries it.
+> **Status: version 1 (2026-12-25), partly built, on `main` and in no release yet.** Built: the ring, the `debug` stream, `debug.list`, `diag.wifi.scan`, the rules of section 1 and the `boot` and `wifi` events of section 5. Not built: the `dns`, `mqtt`, `tls`, `mdns` and `update` events. Each part loses its mark when a release carries it.
 
 A device that cannot join its Wi-Fi, reach its broker or finish an update often says no more than `backoff`, `last=other` or nothing at all. This page defines what a device reports, so that whoever holds a key to it can tell why: the Reader, an agent or a manager. It is reported over the USB cable or any other link the device answers on.
 
@@ -49,7 +49,7 @@ A device that cannot join its Wi-Fi, reach its broker or finish an update often 
 |---|---|---|
 | `sub.start {"stream":"debug","lifetime_s"}` | An event stream, with no period. It first sends the ring's entries of this boot, with `"history":true`, then each new entry as it is written. | posture; signed only |
 | `debug.list {"boot":"this"\|"previous","from"}` | The ring's entries, oldest first, paged with `next`. It needs no subscription, so a manager that reconnects after a reset can read what led up to it. | posture; signed only |
-| `diag.wifi.scan {"fresh","from"}` | The networks the last scan heard, and its age in seconds. `"fresh":true` starts a scan first, unless one is running, and answers when it ends, within 6 s. While the device holds a Wi-Fi link the scan is the same background scan the upgrade check runs, so the link stays up. Each network has `ssid` (empty for a hidden one), `bssid`, `channel`, `rssi`, `auth` (`open`, `wep`, `wpa`, `wpa2`, `wpa3`, `wpa2-wpa3`, `enterprise`) and `profile` (the configured slot it matches, or `null`). Paged 16 to an answer, strongest first, 48 at most. | private; signed only |
+| `diag.wifi.scan {"fresh","from"}` | The networks the last scan heard, and its age in seconds. `"fresh":true` starts a scan first, unless one is running, and is answered once it has ended, within 6 s: the device does not wait inside the request, so the first one is answered `busy` (`scanning`, with `wait_s`), and the same request sent again is answered with the scan. While the device holds a Wi-Fi link the scan is the same background scan the upgrade check runs, so the link stays up. `fresh` counts on the first page (`from` 0) only. Each network has `ssid` (empty for a hidden one), `bssid`, `channel`, `rssi`, `auth` (`open`, `wep`, `wpa`, `wpa2`, `wpa3`, `wpa2-wpa3`, `enterprise`) and `profile` (the configured slot it matches, or `null`). Paged up to 16 to an answer (fewer when it would outgrow about 900 bytes, as `debug.list`'s pages do), strongest first, 48 at most. | private; signed only |
 
 `diag.wifi.scan` exists on Wi-Fi builds only, and `hello` lists `diag.wifi.scan` and `stream.debug` in `capabilities` where the build has them.
 

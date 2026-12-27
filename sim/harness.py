@@ -62,24 +62,30 @@ class WifiEnv:
         self.scan_mode = mode
         self._write()
 
-    def set(self, ssid, password="", rssi=-50, up=True):
-        self.aps[ssid] = (password, rssi, up)
+    def set(self, ssid, password="", rssi=-50, up=True, channel=None, bssid=None, auth=None):
+        """channel, bssid ("aa:bb:cc:dd:ee:ff") and auth (an ESP-IDF wifi_auth_mode_t number: 0 open, 1 wep, 2 wpa, 3 wpa2,
+        6 wpa3, 7 wpa2-wpa3, 5 enterprise) are optional: the node uses channel 6, an address made from the SSID, and open
+        or wpa2 by whether there is a password."""
+        self.aps[ssid] = (password, rssi, up, channel, bssid, auth)
         self._write()
 
     def down(self, ssid):
-        pw, rssi, _ = self.aps[ssid]
-        self.set(ssid, pw, rssi, False)
+        pw, rssi, _, ch, bs, au = self.aps[ssid]
+        self.set(ssid, pw, rssi, False, ch, bs, au)
 
     def up(self, ssid):
-        pw, rssi, _ = self.aps[ssid]
-        self.set(ssid, pw, rssi, True)
+        pw, rssi, _, ch, bs, au = self.aps[ssid]
+        self.set(ssid, pw, rssi, True, ch, bs, au)
 
     def _write(self):
         tmp = self.path + ".tmp"
         with open(tmp, "w") as f:
             f.write("#scan\t%s\n" % self.scan_mode)
-            for ssid, (pw, rssi, up) in self.aps.items():
-                f.write("%s\t%s\t%d\t%d\n" % (ssid, pw, rssi, 1 if up else 0))
+            for ssid, (pw, rssi, up, ch, bs, au) in self.aps.items():
+                line = "%s\t%s\t%d\t%d" % (ssid, pw, rssi, 1 if up else 0)
+                if ch is not None or bs is not None or au is not None:
+                    line += "\t%s\t%s\t%s" % ("" if ch is None else ch, bs or "", "" if au is None else au)
+                f.write(line + "\n")
         os.replace(tmp, self.path)
 
 

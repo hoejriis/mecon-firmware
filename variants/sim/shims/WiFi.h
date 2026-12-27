@@ -43,6 +43,9 @@ public:
   void scanDelete();
   std::string SSID(uint8_t i);
   int32_t RSSI(uint8_t i);
+  uint8_t* BSSID(uint8_t i);            // the access point's address, 6 bytes (null past the table)
+  int32_t channel(uint8_t i);
+  int encryptionType(uint8_t i);        // ESP-IDF's wifi_auth_mode_t, as a number
 };
 extern SimWiFi WiFi;
 

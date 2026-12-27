@@ -19,6 +19,7 @@
 #include <helpers/iface/IfaceFrames.h>
 #include <helpers/iface/Streams.h>
 #include <helpers/iface/DebugOps.h>
+#include <helpers/iface/WifiScanOps.h>
 #include <helpers/cli/CliPolicy.h>
 #include <helpers/AuditLog.h>
 #include <helpers/iface/DeployAuth.h>

@@ -19,7 +19,7 @@ typedef struct {
   wifi_scan_type_t scan_type;
   wifi_scan_time_t scan_time;
 } wifi_scan_config_t;
-typedef struct { uint8_t bssid[6]; uint8_t ssid[33]; uint8_t primary; int8_t rssi; } wifi_ap_record_t;
+typedef struct { uint8_t bssid[6]; uint8_t ssid[33]; uint8_t primary; int8_t rssi; int authmode; } wifi_ap_record_t;   // authmode: wifi_auth_mode_t
 typedef struct { uint32_t status; uint8_t number; uint8_t scan_id; } wifi_event_sta_scan_done_t;
 
 #define WIFI_EVENT_SCAN_DONE 1

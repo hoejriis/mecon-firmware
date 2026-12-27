@@ -15,7 +15,7 @@ numbers continue above this member's stored mark. `--test-keys` signs with the p
 deployment_authority_public_v1.json, instance a): test boards only.
 
 **Status.** The debug stream and `debug.list` are in no release yet (the firmware's Issue #127 builds them), and
-`diag.wifi.scan` is not built (Issue #131): a build without them answers `unknown-op`, which the tool prints.
+`diag.wifi.scan` is built with them (Issue #131): a build without them answers `unknown-op`, which the tool prints.
 
 Each event is one line: the device's time (or its uptime), `sub/ev`, `code`, the event's own fields, then `[history]`
 for an entry written before the subscription, `[dropped n]` and `[cut]`. A refusal is printed with the device's reason
@@ -307,8 +307,16 @@ class Debugger:
         frm, n = 0, 0
         while True:
             # a fresh scan is asked for on the first page only: a rescan at page 2 would reorder what page 1 indexed
-            r = self.plain_or_signed("diag.wifi.scan", {"fresh": bool(fresh) and frm == 0, "from": frm},
-                                     sensitive=True, timeout=15)
+            # A fresh scan is answered `busy` with `wait_s` until it has ended (the device does not wait inside the
+            # request): ask again, within the 6 s the contract promises plus the retries' own time.
+            end = time.time() + 20
+            while True:
+                r = self.plain_or_signed("diag.wifi.scan", {"fresh": bool(fresh) and frm == 0, "from": frm},
+                                         sensitive=True, timeout=15)
+                wait = (r.get("result") or {}).get("wait_s") if r.get("status") == "busy" else None
+                if wait is None or time.time() >= end:
+                    break
+                time.sleep(max(0.2, min(float(wait), 2.0)))
             if r.get("status") != "ok":
                 return self.refused(r, "diag.wifi.scan")
             res = r.get("result") or {}

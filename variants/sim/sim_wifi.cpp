@@ -1,5 +1,7 @@
 // Simulated Wi-Fi environment. The access points come from a small text file a test rewrites at run time
-// (--wifi-env): one line per AP, "ssid<TAB>password<TAB>rssi<TAB>up". An empty password is an open network.
+// (--wifi-env): one line per AP, "ssid<TAB>password<TAB>rssi<TAB>up[<TAB>channel<TAB>bssid<TAB>auth]". An empty password is an
+// open network. The last three are optional and may be empty: channel 6, a bssid made from the SSID, and an auth mode of
+// open (no password) or wpa2 (a password); auth is an ESP-IDF wifi_auth_mode_t number.
 // The node-side API is the ESP32 Arduino subset in shims/WiFi.h; the events mimic the ESP32 reasons
 // (201 AP not found, 202 auth failure, 200 beacon timeout, 8 we left). Every transition is logged to stderr
 // with the SSID only: the simulated radio never prints a password.
@@ -17,7 +19,7 @@ const unsigned long SCAN_MS = 300;      // virtual ms a scan takes
 const unsigned long CONNECT_MS = 1500;  // virtual ms from begin() to the outcome: a real join and DHCP took 1.5 to 3 s
                                         // on v4test, longer than the core's join_drop_settle_ms
 
-struct Ap { std::string ssid, pwd; int rssi; bool up; };
+struct Ap { std::string ssid, pwd; int rssi; bool up; int channel; uint8_t bssid[6]; int auth; };
 std::vector<Ap> g_aps;
 long long g_sig_ns = -1, g_sig_size = -1, g_sig_ino = -1;
 unsigned long g_last_check = 0;
@@ -39,7 +41,7 @@ bool g_scan_running = false, g_drv_busy = false, g_hang = false, g_wedge_armed =
 bool g_drv_list = false, g_ard_have = false;
 std::string g_scan_mode = "ok";
 unsigned long g_scan_at = 0;
-std::vector<std::pair<std::string, int>> g_scan;       // what the last scan found
+std::vector<Ap> g_scan;                                // what the last scan found
 esp_event_handler_t g_scan_done_cb = nullptr;
 void* g_scan_done_arg = nullptr;
 
@@ -73,7 +75,27 @@ void reload() {
     char* t3 = strchr(t2, '\t');
     if (!t3) continue;
     *t3++ = 0;
-    aps.push_back({line, t1, atoi(t2), atoi(t3) != 0});
+    // optional: channel, bssid ("aa:bb:cc:dd:ee:ff"), auth
+    char* t4 = strchr(t3, '\t');
+    char* t5 = nullptr;
+    char* t6 = nullptr;
+    if (t4) { *t4++ = 0; t5 = strchr(t4, '\t'); }
+    if (t5) { *t5++ = 0; t6 = strchr(t5, '\t'); }
+    if (t6) *t6++ = 0;
+    Ap ap;
+    ap.ssid = line; ap.pwd = t1; ap.rssi = atoi(t2); ap.up = atoi(t3) != 0;
+    ap.channel = t4 && *t4 ? atoi(t4) : 6;
+    unsigned b[6];
+    if (t5 && sscanf(t5, "%x:%x:%x:%x:%x:%x", &b[0], &b[1], &b[2], &b[3], &b[4], &b[5]) == 6) {
+      for (int k = 0; k < 6; k++) ap.bssid[k] = (uint8_t)b[k];
+    } else {   // a locally administered address from the SSID, so each network has its own
+      uint32_t h = 2166136261u;
+      for (char ch : ap.ssid) h = (h ^ (uint8_t)ch) * 16777619u;
+      ap.bssid[0] = 0x02; ap.bssid[1] = 0x00;
+      for (int k = 0; k < 4; k++) ap.bssid[2 + k] = (uint8_t)(h >> (8 * k));
+    }
+    ap.auth = t6 && *t6 ? atoi(t6) : (ap.pwd.empty() ? 0 : 3);
+    aps.push_back(ap);
   }
   fclose(f);
   g_aps.swap(aps);
@@ -136,8 +158,11 @@ SimIPAddress SimWiFi::localIP() { return SimIPAddress(); }
 // Arduino's view of the last scan: the table its own done handler filled (empty when it never saw the event).
 int16_t SimWiFi::scanComplete() { return g_ard_have ? (int16_t)g_scan.size() : WIFI_SCAN_FAILED; }
 void SimWiFi::scanDelete() { g_ard_have = false; }
-std::string SimWiFi::SSID(uint8_t i) { return g_ard_have && i < g_scan.size() ? g_scan[i].first : ""; }
-int32_t SimWiFi::RSSI(uint8_t i) { return g_ard_have && i < g_scan.size() ? g_scan[i].second : 0; }
+std::string SimWiFi::SSID(uint8_t i) { return g_ard_have && i < g_scan.size() ? g_scan[i].ssid : ""; }
+int32_t SimWiFi::RSSI(uint8_t i) { return g_ard_have && i < g_scan.size() ? g_scan[i].rssi : 0; }
+uint8_t* SimWiFi::BSSID(uint8_t i) { return g_ard_have && i < g_scan.size() ? g_scan[i].bssid : nullptr; }
+int32_t SimWiFi::channel(uint8_t i) { return g_ard_have && i < g_scan.size() ? g_scan[i].channel : 0; }
+int SimWiFi::encryptionType(uint8_t i) { return g_ard_have && i < g_scan.size() ? g_scan[i].auth : 0; }
 
 // The ESP-IDF scan API the controller drives directly (variants/sim/shims/esp_wifi.h).
 esp_err_t esp_wifi_scan_start(const wifi_scan_config_t*, bool) {
@@ -173,8 +198,11 @@ esp_err_t esp_wifi_scan_get_ap_records(uint16_t* n, wifi_ap_record_t* rec) {
   uint16_t k = 0;
   for (; k < *n && k < g_scan.size(); k++) {
     memset(&rec[k], 0, sizeof rec[k]);
-    strncpy((char*)rec[k].ssid, g_scan[k].first.c_str(), sizeof(rec[k].ssid) - 1);
-    rec[k].rssi = (int8_t)g_scan[k].second;
+    strncpy((char*)rec[k].ssid, g_scan[k].ssid.c_str(), sizeof(rec[k].ssid) - 1);
+    memcpy(rec[k].bssid, g_scan[k].bssid, 6);
+    rec[k].primary = (uint8_t)g_scan[k].channel;
+    rec[k].rssi = (int8_t)g_scan[k].rssi;
+    rec[k].authmode = g_scan[k].auth;
   }
   *n = k;
   g_drv_list = false;   // reading frees the driver's list
@@ -192,7 +220,7 @@ void sim_wifi_poll() {
   if (g_scan_running && !g_hang && (unsigned long)(now - g_scan_at) >= SCAN_MS) {
     reload();
     g_scan.clear();
-    for (auto& a : g_aps) if (a.up) g_scan.push_back({a.ssid, a.rssi});
+    for (auto& a : g_aps) if (a.up) g_scan.push_back(a);
     g_scan_running = g_drv_busy = false;
     g_drv_list = true;
     g_ard_have = !g_deaf;
