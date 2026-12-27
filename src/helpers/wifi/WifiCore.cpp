@@ -81,6 +81,7 @@ void WifiCore::begin(uint32_t now) {
   _connect_count = 0;
   _why = WifiWhy::None;
   _last_fail_p = NONE;
+  _auth_fail_p = NONE;
   _scan_known = _last_scan_ok = false;
   _last_scan_heard = 0;
   clearStuck();
@@ -109,6 +110,7 @@ void WifiCore::profileChanged(uint32_t now, uint8_t index, bool credentials) {
   p.fail = WifiFail::None;
   p.raw = 0;
   if (_last_fail_p == index) _last_fail_p = NONE;
+  if (_auth_fail_p == index) _auth_fail_p = NONE;
   p.blind_tried = false;
   p.skip_hold = true;   // the owner just fixed it: no reason to make them wait for the hold-down as well
   if (credentials) { p.vis = false; p.vis_since = 0; }
@@ -206,6 +208,7 @@ void WifiCore::failProfile(uint32_t now, uint8_t i, WifiFail why, uint8_t raw) {
   p.fail = why;
   p.raw = raw;
   _last_fail_p = i;
+  if (why == WifiFail::AuthFailed) _auth_fail_p = i;
   switch (why) {
     case WifiFail::AuthFailed: {
       uint32_t ms = _t.auth_cooldown_ms;
@@ -476,6 +479,11 @@ void WifiCore::onDisconnected(uint32_t now, WifiDrop reason, const char* ssid, u
   // the next profile's join has started, and charging it there cooled down a good profile with a right password
   // (#817: 2 min 20 s in backoff on a V3 with that network in view).
   if (ssid && ssid[0] && _cur != NONE && strcmp(ssid, _profiles->ssid(_cur)) != 0) return;
+  // Two profiles of one network (#144): the previous one's auth failure, reported again early in this join, names this
+  // network too. On a V4 it cooled down the profile with the right passphrase as well, and the board sat in backoff.
+  if (_state == WifiState::Connecting && reason == WifiDrop::AuthFailed && _auth_fail_p != NONE && _auth_fail_p != _cur &&
+      (uint32_t)(now - _state_since) < _t.same_net_late_ms && strcmp(_profiles->ssid(_auth_fail_p), _profiles->ssid(_cur)) == 0)
+    return;
   if (_state == WifiState::Connecting) {
     // Counted by poll() once join_drop_settle_ms has passed with no link. On ESP-IDF 5 a join can be preceded by a
     // drop event from an attempt the driver started itself (reason 203, ASSOC_FAIL) while the link comes up 100 ms
