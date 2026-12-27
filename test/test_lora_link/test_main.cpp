@@ -413,11 +413,34 @@ TEST(LoraLink, AChannelMessageHasTimeForAllItsFramesToArrive) {
   LoraLink m;
   m.setAirtime(slowAir, nullptr);
   std::vector<uint8_t> r0 = frame(4, 0, 8, LORA_CH_REPLY_PAYLOAD);
-  ASSERT_EQ(LoraLink::F_PARTIAL, m.feed(KEY_A, SECRET, NO_PATH, LoraLink::PATH_UNKNOWN, r0.data(), r0.size(), LORA_CH_REPLY_PAYLOAD, 1000));
-  m.expireReplies(1000 + LORA_REASSEMBLY_MS, true);
+  ASSERT_EQ(LoraLink::F_PARTIAL, m.feed(KEY_A, SECRET, NO_PATH, LoraLink::PATH_UNKNOWN, r0.data(), r0.size(), LORA_CH_REPLY_PAYLOAD, 1000, true));
+  m.expireReplies(1000 + LORA_REASSEMBLY_MS);
   EXPECT_EQ(0u, m.counts().incomplete) << "its frames are still on their way";
-  m.expireReplies(1000 + 9 * w, true);
+  m.expireReplies(1000 + 9 * w);
   EXPECT_EQ(1u, m.counts().incomplete);
+}
+
+// The window belongs to the reply, not to the latest request: a point-to-point request sent while a channel reply arrives
+// does not cut that reply to the fixed window, and a point-to-point reply that follows has the fixed window again.
+TEST(LoraLink, AChannelReplyKeepsItsWindowWhenAPointToPointRequestGoesOut) {
+  LoraLink m;
+  m.setAirtime(slowAir, nullptr);
+  const uint32_t w = m.channelWait(LORA_FRAME_GAP_MS);
+  ASSERT_GT(9 * w, LORA_REASSEMBLY_MS);
+  std::vector<uint8_t> r0 = frame(4, 0, 8, LORA_CH_REPLY_PAYLOAD);
+  ASSERT_EQ(LoraLink::F_PARTIAL, m.feed(KEY_A, SECRET, NO_PATH, LoraLink::PATH_UNKNOWN, r0.data(), r0.size(), LORA_CH_REPLY_PAYLOAD, 1000, true));
+  // the next request is point to point: a later frame of the channel reply is fed with channel false
+  std::vector<uint8_t> r1 = frame(4, 1, 8, LORA_CH_REPLY_PAYLOAD);
+  ASSERT_EQ(LoraLink::F_PARTIAL, m.feed(KEY_A, SECRET, NO_PATH, LoraLink::PATH_UNKNOWN, r1.data(), r1.size(), LORA_CH_REPLY_PAYLOAD, 1100, false));
+  m.expireReplies(1000 + LORA_REASSEMBLY_MS);
+  EXPECT_EQ(0u, m.counts().incomplete) << "the channel reply keeps its channel window";
+  m.expireReplies(1000 + 9 * w);
+  EXPECT_EQ(1u, m.counts().incomplete);
+
+  std::vector<uint8_t> q0 = frame(5, 0, 3, LORA_REPLY_PAYLOAD);
+  ASSERT_EQ(LoraLink::F_PARTIAL, m.feed(KEY_A, SECRET, NO_PATH, LoraLink::PATH_UNKNOWN, q0.data(), q0.size(), LORA_REPLY_PAYLOAD, 20000000, false));
+  m.expireReplies(20000000 + LORA_REASSEMBLY_MS);
+  EXPECT_EQ(2u, m.counts().incomplete) << "a point-to-point reply after it has the fixed window";
 }
 
 TEST(LoraLink, ARebootIsCarriedPointToPointAndOnTheChannel) {

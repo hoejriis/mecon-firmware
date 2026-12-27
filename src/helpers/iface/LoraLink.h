@@ -118,6 +118,7 @@ public:
     size_t last_len;
     uint32_t first_ms;
     bool complete;
+    bool rx_channel;      // a manager's end: this reply's frames come on the management channel, a channel wait apart
     // the reply being sent
     uint8_t* tx;
     size_t tx_len, tx_off;
@@ -166,7 +167,7 @@ public:
   // One frame from this peer, without any tag: marker, xid, index, count, bytes. payload is the size every frame but the last
   // must have. A frame of another message from the same peer discards the incomplete one: parts of two messages never combine.
   Feed feed(const uint8_t key[32], const uint8_t secret[32], const uint8_t* path, uint8_t path_len, const uint8_t* f, size_t n,
-            size_t payload, uint32_t now) {
+            size_t payload, uint32_t now, bool channel = false) {
     if (n <= LORA_HDR || f[0] != LORA_MARKER) return F_IGNORED;
     const uint8_t xid = f[1], idx = f[2], cnt = f[3];
     size_t blen = n - LORA_HDR;
@@ -197,6 +198,7 @@ public:
       p->rx = static_cast<uint8_t*>(malloc(p->rx_cap));
       if (!p->rx) { _c.dropped_memory++; return F_NOMEM; }
       p->xid = xid; p->count = cnt; p->have = 0; p->first_ms = now; p->last_len = 0;
+      p->rx_channel = channel;   // fixed by the request this message answers, whatever is sent while it arrives
     }
     const uint8_t bit = (uint8_t)(1u << idx);
     if (p->have & bit) return F_PARTIAL;   // heard twice: a flood or a retry costs nothing
@@ -257,11 +259,12 @@ public:
 
   // The receiving end of replies (a manager's link): a message still missing frames at its deadline is counted, its frames
   // kept as a mask, and freed. Nothing is sent: parts-missing is the answer of the end a request was sent to.
-  // channel: the replies come on the management channel, their frames as far apart as channelWait() makes them.
-  void expireReplies(uint32_t now, bool channel = false) {
+  // A reply fed with channel set (it answers a request sent on the management channel) keeps the longer channel window,
+  // its frames as far apart as channelWait() makes them, even if a point-to-point request goes out while it arrives.
+  void expireReplies(uint32_t now) {
     for (Peer& p : _p) {
       if (!p.used) continue;
-      if (p.rx && !p.complete && (int32_t)(now - p.first_ms) >= (int32_t)reassemblyMs(p, channel)) {
+      if (p.rx && !p.complete && (int32_t)(now - p.first_ms) >= (int32_t)reassemblyMs(p, p.rx_channel)) {
         _c.incomplete++;
         _last_inc = { p.xid, p.count, p.have, true };
         freeRx(p);
@@ -391,7 +394,7 @@ private:
 
   void freeRx(Peer& p) {
     if (p.rx) { wipe(p.rx, p.rx_cap); free(p.rx); }   // a config.apply carries passwords
-    p.rx = nullptr; p.have = 0; p.count = 0; p.complete = false; p.last_len = 0;
+    p.rx = nullptr; p.have = 0; p.count = 0; p.complete = false; p.last_len = 0; p.rx_channel = false;
   }
   void freeTx(Peer& p) {
     if (p.tx) { wipe(p.tx, p.tx_len); free(p.tx); }

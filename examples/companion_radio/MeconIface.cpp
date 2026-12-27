@@ -1994,7 +1994,8 @@ void MeconIface::onRfReply(const uint8_t* key, const uint8_t* frame, size_t n) {
   memcpy(f, frame + 3, n - 3);   // the three bytes before the xid become the header's marker
   f[0] = LORA_MARKER;
   static const uint8_t NO_SECRET[32] = {0};
-  const LoraLink::Feed r = _rf.feed(key, NO_SECRET, nullptr, LoraLink::PATH_UNKNOWN, f, n - 3, _rf_slot >= 0 ? LORA_CH_REPLY_PAYLOAD : LORA_REPLY_PAYLOAD, millis());
+  const LoraLink::Feed r = _rf.feed(key, NO_SECRET, nullptr, LoraLink::PATH_UNKNOWN, f, n - 3, _rf_slot >= 0 ? LORA_CH_REPLY_PAYLOAD : LORA_REPLY_PAYLOAD, millis(),
+                                     _rf_slot >= 0);
   free(f);
   if (r != LoraLink::F_COMPLETE) return;
   LoraLink::Peer* p = _rf.nextComplete();
@@ -2320,7 +2321,7 @@ void MeconIface::loop(uint32_t now) {
   fmcTick(now);
   rfTick(now);
   bulkTick(now);
-  _rf.expireReplies(now, _rf_slot >= 0);   // a reply still missing frames at its deadline is counted and freed (#539)
+  _rf.expireReplies(now);   // a reply still missing frames at its deadline is counted and freed, by its own window
   _standing.tick(now);
   if (!receiving) screenTick(now);
   const bool cable_up = cableLineUp();
