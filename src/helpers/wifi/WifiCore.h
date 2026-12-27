@@ -27,6 +27,9 @@ enum class WifiState : uint8_t { Off, Idle, Scanning, Connecting, Connected, Bac
 enum class WifiFail : uint8_t { None, NotFound, AuthFailed, Disconnects, Timeout, Other };
 // Why the link went away, as far as the platform tells.
 enum class WifiDrop : uint8_t { NotFound, AuthFailed, Timeout, Other };
+// Why the core is in backoff (docs/contract/DEBUG.md, the wifi backoff event): no profile configured; a configured
+// network was heard but is cooling down after a failure; or none of them was heard.
+enum class WifiWhy : uint8_t { None, NoneHeard, Cooling, NoProfile };
 
 struct WifiTiming {
   uint32_t scan_timeout_ms = 20000;       // a scan that never reports back counts as one that found nothing
@@ -98,6 +101,20 @@ public:
   uint32_t connectCount() const { return _connect_count; }   // joins that succeeded since begin()
   uint8_t stackRestarts() const { return _restarts; }        // Restart actions since the last link (#787)
   bool rebootWanted() const { return _reboot_wanted; }      // the stack restarts did not help (#787)
+  // ---- why a board is not joined (docs/WIFI.md, "Why a board is in backoff")
+  WifiWhy backoffWhy() const { return _state == WifiState::Backoff ? _why : WifiWhy::None; }
+  // ms until the next attempt while in backoff, 0 otherwise (or when it is due)
+  uint32_t nextTryMs(uint32_t now) const {
+    return _state == WifiState::Backoff && !reached(now, _backoff_until) ? _backoff_until - now : 0;
+  }
+  // The profile of the most recent failure (any profile), NONE when none is held: what to show while no profile is current.
+  uint8_t lastFailProfile() const { return _last_fail_p; }
+  // The last scan that ended, by finishing or failing: whether one has, its age, whether it ran, how many networks it heard.
+  bool scanKnown() const { return _scan_known; }
+  uint32_t lastScanAgeMs(uint32_t now) const { return _scan_known ? now - _last_scan_at : 0; }
+  bool lastScanOk() const { return _last_scan_ok; }
+  uint16_t lastScanHeard() const { return _last_scan_heard; }
+  static const char* whyName(WifiWhy w);
   static const char* stateName(WifiState s);
   static const char* failName(WifiFail f);
   // The last failure as listed: the name, and for Other with a known raw reason `other(<n>)`. Returns snprintf's count.
@@ -148,6 +165,12 @@ private:
   uint8_t _restarts = 0;            // stack restarts since the last link
   uint32_t _stuck_since = 0;        // the first such timeout since the last link (0: none); after a restart only a link ends it
   bool _reboot_wanted = false;
+  WifiWhy _why = WifiWhy::None;     // of the current backoff
+  uint8_t _last_fail_p = NONE;      // the profile of the most recent failure
+  bool _scan_known = false;         // a scan has ended since begin()
+  bool _last_scan_ok = false;       // ... and it ran (false: it failed or was stopped)
+  uint16_t _last_scan_heard = 0;    // networks it heard
+  uint32_t _last_scan_at = 0;       // when it ended
 
   static bool reached(uint32_t now, uint32_t deadline) { return (int32_t)(now - deadline) >= 0; }
   bool cooling(uint8_t i, uint32_t now);
@@ -160,5 +183,6 @@ private:
   void failProfile(uint32_t now, uint8_t i, WifiFail why, uint8_t raw = 0);
   bool noteJoinTimeout(uint32_t now, bool in_view);   // true: restart the stack now
   void clearStuck() { _join_timeouts = 0; _restarts = 0; _stuck_since = 0; _reboot_wanted = false; }
+  void scanEnded(uint32_t now, bool ok);
   void beginScan(uint32_t now) { _state = WifiState::Scanning; _state_since = now; _scan_pending = true; }
 };

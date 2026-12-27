@@ -71,6 +71,91 @@
             "timeout",
             "other"
           ]
+        },
+        "last_fail_profile": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0,
+          "maximum": 9,
+          "description": "Since v0.4.23. The profile whose failure last_fail is: the current profile, or while none is current the profile of the most recent failure. Null when no failure is held."
+        },
+        "last_raw": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 1,
+          "maximum": 255,
+          "description": "Since v0.4.23. The platform's own reason code of that failure (an ESP-IDF wifi_err_reason_t), null when unknown."
+        },
+        "next_try_s": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0,
+          "description": "Since v0.4.23. In backoff, the seconds until the next scan; null in any other state."
+        },
+        "backoff_why": {
+          "enum": [
+            "none-heard",
+            "cooling",
+            "no-profile",
+            null
+          ],
+          "description": "Since v0.4.23. In backoff: none of the configured networks was heard, one was heard but is cooling down after a failure, or none is configured. Null in any other state."
+        },
+        "last_scan": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "description": "Since v0.4.23. The last scan that ended since the controller started, null before the first. Never names a network.",
+          "required": [
+            "age_s",
+            "ok",
+            "heard",
+            "profiles"
+          ],
+          "properties": {
+            "age_s": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "ok": {
+              "type": "boolean",
+              "description": "false: the scan failed or never reported"
+            },
+            "heard": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "networks heard, configured or not"
+            },
+            "profiles": {
+              "type": "array",
+              "maxItems": 10,
+              "description": "the configured profiles heard, by slot, strongest access point each",
+              "items": {
+                "type": "object",
+                "required": [
+                  "profile",
+                  "rssi_dbm"
+                ],
+                "properties": {
+                  "profile": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9
+                  },
+                  "rssi_dbm": {
+                    "type": "integer"
+                  }
+                }
+              }
+            }
+          }
         }
       }
     },

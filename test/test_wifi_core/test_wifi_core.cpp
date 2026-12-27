@@ -465,6 +465,103 @@ TEST(WifiCore, ConnectsAsSoonAsANetworkAppearsAfterBackingOff) {
   EXPECT_EQ(WifiState::Connected, r.state());
 }
 
+// ---- why a board is in backoff (Issue #52)
+
+static void runToBackoff(Rig& r, uint32_t limit = 60000) {
+  for (uint32_t e = r.now + limit; r.state() != WifiState::Backoff && (int32_t)(r.now - e) < 0;) r.tick();
+}
+
+TEST(WifiBackoffWhy, AWrongPasswordReadsCoolingWithTheAuthFailureOfThatProfile) {
+  Rig r;
+  r.profile(0, "other", 10); r.profile(1, "home", 90, "wrong-pw-fake");
+  r.ap("home", "right-pw-fake", -61);
+  r.start(); runToBackoff(r);
+  ASSERT_EQ(WifiState::Backoff, r.state());
+  EXPECT_EQ(WifiWhy::Cooling, r.core.backoffWhy());
+  EXPECT_EQ(1, r.core.lastFailProfile());
+  EXPECT_EQ(WifiFail::AuthFailed, r.core.lastFail(r.core.lastFailProfile()));
+  EXPECT_TRUE(r.core.scanKnown());
+  EXPECT_TRUE(r.core.lastScanOk());
+  EXPECT_EQ(1u, r.core.lastScanHeard());
+  EXPECT_TRUE(r.core.visible(1));
+  EXPECT_FALSE(r.core.visible(0));
+  EXPECT_EQ(-61, r.core.rssiOf(1));
+}
+
+TEST(WifiBackoffWhy, AnAccessPointThatIsOffReadsNoneHeardWithAnEmptyScan) {
+  Rig r;
+  r.profile(0, "home", 50);
+  r.ap("home"); r.apDown("home");
+  r.ap("neighbour");
+  r.start(); runToBackoff(r);
+  ASSERT_EQ(WifiState::Backoff, r.state());
+  EXPECT_EQ(WifiWhy::NoneHeard, r.core.backoffWhy());
+  EXPECT_TRUE(r.core.lastScanOk());
+  EXPECT_EQ(1u, r.core.lastScanHeard());   // the neighbour's network is counted, never named
+  EXPECT_FALSE(r.core.visible(0));
+  EXPECT_EQ(WifiCore::NONE, r.core.lastFailProfile());   // nothing was tried
+}
+
+TEST(WifiBackoffWhy, TheNextAttemptCountsDownToTheScan) {
+  Rig r;
+  r.profile(0, "nowhere", 50);
+  r.start(); runToBackoff(r);
+  ASSERT_EQ(WifiState::Backoff, r.state());
+  uint32_t first = r.core.nextTryMs(r.now);
+  uint32_t age = r.core.lastScanAgeMs(r.now);
+  EXPECT_GT(first, 0u);
+  EXPECT_LE(first, r.t.backoff_min_ms);
+  r.run(1000);
+  EXPECT_EQ(first - 1000, r.core.nextTryMs(r.now));
+  EXPECT_EQ(age + 1000, r.core.lastScanAgeMs(r.now));
+}
+
+TEST(WifiBackoffWhy, OutsideBackoffThereIsNoWhyAndNoNextAttempt) {
+  Rig r;
+  r.profile(0, "home", 50); r.ap("home");
+  r.start(); r.run(5000);
+  ASSERT_EQ(WifiState::Connected, r.state());
+  EXPECT_EQ(WifiWhy::None, r.core.backoffWhy());
+  EXPECT_EQ(0u, r.core.nextTryMs(r.now));
+}
+
+TEST(WifiBackoffWhy, AFailedScanIsRecordedAsFailedWithNothingHeard) {
+  Rig r;
+  r.profile(0, "home", 50, "wrong-pw-fake"); r.ap("home", "right-pw-fake");
+  r.scan_fails = true;
+  r.start(); runToBackoff(r);
+  ASSERT_EQ(WifiState::Backoff, r.state());
+  EXPECT_TRUE(r.core.scanKnown());
+  EXPECT_FALSE(r.core.lastScanOk());
+  EXPECT_EQ(0u, r.core.lastScanHeard());
+}
+
+TEST(WifiBackoffWhy, NoScanHasEndedBeforeTheFirst) {
+  Rig r;
+  r.profile(0, "home", 50);
+  r.start();
+  EXPECT_FALSE(r.core.scanKnown());
+  EXPECT_EQ(0u, r.core.lastScanAgeMs(r.now + 5000));
+}
+
+TEST(WifiBackoffWhy, EditingTheFailedProfileForgetsItsFailure) {
+  Rig r;
+  r.profile(0, "home", 90, "wrong-pw-fake"); r.ap("home", "right-pw-fake");
+  r.start(); runToBackoff(r);
+  ASSERT_EQ(0, r.core.lastFailProfile());
+  r.core.profileChanged(r.now, 0, true);
+  EXPECT_EQ(WifiCore::NONE, r.core.lastFailProfile());
+}
+
+TEST(WifiBackoffWhy, TheLatestFailureIsTheOneShown) {
+  Rig r;
+  r.profile(0, "a", 90, "wrong-pw-fake"); r.profile(1, "b", 50, "wrong-pw-fake");
+  r.ap("a", "right-pw-fake"); r.ap("b", "right-pw-fake");
+  r.start(); runToBackoff(r);
+  ASSERT_EQ(WifiState::Backoff, r.state());
+  EXPECT_EQ(1, r.core.lastFailProfile());   // a failed first, then b
+}
+
 TEST(WifiCore, TheBackoffRestartsSmallAfterASuccessfulJoin) {
   Rig r;
   r.profile(0, "net", 50);

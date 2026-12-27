@@ -188,6 +188,32 @@ def test_keeps_trying_with_backoff_and_joins_when_the_network_appears(nodes, env
     assert wait_event(n, "up", "late", timeout=30)
 
 
+def test_backoff_says_why_a_wrong_password_and_what_the_scan_heard(nodes, env):
+    """Issue #52: in backoff the status line gives the next attempt, why, the failure, its profile and the scan."""
+    e = env()
+    e.set("home", "the-right-pw-fake", rssi=-61)
+    e.set("neighbour-net", rssi=-40)
+    n, c = usb_node(nodes, "why", e)
+    configure(c, [("elsewhere", "", 10), ("home", "the-wrong-pw-fake", 90)])
+    c = reboot(n, c)
+    assert wait_event(n, "fail", "home")
+    s = wait_status(c, "backoff")
+    assert "why=cooling" in s and "last=auth" in s and "profile=1" in s, s
+    assert "heard=1:-61" in s and "next=" in s and " scan=" in s and "scan=none" not in s, s
+    assert "neighbour" not in s and "pw" not in s, s   # another network's name and the password never show
+
+
+def test_backoff_with_the_access_point_off_reads_none_heard(nodes, env):
+    e = env()
+    e.set("home"); e.down("home")
+    n, c = usb_node(nodes, "off", e)
+    configure(c, [("home", "", 50)])
+    c = reboot(n, c)
+    s = wait_status(c, "backoff")
+    assert "why=none-heard" in s and "last=none" in s and "heard=none" in s, s
+    assert "profile=" not in s, s
+
+
 # ------------------------------------------------------------------ live edits
 
 def test_editing_the_profile_in_use_applies_without_a_reboot(nodes, env):

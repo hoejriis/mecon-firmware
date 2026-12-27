@@ -25,6 +25,33 @@ inline void writeNetConnectivity(JsonWriter& w) {
   w.key("ip"); if (joined && ws.ip[0]) w.str(ws.ip); else w.null();
   w.key("up_s"); w.unum(ws.up_s);
   w.key("last_fail"); w.str(WifiCore::failName(ws.last_fail));
+  // Why a board is not joined (TELEMETRY.md, connectivity): whose failure, its raw code, the backoff and the last scan.
+  w.key("last_fail_profile"); if (ws.last_fail_profile != WifiCore::NONE) w.unum(ws.last_fail_profile); else w.null();
+  w.key("last_raw"); if (ws.last_raw) w.unum(ws.last_raw); else w.null();
+  const bool backoff = ws.state == WifiState::Backoff;
+  w.key("next_try_s"); if (backoff) w.unum((ws.next_try_ms + 999) / 1000); else w.null();
+  w.key("backoff_why"); if (backoff) w.str(WifiCore::whyName(ws.why)); else w.null();
+  w.key("last_scan");
+  if (!ws.scan_known) {
+    w.null();
+  } else {
+    w.beginObject();
+    w.key("age_s"); w.unum(ws.scan_age_s);
+    w.key("ok"); w.boolean(ws.scan_ok);
+    w.key("heard"); w.unum(ws.scan_heard);
+    w.key("profiles"); w.beginArray();   // the configured profiles it heard: slot and signal, never a network's name
+    const WifiCore* core = wifiController().core();
+    const WifiProfiles* pr = wifiController().profiles();
+    for (uint8_t i = 0; pr && i < WifiProfiles::COUNT; i++) {
+      if (!pr->configured(i) || !core->visible(i)) continue;
+      w.beginObject();
+      w.key("profile"); w.unum(i);
+      w.key("rssi_dbm"); w.num(core->rssiOf(i));
+      w.endObject();
+    }
+    w.endArray();
+    w.endObject();
+  }
   w.endObject();
 #ifdef ENABLE_MQTT
   MqttController::Snapshot ms;

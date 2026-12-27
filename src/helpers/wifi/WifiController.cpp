@@ -317,7 +317,19 @@ void WifiController::snapshot(Snapshot* out) {
     formatIp(out->ip, sizeof(out->ip));
     out->up_s = _core.connectedMs(millis()) / 1000;
   }
-  out->last_fail = _core.lastFail(out->profile != WifiCore::NONE ? out->profile : 0);
+  const uint8_t f = out->profile != WifiCore::NONE ? out->profile : _core.lastFailProfile();
+  if (f != WifiCore::NONE) {
+    out->last_fail = _core.lastFail(f);
+    out->last_raw = _core.lastRaw(f);
+    if (out->last_fail != WifiFail::None) out->last_fail_profile = f;
+  }
+  const uint32_t now = millis();
+  out->why = _core.backoffWhy();
+  out->next_try_ms = _core.nextTryMs(now);
+  out->scan_known = _core.scanKnown();
+  out->scan_ok = _core.lastScanOk();
+  out->scan_age_s = _core.lastScanAgeMs(now) / 1000;
+  out->scan_heard = _core.lastScanHeard();
 }
 
 void WifiController::formatStatus(char* out, size_t cap) {
@@ -332,6 +344,28 @@ void WifiController::formatStatus(char* out, size_t cap) {
              (int)WiFi.RSSI(), ip, (unsigned long)(_core.connectedMs(now) / 1000));
   } else if (st == WifiState::Connecting && cur != WifiCore::NONE) {
     snprintf(out, cap, "> connecting profile=%u ssid=%s", (unsigned)cur, _profiles->ssid(cur));
+  } else if (st == WifiState::Backoff) {
+    // > backoff next=<s>s why=<why> last=<fail>[ profile=<n>] scan=<age>s|failed|none heard=<slot>:<rssi>,...|none
+    Snapshot s;
+    snapshot(&s);
+    char last[16];
+    WifiCore::lastText(s.last_fail, s.last_raw, last, sizeof(last));
+    int n = snprintf(out, cap, "> backoff next=%lus why=%s last=%s", (unsigned long)((s.next_try_ms + 999) / 1000),
+                     WifiCore::whyName(s.why), last);
+    if (n > 0 && (size_t)n < cap && s.last_fail_profile != WifiCore::NONE)
+      n += snprintf(out + n, cap - n, " profile=%u", (unsigned)s.last_fail_profile);
+    if (n > 0 && (size_t)n < cap) {
+      if (!s.scan_known) n += snprintf(out + n, cap - n, " scan=none");
+      else if (!s.scan_ok) n += snprintf(out + n, cap - n, " scan=failed");
+      else n += snprintf(out + n, cap - n, " scan=%lus", (unsigned long)s.scan_age_s);
+    }
+    bool any = false;
+    for (uint8_t i = 0; i < WifiProfiles::COUNT && n > 0 && (size_t)n < cap; i++) {
+      if (!_profiles->configured(i) || !_core.visible(i)) continue;
+      n += snprintf(out + n, cap - n, "%s%u:%d", any ? "," : " heard=", (unsigned)i, (int)_core.rssiOf(i));
+      any = true;
+    }
+    if (!any && n > 0 && (size_t)n < cap) snprintf(out + n, cap - n, " heard=none");
   } else {
     snprintf(out, cap, "> %s", WifiCore::stateName(st));
   }
