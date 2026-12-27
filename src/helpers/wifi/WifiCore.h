@@ -35,6 +35,9 @@ struct WifiTiming {
   uint32_t scan_timeout_ms = 20000;       // a scan that never reports back counts as one that found nothing
   uint32_t connect_timeout_ms = 20000;    // join + DHCP
   uint32_t join_drop_settle_ms = 1000;    // a drop reported while joining counts only if no link follows within this
+  // An auth failure naming the network being joined, this soon after the join began, is the driver's late report of the
+  // previous attempt when that was another profile of the same network that failed auth (#144), not this join's.
+  uint32_t same_net_late_ms = 3000;
   uint32_t rescan_ms = 60000;             // between upgrade scans while on a lower-priority profile
   uint32_t hold_down_ms = 120000;         // a better profile must be seen this long before switching up
   uint32_t backoff_min_ms = 5000;         // nothing reachable: wait this long, doubling ...
@@ -183,6 +186,7 @@ private:
   bool _reboot_wanted = false;
   WifiWhy _why = WifiWhy::None;     // of the current backoff
   uint8_t _last_fail_p = NONE;      // the profile of the most recent failure
+  uint8_t _auth_fail_p = NONE;      // the profile of the most recent auth failure (#144)
   bool _scan_known = false;         // a scan has ended since begin()
   bool _last_scan_ok = false;       // ... and it ran (false: it failed or was stopped)
   uint16_t _last_scan_heard = 0;    // networks it heard
