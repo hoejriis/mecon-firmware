@@ -276,6 +276,7 @@ private:
   void persist() { if (_host.jobs) _host.jobs->persist(); }
   Iface::Job* openUpdateJob() const;
   void endTransfer(bool erase);
+  void stepEvent(const char* step, bool ok, bool has_code, int32_t code);   // the debug ring (DEBUG.md section 5)
   void failJob(const char* error, const char* extra = nullptr);
   void activate();
   void stagedEnd();

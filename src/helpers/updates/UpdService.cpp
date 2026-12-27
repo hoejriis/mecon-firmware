@@ -7,6 +7,7 @@
 #include "UpdFloor.h"
 #include "UpdRecord.h"
 #include "UpdSlot.h"
+#include "helpers/DebugRing.h"
 #include "helpers/CryptoRNG.h"
 #ifdef BATTERY_SLEEP_BOARD
 #include "helpers/BatteryLevel.h"
@@ -194,7 +195,21 @@ void UpdateService::endTransfer(bool erase) {
   _size = _received = _readback_at = 0;
 }
 
+// One step of the open job for the debug ring (DEBUG.md section 5): its name, whether it held, and the platform's raw code
+// where there is one (the HTTP status of a refused download). Names and numbers only: never the URL or a token.
+void UpdateService::stepEvent(const char* step, bool ok, bool has_code, int32_t code) {
+  if (!_job[0]) return;
+  Debug::Rec r(Debug::E_UPDATE_STEP);
+  if (has_code) r.code(code);
+  r.boolean("ok", ok).str("step", step).str("job", _job);
+}
+
 void UpdateService::failJob(const char* error, const char* extra) {
+#ifdef UPD_DOWNLOAD
+  stepEvent(error, false, strcmp(error, "download-status") == 0, (int32_t)_dl_status);
+#else
+  stepEvent(error, false, false, 0);
+#endif
   JobTable* t = table();
   Job* j = nullptr;
   if (t && _job[0] && t->find(_job, &j) == JobTable::FOUND && !jobTerminal(j->state)) {
@@ -623,6 +638,7 @@ Status UpdateService::opOffer(OpContext& c, uint32_t now_ms) {
   _last_chunk_ms = now_ms;
   _offered_once = true;
   _last_offer_ms = now_ms;
+  stepEvent("accepted", true, false, 0);
 #ifdef UPD_LORA
   if (by_lora) {
     _xsize = m->transfer_size;   // the bytes that travel: the image's own size unless the manifest names deflate
@@ -1044,6 +1060,7 @@ void UpdateService::activate() {
   if (!t || t->find(_job, &j) != JobTable::FOUND || jobTerminal(j->state)) { endTransfer(true); return; }
   static const char VERIFIED[] = "{\"step\":\"verified\"}";
   t->setResult(j, VERIFIED, sizeof(VERIFIED) - 1);
+  stepEvent("verified", true, false, 0);
   if (_host.jobs) _host.jobs->announce(*j);
 
   Record r;
@@ -1064,6 +1081,7 @@ void UpdateService::activate() {
   persist();
   if (!slotActivate()) {
     recordClear();
+    stepEvent("activate-failed", false, false, 0);
     finish(*j, JOB_FAILED, "\"error\":\"activate-failed\"");
     endTransfer(true);
     persist();
@@ -1085,6 +1103,7 @@ void UpdateService::stagedEnd() {
   char m[64 + sizeof(_version) + sizeof(sha)];   // the members are 139 bytes at most (a 24-character version)
   const int n = snprintf(m, sizeof(m), "\"step\":\"staged\",\"staged\":{\"version\":\"%s\",\"sha256\":\"%s\"}", _version, sha);
   if (n < 0 || (size_t)n >= sizeof(m)) { failJob("result"); return; }   // never a cut result: it would not parse
+  stepEvent("staged", true, false, 0);
   finish(*j, JOB_APPLIED, m);
   endTransfer(false);
   persist();
@@ -1261,6 +1280,7 @@ void UpdateService::downloadStep(uint32_t now_ms) {
       return;
     }
     _dl_connected = true;
+    stepEvent("connected", true, false, 0);
     JobTable* t = table();
     Job* j = nullptr;
     if (t && t->find(_job, &j) == JobTable::FOUND && j->state == JOB_ACCEPTED) {

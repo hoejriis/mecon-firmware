@@ -4,6 +4,7 @@
 #include "../MemStats.h"
 #include "../HeapWatch.h"
 #include "../PassBlame.h"
+#include "../DebugRing.h"
 #include "../CryptoRNG.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -200,6 +201,14 @@ void MqttController::attempt(const MqttAction& a) {
     strlcpy_(j.user, q.user, sizeof(j.user));
     if (q.pwd[0]) strlcpy_(j.pwd, q.pwd, sizeof(j.pwd));
   }
+  j.start_ms = now;
+  {   // the host as a name or an address, never a path or a query; no user, password or client id is ever passed on
+    char addr[16];
+    snprintf(addr, sizeof(addr), "%u.%u.%u.%u", (unsigned)(j.addr >> 24), (unsigned)((j.addr >> 16) & 255),
+             (unsigned)((j.addr >> 8) & 255), (unsigned)(j.addr & 255));
+    Debug::Rec(Debug::E_MQTT_CONNECT).unum("profile", a.profile).unum("port", j.port).boolean("tls", j.tls)
+        .str("host", j.resolve ? j.host : (q.kind == MqttProfile::Static ? q.host : addr));
+  }
   _job_cancel = false;
   _job_profile = a.profile;
   _job_active = true;
@@ -221,7 +230,14 @@ void MqttController::connectEntry(void* self) { static_cast<MqttController*>(sel
 // PubSubClient are handed to the main loop. It uses only the request copy in `_job`, the network and PubSubClient.
 void MqttController::runConnect() {
   ConnectJob& j = _job;
-  if (j.resolve && !_net->resolve(j.host, j.addr)) { j.result = ConnectJob::Dns; return; }
+  if (j.resolve) {
+    j.dns_ran = true;
+    const uint32_t t = millis();
+    j.dns_ok = _net->resolve(j.host, j.addr);
+    j.dns_ms = millis() - t;
+    j.net = _net->diag();
+    if (!j.dns_ok) { j.end_ms = millis(); j.result = ConnectJob::Dns; return; }
+  }
   if (_job_cancel) { j.result = ConnectJob::Cancelled; return; }
   MqttOpenArgs oa;
   oa.tls = j.tls;
@@ -232,8 +248,11 @@ void MqttController::runConnect() {
   oa.name = j.name[0] ? j.name : nullptr;
   oa.dates_unknown = j.dates_unknown;
   oa.timeout_ms = OPEN_TIMEOUT_MS;
+  j.open_ran = true;
   const MqttOpen r = _net->open(oa);
+  { const MqttNetDiag d = _net->diag(); j.net.tls_code_set = d.tls_code_set; j.net.tls_code = d.tls_code; j.net.verify = d.verify; }
   if (r != MqttOpen::Ok) {
+    j.end_ms = millis();
     _net->close();
     j.result = r == MqttOpen::Pin ? ConnectJob::Pin : (r == MqttOpen::Tls ? ConnectJob::Tls : ConnectJob::Tcp);
     return;
@@ -254,13 +273,18 @@ void MqttController::runConnect() {
   }
   const char* user = j.user[0] ? j.user : nullptr;
   const char* pwd = (user && j.pwd[0]) ? j.pwd : nullptr;
+  j.connect_ran = true;
   if (!_psc.connect(_client_id, user, pwd, _topic, 1, true, "{\"online\":false}")) {
     const int st = _psc.state();
+    j.connect_state = (int8_t)st;
+    j.end_ms = millis();
     _net->close();
     j.result = (st == MQTT_CONNECT_BAD_CREDENTIALS || st == MQTT_CONNECT_UNAUTHORIZED) ? ConnectJob::Auth
                : (st == MQTT_CONNECTION_TIMEOUT ? ConnectJob::Timeout : ConnectJob::Tcp);
     return;
   }
+  j.connect_state = 0;
+  j.end_ms = millis();
   j.result = ConnectJob::Ok;
 }
 
@@ -279,6 +303,7 @@ void MqttController::takeResult() {
   ConnectJob& j = _job;
   free(j.ca);   // the CA copy is the job's: nothing holds it once the job is over
   j.ca = nullptr;
+  recordAttempt(j);
   const bool wanted = !_job_cancel && _core.state() == MqttState::Connecting;
   if (j.result == ConnectJob::Ok) {
     _open = true;
@@ -320,6 +345,29 @@ void MqttController::takeResult() {
     _status_due = true;
   } else {
     publishStatus();
+  }
+}
+
+// The finished job's steps for the debug ring (DEBUG.md section 5), in the order they ran. Only names, numbers and codes.
+void MqttController::recordAttempt(const ConnectJob& j) {
+  if (j.result == ConnectJob::Cancelled && !j.dns_ran && !j.open_ran) return;
+  const uint8_t prof = _job_profile;
+  if (j.dns_ran) {
+    Debug::Rec r(Debug::E_DNS_RESULT);
+    if (j.net.dns_code_set) r.code(j.net.dns_code);
+    r.boolean("ok", j.dns_ok).unum("ms", j.dns_ms).str("host", j.host);
+  }
+  if (j.tls && j.open_ran) {
+    Debug::Rec r(Debug::E_TLS_RESULT);
+    const bool ok = j.result != ConnectJob::Tls && j.result != ConnectJob::Pin;
+    if (j.net.tls_code_set) r.code(j.net.tls_code);
+    static const char* const V[] = {nullptr, "verified", "anchor-mismatch", "expired", "no-anchor"};
+    r.unum("profile", prof).boolean("ok", ok).str("verify", V[(unsigned)j.net.verify < 5 ? (unsigned)j.net.verify : 0]);
+  }
+  if (j.result != ConnectJob::Cancelled) {   // the attempt's outcome: the CONNACK return code when the broker answered
+    Debug::Rec r(Debug::E_MQTT_SESSION);
+    if (j.connect_ran) r.code(j.connect_state);   // 1 to 5: the broker's CONNACK; 0: accepted; negative: PubSubClient's own state, no CONNACK
+    r.unum("profile", prof).boolean("ok", j.result == ConnectJob::Ok).unum("ms", j.end_ms - j.start_ms);
   }
 }
 
@@ -442,6 +490,7 @@ void MqttController::loop() {
 
   if (_core.state() == MqttState::Connected) {
     if (!_psc.loop()) {
+      Debug::Rec(Debug::E_MQTT_DROP).code(_psc.state()).unum("profile", _core.current()).str("name", MqttCore::failName(MqttFail::Dropped));
       dropTransport();
       _core.onSessionLost(now, MqttFail::Dropped);
     } else if (_status_due ? (int32_t)(now - _cli_open_at) >= 0 : (int32_t)(now - _next_status) >= 0) {
@@ -456,6 +505,10 @@ void MqttController::loop() {
     if (n >= 0) {
       for (int k = 0; k < n; k++) _core.browseObserve(found[k].addr, found[k].port, found[k].secure, found[k].site);
       _core.browseDone(now);
+      {
+        const MqttCore::BrowseCounts& b = _core.lastBrowse();
+        Debug::Rec(Debug::E_MDNS_BROWSE).unum("found", b.found).unum("cand", b.cand).unum("site", b.site).unum("addr", b.addr).unum("plain", b.plain);
+      }
       _net->browseRaw(_browse_raw, _browse_noaddr);   // the same browse as the core's counts
     }
   }

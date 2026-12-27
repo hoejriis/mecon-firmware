@@ -1,6 +1,6 @@
 # Debugging a device over its link
 
-> **Status: version 1 (2026-12-25), partly built, on `main` and in no release yet.** Built: the ring, the `debug` stream, `debug.list`, the rules of section 1 and the `boot` and `wifi` events of section 5. Not built: `diag.wifi.scan`, and the `dns`, `mqtt`, `tls`, `mdns` and `update` events. Each part loses its mark when a release carries it.
+> **Status: version 1 (2026-12-25), partly built, on `main` and in no release yet.** Built: the ring, the `debug` stream, `debug.list`, the rules of section 1 and every event of section 5. Not built: `diag.wifi.scan`. The platform codes of the `dns`, `tls` and `mqtt` events have run in the simulator only, not on a board. Each part loses its mark when a release carries it.
 
 A device that cannot join its Wi-Fi, reach its broker or finish an update often says no more than `backoff`, `last=other` or nothing at all. This page defines what a device reports, so that whoever holds a key to it can tell why: the Reader, an agent or a manager. It is reported over the USB cable or any other link the device answers on.
 
@@ -69,13 +69,15 @@ A device that cannot join its Wi-Fi, reach its broker or finish an update often 
 | `wifi` | `joined` | `profile`, `rssi`, `ip`, `ms` (from `join`) |
 | `wifi` | `drop` | `profile` (`null` when no join was under way), `code` (the ESP-IDF disconnect reason), `name` (`not-found`, `auth`, `timeout`, `other`, or `left` for the device's own leave) |
 | `wifi` | `backoff` | `ms` (until the next attempt), `why` (`none-heard`, `cooling`, `no-profile`) |
-| `dns` | `result` | `host`, `ok`, `code`, `ms` *(not built)* |
-| `mqtt` | `connect` | `profile`, `host`, `port`, `tls` *(not built)* |
-| `tls` | `result` | `profile`, `ok`, `code` (the mbedTLS error code), `verify` (`verified`, `anchor-mismatch`, `expired`, `no-anchor`) *(not built)* |
-| `mqtt` | `session` | `profile`, `ok`, `code` (the MQTT connect return code), `ms` *(not built)* |
-| `mqtt` | `drop` | `profile`, `code`, `name` *(not built)* |
-| `mdns` | `browse` | `found`, `cand`, `site`, `addr`, `plain` (the counts of `mqtt.status`) *(not built)* |
-| `update` | `step` | `job`, `step`, `ok`, `code` *(not built)* |
+| `dns` | `result` | `host`, `ok`, `code` (the resolver's answer when the lookup failed), `ms` |
+| `mqtt` | `connect` | `profile`, `host`, `port`, `tls` (an attempt starts; `host` is the profile's name or address, never a path or a query) |
+| `tls` | `result` | `profile`, `ok`, `code` (the mbedTLS error code), `verify` (`verified`, `anchor-mismatch`, `expired`, `no-anchor`; `null` when the handshake failed before any check) |
+| `mqtt` | `session` | `profile`, `ok`, `code` (the MQTT connect return code: 0 accepted, 1 to 5 the broker's refusal; a negative number is the client library's own state when no answer came; `null` when the attempt ended before the MQTT CONNECT), `ms` (from `connect`) |
+| `mqtt` | `drop` | `profile`, `code` (the client library's state when the session was found dead), `name` (`dropped`) |
+| `mdns` | `browse` | `found`, `cand`, `site`, `addr`, `plain` (the counts of `mqtt.status`) |
+| `update` | `step` | `job`, `step` (`accepted`, `connected`, `verified`, `staged`; on a failure the job's error, such as `digest-mismatch`), `ok`, `code` (the HTTP status of a refused download; else `null`) |
+
+The connect worker never writes the ring: the controller writes the `dns`, `tls` and `mqtt session` entries when it takes the attempt's result, in the order the steps ran. No entry holds a broker user name, password or client id, or a URL's path or query; a field longer than its room is left out and the entry says `cut`.
 
 On the stream, each entry's object also carries `dropped`, and `history` when it was written before the subscription; `cut` marks an entry a member was left out of. More events are added as their subsystems need them. An event that a build cannot produce never appears, and a field the platform cannot give is `null`, not absent.
 

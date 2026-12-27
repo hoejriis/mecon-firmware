@@ -133,6 +133,7 @@ class SimClient : public Client {
   }
 
 public:
+  MqttNetDiag diag;   // what the debug ring reports of the last open (no OpenSSL code is an mbedTLS code: the code stays unset)
   ~SimClient() { stop(); }
 
   MqttOpen open(const MqttOpenArgs& a) {
@@ -141,6 +142,7 @@ public:
     const uint16_t port = a.port;
     const char* anchor = a.anchor_hex;
     stop();
+    diag = MqttNetDiag();
     _eof = false;
     _first_write = true;
     fprintf(stderr, "SIMMQTT open addr=%s:%u tls=%d\n", addrStr(addr).c_str(), (unsigned)port, tls ? 1 : 0);
@@ -199,7 +201,9 @@ public:
       int e = SSL_get_error(_ssl, r);
       if (e != SSL_ERROR_WANT_READ && e != SSL_ERROR_WANT_WRITE) {
         // With a CA anchor, a handshake that failed on the certificate is the anchor refusing the broker
-        const bool refused = a.ca_b64 && SSL_get_verify_result(_ssl) != X509_V_OK;
+        const long vr = SSL_get_verify_result(_ssl);
+        const bool refused = a.ca_b64 && vr != X509_V_OK;
+        if (refused) diag.verify = vr == X509_V_ERR_CERT_HAS_EXPIRED ? MqttVerify::Expired : MqttVerify::AnchorMismatch;
         stop();
         return refused ? fail("pin", MqttOpen::Pin) : fail("tls", MqttOpen::Tls);
       }
@@ -219,8 +223,9 @@ public:
         for (unsigned i = 0; i < mdl; i++) sprintf(hex + 2 * i, "%02x", md[i]);
       }
       if (cert) X509_free(cert);
-      if (strcasecmp(hex, anchor) != 0) { stop(); return fail("pin", MqttOpen::Pin); }
+      if (strcasecmp(hex, anchor) != 0) { diag.verify = MqttVerify::AnchorMismatch; stop(); return fail("pin", MqttOpen::Pin); }
     }
+    diag.verify = (a.ca_b64 || anchor) ? MqttVerify::Verified : MqttVerify::NoAnchor;
     pausePoint("tls");
     fprintf(stderr, "SIMMQTT up tls pinned=%d ca=%d name=%s\n", anchor ? 1 : 0, a.ca_b64 ? 1 : 0, a.name ? a.name : "-");
     fflush(stderr);
@@ -423,6 +428,7 @@ public:
   }
 
   MqttOpen open(const MqttOpenArgs& a) override { return _c.open(a); }
+  MqttNetDiag diag() const override { return _c.diag; }   // the resolver sets no code here either
   Client& client() override { return _c; }
   void close() override { _c.stop(); }
 };

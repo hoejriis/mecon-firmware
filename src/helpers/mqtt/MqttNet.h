@@ -32,6 +32,19 @@ struct MqttOpenArgs {
 
 enum class MqttOpen : uint8_t { Ok, Tcp, Tls, Pin };
 
+// What the platform can say about the last resolve() and open() beyond their result, for the debug ring (docs/contract/
+// DEBUG.md section 5). Written by the connect worker, read by the main loop once asyncIdle() is true. A code the
+// platform cannot give stays unset and the event says null. `verify` is how the broker was authenticated by the profile's
+// anchor: None when no certificate check was reached (the handshake failed first, or the link is not TLS).
+enum class MqttVerify : uint8_t { None, Verified, AnchorMismatch, Expired, NoAnchor };
+struct MqttNetDiag {
+  bool dns_code_set = false;
+  int32_t dns_code = 0;      // the platform's resolver answer, when the lookup failed
+  bool tls_code_set = false;
+  int32_t tls_code = 0;      // the mbedTLS error code of the last TLS open
+  MqttVerify verify = MqttVerify::None;
+};
+
 class MqttNet {
 public:
   virtual ~MqttNet() { }
@@ -50,6 +63,7 @@ public:
   // Open the transport to args.addr:args.port, blocking for at most about args.timeout_ms. With `tls`, the broker is
   // authenticated by the anchor as described at MqttOpenArgs; Pin is the answer when the certificate does not satisfy it.
   virtual MqttOpen open(const MqttOpenArgs& args) = 0;
+  virtual MqttNetDiag diag() const { return MqttNetDiag(); }   // of the last resolve() and open(), after the job
   virtual Client& client() = 0;   // the open connection, for PubSubClient
   virtual void close() = 0;
 

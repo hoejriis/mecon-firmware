@@ -27,6 +27,13 @@ enum Ev : uint8_t {
   E_WIFI_JOINED,
   E_WIFI_DROP,
   E_WIFI_BACKOFF,
+  E_DNS_RESULT,
+  E_MQTT_CONNECT,
+  E_TLS_RESULT,
+  E_MQTT_SESSION,
+  E_MQTT_DROP,
+  E_MDNS_BROWSE,
+  E_UPDATE_STEP,
   E_COUNT
 };
 struct EvDef {
@@ -42,6 +49,13 @@ inline const EvDef& evDef(uint8_t e) {
     {"wifi", "joined", false},
     {"wifi", "drop", true},
     {"wifi", "backoff", false},
+    {"dns", "result", true},
+    {"mqtt", "connect", false},
+    {"tls", "result", true},
+    {"mqtt", "session", true},
+    {"mqtt", "drop", true},
+    {"mdns", "browse", false},
+    {"update", "step", true},
   };
   return T[e < E_COUNT ? e : 0];
 }

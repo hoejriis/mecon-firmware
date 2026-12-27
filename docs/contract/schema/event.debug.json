@@ -9,7 +9,7 @@
     "seq": {"type": "integer", "minimum": 0, "description": "The entry's number, counted per boot from 0 (not the event envelope's seq)"},
     "up_ms": {"type": "integer", "minimum": 0, "description": "Milliseconds since boot when the entry was written"},
     "ts": {"type": ["integer", "null"], "description": "Unix seconds when the entry was written; null while the device clock was not set"},
-    "sub": {"enum": ["boot", "wifi"], "description": "The subsystem; more are added as their events are"},
+    "sub": {"enum": ["boot", "wifi", "dns", "mqtt", "tls", "mdns", "update"], "description": "The subsystem; more are added as their events are"},
     "ev": {"type": "string", "pattern": "^[a-z-]{1,16}$", "description": "The event, one of the sub's in DEBUG.md section 5"},
     "code": {"type": ["integer", "null"], "description": "The platform's raw code, on the events that carry one; null when the platform gave none"},
     "cut": {"const": true, "description": "A member did not fit the entry and was left out"},
@@ -32,6 +32,18 @@
         "properties": {"profile": {"type": "integer", "minimum": 0}, "rssi": {"type": "integer"}}
       }
     },
-    "why": {"enum": ["none-heard", "cooling", "no-profile"]}
+    "why": {"enum": ["none-heard", "cooling", "no-profile"]},
+    "host": {"type": ["string", "null"], "description": "A host name or an address, never a path or a query"},
+    "port": {"type": "integer", "minimum": 0},
+    "tls": {"type": "boolean"},
+    "ok": {"type": "boolean"},
+    "verify": {"enum": ["verified", "anchor-mismatch", "expired", "no-anchor", null]},
+    "job": {"type": "string"},
+    "step": {"type": "string"},
+    "found": {"type": "integer", "minimum": 0},
+    "cand": {"type": "integer", "minimum": 0},
+    "site": {"type": "integer", "minimum": 0},
+    "addr": {"type": "integer", "minimum": 0},
+    "plain": {"type": "integer", "minimum": 0}
   }
 }

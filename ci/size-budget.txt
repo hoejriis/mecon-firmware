@@ -153,6 +153,9 @@
 # The debug ring (Issue #127): 64 entries of this boot and 16 of the boot before, 96 B each (32 and 8 on nRF52), in
 # no-init RAM, plus the debug stream and debug.list. CI's memory job measured 33 cells over, RAM +2.0 to +8.5 KB and flash
 # +1.2 to +6.1 KB. Each raised to the measured use rounded up to a whole KB.
+# The debug producers (Issue #130): the dns, mqtt, tls, mdns and update events add a few hundred bytes of flash on every
+# build that carries MQTT or updates, and 60 B of RAM to the connect job. Not measured: the rows are unchanged here, and any
+# cell CI's memory job finds over is raised to its measured use rounded up to a whole KB, as above.
 Heltec_v3_companion_radio_ble           1477632     128000
 Heltec_v3_companion_radio_standalone    1887232     150528
 Heltec_v3_companion_radio_usb            731136      41984

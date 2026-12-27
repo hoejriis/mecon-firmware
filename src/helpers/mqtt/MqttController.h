@@ -137,6 +137,16 @@ private:
     char user[MqttProfile::USER_BUF];   // "" when none
     char pwd[MqttProfile::PWD_BUF];
     Result result;
+    // What the debug ring reports (DEBUG.md section 5), kept by the job and written to the ring by takeResult() on the main
+    // loop: the ring is written from there only. No field here is a credential.
+    uint32_t start_ms;                  // main loop, at the start of the attempt
+    bool dns_ran, dns_ok;
+    uint32_t dns_ms;
+    bool open_ran;                      // the transport open was tried (after the lookup)
+    bool connect_ran;                   // the MQTT CONNECT was sent
+    int8_t connect_state;               // PubSubClient::state() after it: 0 or the CONNACK return code, negative when none came
+    uint32_t end_ms;                    // worker, when the job ended
+    MqttNetDiag net;                    // the platform's codes for the lookup and the open
   };
   ConnectJob _job;
   MqttWsClient _ws;                  // PubSubClient's connection for a ws profile; it wraps MqttNet's
@@ -169,6 +179,7 @@ private:
   uint32_t _cli_open_at = 0;         // requests before this are ignored: a retained one is replayed to every new subscriber
   void attempt(const MqttAction& a);
   void takeResult();
+  void recordAttempt(const ConnectJob& j);   // the job's steps into the debug ring
   void cancelAttempt();
   void runConnect();                 // the job body, on the worker
   static void connectEntry(void* self);

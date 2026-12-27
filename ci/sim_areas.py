@@ -94,7 +94,7 @@ AREAS = {
             broker_switch_replay disconnect_before_reboot net_restart net_profile_ops
             update_broker_push update_mqtt_bound update_download connectivity_mode connmode_reply
             report_connectivity companion_wifi companion_cli_secrets companion_transport
-            companion_frame_gate postures_companion provenance device_id_binding
+            companion_frame_gate postures_companion provenance device_id_binding debug_producers
         """),
     },
     "wifi": {
@@ -244,7 +244,7 @@ AREAS = {
             update_stage_board release_set lora_ota_manager operations_matrix battery_sleep posture_set
             mqtt_broker_roles device_interface device_interface_server result_schemas lora_management
             boot_times identity_rotate net_profile_ops packet_transmit repeater_cli server_settings_ops
-            mecon_version
+            mecon_version debug_producers
         """),
     },
     "cli": {

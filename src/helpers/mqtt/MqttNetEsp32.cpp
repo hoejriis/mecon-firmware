@@ -138,7 +138,8 @@ public:
   // True when the peer's certificate chains to the CA (base64 DER) and, when `name` is given, carries that name.
   // A device whose clock has not been set cannot judge validity dates, so for it the dates are not asked; the chain,
   // the signatures and the name are always checked.
-  bool chainsTo(const char* ca_b64, const char* name, bool dates_unknown) {
+  // `why` says what failed when it is false: the chain or the name (AnchorMismatch), or only the validity dates (Expired).
+  bool chainsTo(const char* ca_b64, const char* name, bool dates_unknown, MqttVerify* why) {
     const mbedtls_x509_crt* peer = getPeerCertificate();
     uint8_t* der = (uint8_t*)malloc(MqttProfile::CA_B64_MAX / 4 * 3 + 3);   // heap: the worker's stack is sized for the handshake
     if (!peer || !der) { free(der); return false; }
@@ -150,10 +151,13 @@ public:
       uint32_t flags = 0;
       mbedtls_x509_crt_verify(const_cast<mbedtls_x509_crt*>(peer), &ca, nullptr, name, &flags, nullptr, nullptr);
       flags &= ~(uint32_t)(MBEDTLS_X509_BADCERT_EXPIRED | MBEDTLS_X509_BADCERT_FUTURE);   // judged below, whatever the library's build
-      ok = flags == 0 && (dates_unknown || datesHold(peer, ca));
+      const bool chain = flags == 0;
+      ok = chain && (dates_unknown || datesHold(peer, ca));
+      if (why) *why = ok ? MqttVerify::Verified : chain ? MqttVerify::Expired : MqttVerify::AnchorMismatch;
     }
     mbedtls_x509_crt_free(&ca);
     free(der);
+    if (!ok && why && *why == MqttVerify::None) *why = MqttVerify::AnchorMismatch;   // no CA to judge against: not the anchor
     return ok;
   }
 };
@@ -167,6 +171,7 @@ class Esp32Net : public MqttNet {
   Worker _browser{BROWSE_STACK_BYTES, "mqttbrowse"};
   char _hostname[24] = {0};
   bool _mdns_up = false;
+  MqttNetDiag _d;                     // the last resolve() and open(), written by the connect worker
 
   // One browse's findings, both service types.
   struct Found {
@@ -244,7 +249,9 @@ public:
 
   bool resolve(const char* host, uint32_t& addr) override {
     IPAddress ip;
-    if (WiFi.hostByName(host, ip) != 1) return false;
+    _d.dns_code_set = false;
+    const int hr = WiFi.hostByName(host, ip);   // 1 on success, else the resolver's error (lwIP err_t, or the library's own)
+    if (hr != 1) { _d.dns_code = hr; _d.dns_code_set = true; return false; }
     addr = ((uint32_t)ip[0] << 24) | ((uint32_t)ip[1] << 16) | ((uint32_t)ip[2] << 8) | (uint32_t)ip[3];
     return addr != 0;
   }
@@ -301,8 +308,12 @@ public:
 #endif
   }
 
+  MqttNetDiag diag() const override { return _d; }
+
   MqttOpen open(const MqttOpenArgs& a) override {
     close();
+    _d.tls_code_set = false;
+    _d.verify = MqttVerify::None;
     IPAddress ip((a.addr >> 24) & 255, (a.addr >> 16) & 255, (a.addr >> 8) & 255, a.addr & 255);
     if (a.tls) {
       _sec = new SecClient();
@@ -313,9 +324,27 @@ public:
       // profile without an anchor is encrypted but unauthenticated, and the controller reports it as such.
       _sec->setInsecure();
       _sec->setHandshakeTimeout((a.timeout_ms + 999) / 1000);
-      if (!_sec->connectNamed(ip, a.port, a.name, (int32_t)a.timeout_ms)) { close(); return MqttOpen::Tls; }
-      if (a.ca_b64 && !_sec->chainsTo(a.ca_b64, a.name, a.dates_unknown)) { close(); return MqttOpen::Pin; }
-      if (!a.ca_b64 && a.anchor_hex && !_sec->verify(a.anchor_hex, nullptr)) { close(); return MqttOpen::Pin; }
+      if (!_sec->connectNamed(ip, a.port, a.name, (int32_t)a.timeout_ms)) {
+        char why[2];
+        _d.tls_code = _sec->lastError(why, sizeof(why));   // mbedTLS's own code for the failed connect or handshake (0: none kept)
+        _d.tls_code_set = _d.tls_code != 0;
+        close();
+        return MqttOpen::Tls;
+      }
+      _d.tls_code = 0;
+      _d.tls_code_set = true;   // the handshake itself went through
+      if (a.ca_b64 && !_sec->chainsTo(a.ca_b64, a.name, a.dates_unknown, &_d.verify)) {
+        _d.tls_code = MBEDTLS_ERR_X509_CERT_VERIFY_FAILED;
+        close();
+        return MqttOpen::Pin;
+      }
+      if (!a.ca_b64 && a.anchor_hex && !_sec->verify(a.anchor_hex, nullptr)) {
+        _d.tls_code = MBEDTLS_ERR_X509_CERT_VERIFY_FAILED;
+        _d.verify = MqttVerify::AnchorMismatch;
+        close();
+        return MqttOpen::Pin;
+      }
+      _d.verify = (a.ca_b64 || a.anchor_hex) ? MqttVerify::Verified : MqttVerify::NoAnchor;
       _sec->dropPeerChain();   // authenticated: the chain is not needed again
       return MqttOpen::Ok;
     }
