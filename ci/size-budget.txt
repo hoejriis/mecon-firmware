@@ -150,26 +150,29 @@
 # Heltec_v3_companion_radio_standalone 1,880,348 B (+284), Heltec_v3_room_server 1,618,136 B (+216), WioTrackerL1_room_server
 # 695,652 B (+356), t1000e_companion_radio_ble 660,020 B (+564), t1000e_repeater 596,344 B (+376) and t1000e_room_server
 # 568,792 B (+472). Each raised to the measured use rounded up to a whole KB; RAM unchanged.
-Heltec_v3_companion_radio_ble           1477632     122880
-Heltec_v3_companion_radio_standalone    1881088     142336
+# The debug ring (Issue #127): 64 entries of this boot and 16 of the boot before, 96 B each (32 and 8 on nRF52), in
+# no-init RAM, plus the debug stream and debug.list. CI's memory job measured 33 cells over, RAM +2.0 to +8.5 KB and flash
+# +1.2 to +6.1 KB. Each raised to the measured use rounded up to a whole KB.
+Heltec_v3_companion_radio_ble           1477632     128000
+Heltec_v3_companion_radio_standalone    1887232     150528
 Heltec_v3_companion_radio_usb            731136      41984
-Heltec_v3_companion_radio_wifi          1462272     118784
-Heltec_v3_repeater                      1639424      86016
-Heltec_v3_room_server                   1618944      90112
-heltec_v4_companion_radio_ble           1498112     122880
-heltec_v4_companion_radio_standalone    1868800     142336
+Heltec_v3_companion_radio_wifi          1464320     124928
+Heltec_v3_repeater                      1643520      95232
+Heltec_v3_room_server                   1624064      98304
+heltec_v4_companion_radio_ble           1498112     128000
+heltec_v4_companion_radio_standalone    1874944     150528
 heltec_v4_companion_radio_usb            722944      41984
-heltec_v4_companion_radio_wifi          1451008     118784
-heltec_v4_repeater                      1626112      86016
-heltec_v4_room_server                   1606656      89088
-t1000e_companion_radio_ble               660480     168960
-t1000e_companion_radio_usb               653312     164864
-t1000e_repeater                          596992      45056
-t1000e_room_server                       569344      49152
-WioTrackerL1_companion_radio_ble         696320      96256
-WioTrackerL1_companion_radio_usb         705536      91136
-WioTrackerL1_repeater                    729088      52224
-WioTrackerL1_room_server                 696320      56320
+heltec_v4_companion_radio_wifi          1453056     124928
+heltec_v4_repeater                      1632256      94208
+heltec_v4_room_server                   1611776      98304
+t1000e_companion_radio_ble               666624     172032
+t1000e_companion_radio_usb               659456     166912
+t1000e_repeater                          603136      50176
+t1000e_room_server                       575488      53248
+WioTrackerL1_companion_radio_ble         701440      100352
+WioTrackerL1_companion_radio_usb         705536      96256
+WioTrackerL1_repeater                    731136      57344
+WioTrackerL1_room_server                 702464      60416
 WioTrackerL1_loader                       15360       4096
 # NimBLE twins (Issue #68, docs/NIMBLE_EVALUATION.md) and the LilyGo T-LoRa Bluedroid build they are compared with.
 LilyGo_TLora_V2_1_1_6_companion_radio_ble           1545216      82944

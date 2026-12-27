@@ -27,8 +27,20 @@ def ok(answer, schema):
     return answer["result"]
 
 
+def all_capabilities(i):
+    """hello's capability list, every page (DEVICE_INTERFACE.md: cursor in, next out)."""
+    caps, cursor = [], None
+    for _ in range(8):
+        r = ok(i.request("hello", {"cursor": cursor} if cursor else None), "hello.result.json")
+        caps += r["capabilities"]
+        cursor = r.get("next")
+        if cursor is None:
+            return caps
+    raise AssertionError("hello still had a next page after 8")
+
+
 def check_empty(i):
-    assert set(ok(i.request("hello"), "hello.result.json")["capabilities"]) >= set(JOB_OPS)
+    assert set(all_capabilities(i)) >= set(JOB_OPS)
     assert ok(i.request("status.get"), "status.get.result.json")["jobs"] == {"open": 0, "owed": 0}
     assert ok(i.request("job.list"), "job.list.result.json") == {"jobs": [], "open": 0, "owed": 0}
     for op in JOB_OPS[:1] + JOB_OPS[2:]:
