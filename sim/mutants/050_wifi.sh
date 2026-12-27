@@ -58,3 +58,6 @@ mutate wifi_link_keeps_stuck_count $WIFI_CORE "  _blind = false;
   clearStuck();" "  _blind = false;" unit:test_wifi_core
 mutate wifi_stale_drop_charged $WIFI_CORE "  if (ssid && ssid[0] && _cur != NONE && strcmp(ssid, _profiles->ssid(_cur)) != 0) return;" "" unit:test_wifi_core
 mutate wifi_drop_ssid_ignores_own $WIFI_CORE "strcmp(ssid, _profiles->ssid(_cur)) != 0) return;" "strcmp(ssid, _profiles->ssid(_cur)) == 0) return;" unit:test_wifi_core
+# Two profiles of one network (Issue #144): the late auth report of the wrong one must not be charged to the right one
+mutate wifi_same_net_late_auth_charged $WIFI_CORE "      (uint32_t)(now - _state_since) < _t.same_net_late_ms && strcmp" "      false && strcmp" unit:test_wifi_core
+mutate wifi_same_net_late_auth_any_net $WIFI_CORE "strcmp(_profiles->ssid(_auth_fail_p), _profiles->ssid(_cur)) == 0)" "true)" unit:test_wifi_core

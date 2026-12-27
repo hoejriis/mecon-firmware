@@ -38,6 +38,7 @@ struct Rig {
   std::map<std::string, uint32_t> join_ms;   // per-SSID join time (default 400 ms)
   uint32_t late_auth_ms = 0;  // a failed join's auth failure is reported again this long after, naming its network
   uint32_t late_at = 0; std::string late_ssid;
+  bool late_nameless = false;   // ... without naming its network (a platform that does not report it)
 
   explicit Rig(uint32_t start = 1000) : core(&prof, WifiTiming()), now(start) {}
 
@@ -96,7 +97,7 @@ struct Rig {
       }
       else { linked = true; link_ssid = join_ssid; core.onConnected(now); }
     }
-    if (late_at && (int32_t)(now - late_at) >= 0) { late_at = 0; core.onDisconnected(now, WifiDrop::AuthFailed, late_ssid.c_str()); }
+    if (late_at && (int32_t)(now - late_at) >= 0) { late_at = 0; core.onDisconnected(now, WifiDrop::AuthFailed, late_nameless ? nullptr : late_ssid.c_str()); }
     if (linked) {
       auto it = aps.find(link_ssid);
       if (it == aps.end() || !it->second.up) { linked = false; core.onDisconnected(now, WifiDrop::Other); }
@@ -217,6 +218,46 @@ TEST(WifiCore, ALateFailureOfThePreviousProfileIsNotChargedToTheNextOne) {
   EXPECT_STREQ("office", r.current());
   EXPECT_EQ(WifiFail::AuthFailed, r.core.lastFail(0));
   EXPECT_EQ(WifiFail::None, r.core.lastFail(1));
+}
+
+// Two profiles of one network, the higher one with a wrong passphrase (Issue #144): the driver's late report of that
+// failure names the same network as the right profile's join, and charging it there cooled both down.
+TEST(WifiCore, ALateFailureOfAnotherProfileOfTheSameNetworkIsNotChargedToTheNextOne) {
+  Rig r;
+  r.profile(0, "home", 20, "right"); r.profile(9, "home", 255, "wrong");
+  r.ap("home", "right");
+  r.join_ms["home"] = 3000;
+  r.late_auth_ms = 1500;
+  r.start(); r.run(15000);
+  EXPECT_EQ(WifiState::Connected, r.state());
+  EXPECT_EQ(0, r.core.current());
+  EXPECT_EQ(WifiFail::AuthFailed, r.core.lastFail(9));
+  EXPECT_EQ(WifiFail::None, r.core.lastFail(0));
+}
+
+// ... but a real failure of the second profile of that network, reported after the late window, still counts.
+TEST(WifiCore, AWrongPassphraseOnBothProfilesOfOneNetworkFailsBoth) {
+  Rig r;
+  r.profile(0, "home", 20, "also-wrong"); r.profile(9, "home", 255, "wrong");
+  r.ap("home", "right");
+  r.join_ms["home"] = 3500;   // past the late window
+  r.start(); r.run(20000);
+  EXPECT_NE(WifiState::Connected, r.state());
+  EXPECT_EQ(WifiFail::AuthFailed, r.core.lastFail(9));
+  EXPECT_EQ(WifiFail::AuthFailed, r.core.lastFail(0));
+}
+
+// The same-network rule is only for the same network: an auth failure that names no network, early in the join of a
+// profile of another network, may be that join's own and still counts.
+TEST(WifiCore, AnUnnamedEarlyAuthFailureOnAnotherNetworksJoinStillCounts) {
+  Rig r;
+  r.profile(0, "office", 20, "right"); r.profile(9, "home", 255, "wrong");
+  r.ap("home", "secret"); r.ap("office", "right");
+  r.join_ms["office"] = 3000;
+  r.late_auth_ms = 1500; r.late_nameless = true;
+  r.start(); r.run(6000);
+  EXPECT_EQ(WifiFail::AuthFailed, r.core.lastFail(9));
+  EXPECT_EQ(WifiFail::AuthFailed, r.core.lastFail(0));
 }
 
 // A drop that names the network being joined still counts.
