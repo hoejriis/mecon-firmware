@@ -105,7 +105,11 @@ A crash record (panic backtrace kept across a reset) is **unsupported** in this 
 |---|---|---|---|
 | `mode` | `ble`/`wifi` | connectivity mode | Companion builds with modes |
 | `wifi.state`, `.profile`, `.ssid`, `.rssi_dbm`, `.ip`, `.up_s` | | Wi-Fi controller | SSID shown, password never; fields of a link that is not up are `null` |
-| `wifi.last_fail` | text | Wi-Fi core | the reason the last join failed |
+| `wifi.last_fail` | text | Wi-Fi core | the reason the last join failed: of the current profile, or *(since v0.4.23)* while none is current, of the profile that failed most recently (before, profile 0's) |
+| `wifi.last_fail_profile` | slot | Wi-Fi core | *(Since v0.4.23.)* The profile `last_fail` is for; `null` when no failure is held |
+| `wifi.last_raw` | code | Wi-Fi driver | *(Since v0.4.23.)* The driver's own reason code of that failure (ESP-IDF `wifi_err_reason_t`); `null` when unknown |
+| `wifi.next_try_s`, `wifi.backoff_why` | s, text | Wi-Fi core | *(Since v0.4.23.)* In backoff: the seconds until the next scan, and `none-heard`, `cooling` or `no-profile` ([Wi-Fi](../WIFI.md#why-a-board-is-in-backoff)); `null` in any other state |
+| `wifi.last_scan` | object | Wi-Fi core | *(Since v0.4.23.)* The last scan that ended: `{"age_s","ok","heard","profiles":[{"profile","rssi_dbm"}]}`. `ok` is `false` when it failed, `heard` counts every network heard, `profiles` lists only the configured profiles heard, by slot. No network's name. `null` before the first scan |
 | `mqtt.state`, `.profile`, `.broker`, `.tls`, `.up_s` | | MQTT controller | `tls` is `plain`, `verified` or `unverified` |
 | `mqtt.reconnects` | count | MQTT controller | sessions after the first since boot |
 | `mqtt.write_ms_max` | ms | MQTT controller | the longest one publish held the main loop since boot. A TLS write that cannot progress holds it, keepalive pings included, up to the socket timeout |

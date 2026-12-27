@@ -726,6 +726,10 @@ def test_connectivity_reports_the_links_and_each_change_at_once(nodes, tmp_path,
     assert not mecon_schema.check(d, mecon_schema.load("event.connectivity.json")), d
     assert d["mode"] == "wifi"
     assert d["wifi"]["state"] == "connected" and d["wifi"]["ssid"] == "sim" and d["wifi"]["ip"], d
+    w = d["wifi"]
+    assert w["next_try_s"] is None and w["backoff_why"] is None and w["last_fail_profile"] is None, w   # not in backoff
+    assert w["last_scan"]["ok"] is True and w["last_scan"]["heard"] >= 1, w
+    assert {"profile": 0, "rssi_dbm": w["last_scan"]["profiles"][0]["rssi_dbm"]} in w["last_scan"]["profiles"], w
     assert d["mqtt"]["state"] == "connected" and d["mqtt"]["tls"] == "verified", d
     assert d["mqtt"]["broker"] == "%s:%d" % (b.ip, b.port) and d["mqtt"]["reconnects"] == 0, d
     assert "pwd" not in json.dumps(d), "no password, ever"

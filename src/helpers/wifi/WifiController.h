@@ -28,7 +28,9 @@ public:
   const WifiCore* core() const { return &_core; }
   const WifiProfiles* profiles() const { return _profiles; }
 
-  // One status line: state, profile, SSID, RSSI, IP, time on the network. Never contains a password.
+  // One status line: state, profile, SSID, RSSI, IP, time on the network; in backoff, when and why, the last failure
+  // and the last scan (which configured profiles it heard, by slot and signal). Never contains a password, nor the name
+  // of a network that is not configured.
   void formatStatus(char* out, size_t cap);
   // The link as plain values, for telemetry (docs/contract/TELEMETRY.md, connectivity).
   struct Snapshot {
@@ -39,7 +41,15 @@ public:
     int rssi = 0;                       // valid while connected
     char ip[20] = {0};
     uint32_t up_s = 0;
-    WifiFail last_fail = WifiFail::None;   // of the current profile, or of profile 0 when none is current
+    WifiFail last_fail = WifiFail::None;   // of the current profile, or of the most recent failure when none is current
+    uint8_t last_fail_profile = WifiCore::NONE;   // whose last_fail it is (NONE: no failure held)
+    uint8_t last_raw = 0;                  // the platform's reason code of that failure, 0 when unknown
+    WifiWhy why = WifiWhy::None;           // while in backoff
+    uint32_t next_try_ms = 0;              // while in backoff: until the next attempt
+    bool scan_known = false;               // a scan has ended since the controller started
+    bool scan_ok = false;                  // ... and ran
+    uint32_t scan_age_s = 0;
+    uint16_t scan_heard = 0;               // networks it heard
   };
   void snapshot(Snapshot* out);
   void formatIp(char* out, size_t cap);   // "" when not connected

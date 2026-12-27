@@ -25,6 +25,16 @@ const char* WifiCore::stateName(WifiState s) {
   return "?";
 }
 
+const char* WifiCore::whyName(WifiWhy w) {
+  switch (w) {
+    case WifiWhy::None: return "none";
+    case WifiWhy::NoneHeard: return "none-heard";
+    case WifiWhy::Cooling: return "cooling";
+    case WifiWhy::NoProfile: return "no-profile";
+  }
+  return "?";
+}
+
 int WifiCore::lastText(WifiFail f, uint8_t raw, char* out, size_t cap) {
   if (f == WifiFail::Other && raw != 0) return snprintf(out, cap, "other(%u)", (unsigned)raw);
   return snprintf(out, cap, "%s", failName(f));
@@ -69,6 +79,10 @@ void WifiCore::begin(uint32_t now) {
   _pending = WifiAction();
   _backoff_ms = 0;
   _connect_count = 0;
+  _why = WifiWhy::None;
+  _last_fail_p = NONE;
+  _scan_known = _last_scan_ok = false;
+  _last_scan_heard = 0;
   clearStuck();
   if (_profiles->configuredCount() == 0) {
     _state = WifiState::Idle;
@@ -94,6 +108,7 @@ void WifiCore::profileChanged(uint32_t now, uint8_t index, bool credentials) {
   p.quick_drops = 0;
   p.fail = WifiFail::None;
   p.raw = 0;
+  if (_last_fail_p == index) _last_fail_p = NONE;
   p.blind_tried = false;
   p.skip_hold = true;   // the owner just fixed it: no reason to make them wait for the hold-down as well
   if (credentials) { p.vis = false; p.vis_since = 0; }
@@ -174,7 +189,8 @@ void WifiCore::enterBackoff(uint32_t now) {
     configured = true;
     if (_p[i].vis && cooling(i, now)) cooling_heard = true;
   }
-  Debug::Rec(Debug::E_WIFI_BACKOFF).unum("ms", _backoff_ms).str("why", !configured ? "no-profile" : cooling_heard ? "cooling" : "none-heard");
+  _why = !configured ? WifiWhy::NoProfile : cooling_heard ? WifiWhy::Cooling : WifiWhy::NoneHeard;
+  Debug::Rec(Debug::E_WIFI_BACKOFF).unum("ms", _backoff_ms).str("why", whyName(_why));
   _cur = NONE;
   _pending.kind = WifiAction::Disconnect;   // stop any join still in progress
 }
@@ -189,6 +205,7 @@ void WifiCore::failProfile(uint32_t now, uint8_t i, WifiFail why, uint8_t raw) {
   Per& p = _p[i];
   p.fail = why;
   p.raw = raw;
+  _last_fail_p = i;
   switch (why) {
     case WifiFail::AuthFailed: {
       uint32_t ms = _t.auth_cooldown_ms;
@@ -304,9 +321,17 @@ void WifiCore::scanObserve(const char* ssid, int8_t rssi) {
   }
 }
 
+void WifiCore::scanEnded(uint32_t now, bool ok) {
+  _scan_known = true;
+  _last_scan_ok = ok;
+  _last_scan_heard = ok ? _scan_heard : 0;
+  _last_scan_at = now;
+}
+
 void WifiCore::scanDone(uint32_t now) {
   if (!_scan_running) return;
   _scan_running = false;
+  scanEnded(now, true);
   {   // the debug ring: how many networks, and which configured ones with their signal (never another network's name)
     char buf[64];
     Debug::List heard(buf, sizeof(buf));
@@ -347,6 +372,7 @@ void WifiCore::scanDone(uint32_t now) {
 void WifiCore::scanFailed(uint32_t now) {
   if (!_scan_running) return;
   _scan_running = false;
+  scanEnded(now, false);
   if (_scan_upgrade) {
     _scan_upgrade = false;
     return;

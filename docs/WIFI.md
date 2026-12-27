@@ -59,12 +59,22 @@ All of them run on a trusted local transport (USB console, or BLE with a non-def
 | `set wifi.profile <n> clear` | removes the profile, priority back to the default |
 | `get wifi.profile <n>` | `<n>: <ssid> prio=<p> pwd=set\|unset last=<reason>` |
 | `get wifi.profiles [from]` | every configured profile, paged with `... next:<n>` |
-| `get wifi.status` | `connected profile=<n> ssid=<name> rssi=<dBm> ip=<ip> up=<s>`, or the state: `scanning`, `connecting`, `backoff`, `no-profile`, `off` |
+| `get wifi.status` | `connected profile=<n> ssid=<name> rssi=<dBm> ip=<ip> up=<s>`, `backoff next=<s>s why=<why> last=<reason>[ profile=<n>] scan=<age>s|failed|none heard=<n>:<dBm>,...|none` *(since v0.4.23)*, or the state: `scanning`, `connecting`, `no-profile`, `off` |
 | `set wifi.ssid`, `set wifi.pwd`, `set wifi.clear`, `get wifi.ssid`, `get wifi.pwd`, `get wifi.enabled`, `get wifi.ip` | stock commands, profile 0 |
 
 Over the device interface, `config.apply` sets the profile keys and `net.profile.clear` removes a profile ([managed operations](contract/OPERATIONS.md#51-device-interface-operations)).
 
 `last=` is the last failure of that profile: `none`, `not-found`, `auth`, `drops`, `timeout` or `other`. A drop the radio driver reports as an authentication, association or beacon timeout (ESP-IDF reasons 2, 4, 39 and 200) is listed as `timeout`. A drop with any other reason is listed as `other(<n>)`, `<n>` being the driver's own reason code (for example `other(203)`), so the cause can be looked up; `other` alone means no code is known. The serial log prints the reason of every disconnect. A profile edit applies at once (the profile in use is rejoined) with no reboot; `set wifi.enabled` and the first profile on a device that had none still need a reboot to start Wi-Fi.
+
+## Why a board is in backoff
+
+*(Since v0.4.23.)* In backoff, `get wifi.status` says when the next scan comes (`next=`) and why the board is waiting (`why=`):
+
+- `none-heard`: the last scan heard none of the configured networks (the access point is off, out of range or on a band the board cannot use);
+- `cooling`: a configured network was heard, but its profile is cooling down after a failure (a wrong password escalates from 2 minutes to an hour);
+- `no-profile`: no profile is configured.
+
+`last=` is the most recent failure, with `profile=` the profile it was for, in the same terms as `get wifi.profile`. `scan=` is the age of the last scan, or `failed` when it could not run, or `none` before the first. `heard=` lists the configured profiles that scan heard, as `<slot>:<dBm>` (strongest access point each), or `none`. No network's name appears, so a network that is not configured is never shown. The connectivity block of `status.get` and the connectivity stream carry the same values as `wifi.next_try_s`, `.backoff_why`, `.last_fail_profile`, `.last_raw` and `.last_scan` ([telemetry](contract/TELEMETRY.md)).
 
 ## Passwords are write-only
 

@@ -98,7 +98,7 @@ The commands the Companion CLI accepts, reached by the app frame, the rescue con
 | `get wifi.pwd` | Stock returned the passphrase. Now always `> wifi.pwd is write-only`. | stock, behaviour changed | read | Answered by the engine for every caller; no reply on any transport carries a Wi-Fi secret. |
 | `set wifi.clear` | Clear profile 0. | stock, behaviour changed | write |  |
 | `set wifi.enabled 0\|1` / `get wifi.enabled` | Switch Wi-Fi off or on. | stock | read / write | Reboot to apply. |
-| `get wifi.status` | `connected profile=<n> ssid=<name> rssi=<dBm> ip=<ip> up=<s>`, or `connecting profile=<n> ssid=<name>`, `scanning`, `backoff`, `no-profile`, `off`. | stock, behaviour changed | read | Stock answered only `> connected` or `> disconnected`. |
+| `get wifi.status` | `connected profile=<n> ssid=<name> rssi=<dBm> ip=<ip> up=<s>`, or `connecting profile=<n> ssid=<name>`, or `backoff next=<s>s why=<why> last=<reason>[ profile=<n>] scan=<age>s|failed|none heard=<n>:<dBm>,...|none` *(since v0.4.23; see [Wi-Fi](WIFI.md#why-a-board-is-in-backoff))*, or `scanning`, `no-profile`, `off`. | stock, behaviour changed | read | Stock answered only `> connected` or `> disconnected`. |
 | `get wifi.ip` | Current IP address. | stock | read |  |
 | `get mqtt.profile <n>` | One broker profile: `<n>: static <host>:<port> tls=on\|off anchor=fingerprint\|ca\|unset prio=<p> user=set\|unset pwd=set\|unset last=<reason>`, or the discovery form. | MECON | read | `n` is 0 to 5. MQTT builds (`ENABLE_MQTT`, which needs Wi-Fi). `manage=on` appears only when set. |
 | `get mqtt.profile <n> anchor` | The anchor held and its SHA-256: `fingerprint <64-hex>`, `ca <64-hex>` (of the CA's DER) or `unset`. | MECON | read | Since v0.4.2. |
