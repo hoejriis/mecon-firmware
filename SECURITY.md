@@ -4,9 +4,9 @@ Supported releases and the boards and roles each supports are listed in its [rel
 
 Do not publish suspected vulnerabilities, exploit details, private keys, tokens, passwords or private message contents in public issues.
 
-There is no private security-reporting channel yet. Until one exists, do not report vulnerability details anywhere public.
+Security reports go through GitHub private vulnerability reporting at <https://github.com/hoejriis/mecon-firmware/security/advisories/new>. Do not report vulnerability details anywhere public.
 
-When a channel exists, a report should identify the affected build, component or board/role, reproduction conditions and likely impact. A roadmap or contract is not evidence of a completed security review.
+A report should identify the affected build, component or board/role, reproduction conditions and likely impact. A roadmap or contract is not evidence of a completed security review.
 
 ## Published advisories
 

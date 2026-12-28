@@ -135,7 +135,7 @@ python3 tools/bench/serial_cli.py --port <port> iface '{"v":1,"id":"r-1","op":"s
 
 Add `--dtr` on the nRF52 boards. To reach the device over the network, [connect it to Wi-Fi and MQTT](CONNECTING.md) (Companion, Repeater and Room server on the Heltec boards). To see what else it reports, read [monitor a device](MONITORING.md).
 
-**With a manager.** Managed workflows need an application that implements the [public contracts](contract/README.md). [MeshContinuum](https://git.deimos.dk/hoejriis/MeshContinuum) is one, and its Reader needs its Backend, which is not published ([availability](AVAILABILITY.md#what-only-a-manager-brings)). Enrol the device once, over the USB cable, as that manager describes, then check one result from the manager:
+**With a manager.** Managed workflows need an application that implements the [public contracts](contract/README.md). [MeshContinuum](https://github.com/hoejriis/MeshContinuum) is one, and its Reader needs its Backend, which is not published ([availability](AVAILABILITY.md#what-only-a-manager-brings)). Enrol the device once, over the USB cable, as that manager describes, then check one result from the manager:
 
 1. `hello` reports the `device_id` and node key you recorded.
 2. A read such as `status.get`, or a stream such as `health`, arrives with the device's signature.

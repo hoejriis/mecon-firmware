@@ -51,6 +51,10 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0   # the pull request's changes against its base
+      - name: Documentation links
+        # Relative links resolve, the forge is linked only for its tracker, CI and releases, mirror links name real paths
+        # (ci/doc_links.py, Issue #146). Runs on every change, a documentation-only one included.
+        run: python3 ci/doc_links.py
       - id: paths
         env:
           FORGE_TOKEN: ${{ github.token }}

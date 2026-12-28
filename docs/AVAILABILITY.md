@@ -2,6 +2,8 @@
 
 The other pages describe the finished product. This page says what you can get today and how far each capability has been checked. [Hardware evidence](HARDWARE_VERIFIED.md) says what has run on which board, and the [conformance matrix](CONFORMANCE_MATRIX.md) lays it out per board and role.
 
+The documentation and source are mirrored on GitHub; Issues, pull requests, CI, releases and release assets stay on the forge ([git.deimos.dk](https://git.deimos.dk/hoejriis/mecon-firmware/issues)), and release assets are not mirrored.
+
 **As of 25 December 2026.** The latest release is [v0.4.21](https://git.deimos.dk/hoejriis/mecon-firmware/releases/tag/v0.4.21), published on 25 December. The [releases page](https://git.deimos.dk/hoejriis/mecon-firmware/releases) is the current source: if it shows a newer tag, the table below has not been reviewed against it. Each release's notes say what it contains and what was and was not run.
 
 ## What you can get
@@ -53,6 +55,6 @@ Other limits:
 
 ## What only a manager brings
 
-Managed use needs a manager, and this project publishes none. The device contracts are public ([contracts](contract/README.md)), so any manager can implement them independently. [MeshContinuum](https://git.deimos.dk/hoejriis/MeshContinuum) publishes one, and its [capabilities page](https://git.deimos.dk/hoejriis/MeshContinuum/src/branch/main/docs/CAPABILITIES.md) says what is available there. Standalone use needs no manager.
+Managed use needs a manager, and this project publishes none. The device contracts are public ([contracts](contract/README.md)), so any manager can implement them independently. [MeshContinuum](https://github.com/hoejriis/MeshContinuum) publishes one, and its [capabilities page](https://github.com/hoejriis/MeshContinuum/blob/main/docs/CAPABILITIES.md) says what is available there. Standalone use needs no manager.
 
 Backend-coordinated messaging (the gateway sequence described in the [README](../README.md#fleet-profiles)), backfill, RF health monitoring and firmware-image delivery over LoRa from the manager's side are later work, outside the product these pages describe ([what the firmware leaves to a manager](INTEGRATION.md#what-the-firmware-does-and-what-a-manager-does)). Autonomous outage forwarding is not planned.

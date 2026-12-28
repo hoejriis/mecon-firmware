@@ -1,8 +1,11 @@
 blank_issues_enabled: false
 contact_links:
   - name: Current capabilities and maturity
-    url: https://git.deimos.dk/hoejriis/MeshContinuum/src/branch/main/docs/CAPABILITIES.md
+    url: https://github.com/hoejriis/MeshContinuum/blob/main/docs/CAPABILITIES.md
     about: See what is available, in beta, planned or experimental.
   - name: Security reporting
-    url: https://git.deimos.dk/hoejriis/mecon-firmware/src/branch/main/SECURITY.md
-    about: There is no private security-reporting channel yet; read this first and do not share security details publicly.
+    url: https://github.com/hoejriis/mecon-firmware/security/advisories/new
+    about: Report a security problem privately through GitHub private vulnerability reporting; do not share security details publicly.
+  - name: Problems, questions and beta interest
+    url: https://github.com/hoejriis/mecon-firmware/issues
+    about: Without a forge account, open a GitHub Issue on the mirror; the project refiles anything actionable on the forge and closes the GitHub Issue with a pointer.

@@ -6,4 +6,4 @@ This repository contains the firmware source: upstream MeshCore 1.19.0 with its 
 
 The public refounding uses a pinned released MeshCore baseline (v1.19.0 for the current releases) and reviewed source/provenance. Private implementation history is not published. A public build supplies its own OTA trust anchors; signing identities and keys used by private deployments are not part of this repository.
 
-[MeshContinuum](https://git.deimos.dk/hoejriis/MeshContinuum), the Backend/Reader sister project, uses Apache-2.0 separately.
+[MeshContinuum](https://github.com/hoejriis/MeshContinuum), the Backend/Reader sister project, uses Apache-2.0 separately.
