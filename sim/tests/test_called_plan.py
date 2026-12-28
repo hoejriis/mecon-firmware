@@ -284,6 +284,15 @@ def test_a_change_with_no_mutants_gives_the_mutant_job_a_matrix_to_skip():
     assert job["if"].strip() == "needs.list.outputs.mutants != '[]'"
 
 
+def test_the_placeholder_asks_for_the_short_lane_and_batches_keep_theirs():
+    # the forge skips the placeholder only once a runner takes it: on the gating lane it waited behind sim jobs and held
+    # the gate of run 1009 for an hour (Issue #155). Real batches still go to the CI or nightly runners.
+    job = _wf("mutation.yml")["jobs"]["mutant"]
+    forge = job["runs-on"].split("github.server_url != 'https://github.com' && (", 1)[1]
+    assert forge.startswith("matrix.mutant.m == 'none' && 'short' || (matrix.mutant.nightly &&")
+    assert job["timeout-minutes"].startswith("${{ matrix.mutant.m == 'none' && 15 ||")
+
+
 def test_the_nightly_label_comes_from_the_matrix_not_the_event():
     # the forge evaluates runs-on itself, where a scheduled run's event reads as push: run 827's 24 shards got only the
     # image label (Issue #102). The plan and list steps, where the event is right, put the choice in each entry.

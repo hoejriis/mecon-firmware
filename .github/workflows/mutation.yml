@@ -139,7 +139,9 @@ jobs:
     # The weekly run and a run by hand go to the pool's nightly runners (the image label first, then the lane); a called
     # spot check keeps the gating lane. The batch says which (the list step's NIGHTLY): github.event_name here is the
     # forge's own reading, push for a scheduled run, so it cannot tell (Issue #102).
-    runs-on: ${{ github.server_url != 'https://github.com' && (matrix.mutant.nightly && fromJSON('["mecon-fw-ci", "nightly"]') || 'mecon-fw-ci') || (matrix.mutant.lane == 'self-hosted' && fromJSON('["self-hosted", "mecon-public", "X64"]') || 'ubuntu-latest') }}
+    # The placeholder of an empty list (m: none) is skipped by the `if` above, but on the forge only once a runner takes it:
+    # it asks for the short lane, so it is not queued behind sim and board jobs with the gate waiting on it (Issue #155).
+    runs-on: ${{ github.server_url != 'https://github.com' && (matrix.mutant.m == 'none' && 'short' || (matrix.mutant.nightly && fromJSON('["mecon-fw-ci", "nightly"]') || 'mecon-fw-ci')) || (matrix.mutant.lane == 'self-hosted' && fromJSON('["self-hosted", "mecon-public", "X64"]') || 'ubuntu-latest') }}
     # A batch takes 4.5 min typically and 9.7 min at the most (198 batches on main, 2026-10-30). A job that runs
     # three times that long is stuck or has lost its runner: it fails, and main's run goes red, rather than
     # sitting with no result. Batches have grown since: a full run on 2026-12-06 took 11 to 29 min a batch on the hosted
@@ -147,7 +149,7 @@ jobs:
     # has 2 CPUs on a shared host, where a batch ran over 27 min that day, so it got 60. On Forgejo every runner is
     # self-hosted with 2 CPUs per job on a shared host, and on 2026-12-16 a batch on a loaded host passed 60 min with nothing
     # stuck (Issue #30): the forge's one lane gets 120, as a self-hosted runner does; GitHub's hosted runners get 90.
-    timeout-minutes: ${{ (matrix.mutant.lane == 'self-hosted' || github.server_url != 'https://github.com') && 120 || 90 }}
+    timeout-minutes: ${{ matrix.mutant.m == 'none' && 15 || ((matrix.mutant.lane == 'self-hosted' || github.server_url != 'https://github.com') && 120 || 90) }}
     strategy:
       fail-fast: false
       matrix:
