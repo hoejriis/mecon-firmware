@@ -62,7 +62,7 @@ const char* const CAPABILITIES[] = {"hello", "status.get", "config.schema", "con
                                     "message.send", "message.get", "message.list", "message.ack",
                                     "inbox.list", "inbox.ack", "message.deliver", "lora.trace",
                                     "identity.delegate.put", "identity.delegate.delete", "identity.delegate.list",
-                                    "scope.default.get", "scope.default.set", "scope.default.clear", "audit.list"
+                                    "scope.default.get", "scope.default.set", "scope.default.clear", "audit.list", "debug.list"
                                     , "cli.run"
 #ifdef UPD_LORA
                                     , "update.manifest.part"
@@ -94,6 +94,7 @@ Status opDeviceReboot(OpContext& c);
 Status opDeviceResetW(OpContext& c);
 Status opBleBonds(OpContext& c);
 Status opAuditListW(OpContext& c);
+Status opDebugListW(OpContext& c);
 Status opCliRunW(OpContext& c);
 Status opNetClear(OpContext& c);
 Status opNetAnchor(OpContext& c);
@@ -230,6 +231,7 @@ const OpEntry OPS[] = {
   {"ble.bonds", opBleBonds, PRIV_READ, false},
   // The posture class (the CLI's `get audit`, the logs stream) is checked in the handler, as for sub.start logs.
   {"audit.list", opAuditListW, PRIV_READ, false},
+  {"debug.list", opDebugListW, PRIV_READ, false},   // a key to the device, on a link that may carry it: checked in the handler
   // One console line, signed (CliRunOps.h): the handler refuses an unsigned caller, the line is decided by the table.
   {"cli.run", opCliRunW, PRIV_WRITE, true},
 #if defined(ENABLE_WIFI_INTERFACE) || defined(ENABLE_MQTT)
@@ -444,6 +446,7 @@ Status opDeviceResetW(OpContext& c) {
 }
 
 Status opAuditListW(OpContext& c) { return opAuditList(c, MeconIface::streamAllow, self(c)); }
+Status opDebugListW(OpContext& c) { return opDebugList(c, MeconIface::debugAllow(self(c), Cli::C_POSTURE)); }
 Status opCliRunW(OpContext& c) { return self(c)->cliRunOp(c); }
 Status opNetClear(OpContext& c) {
   NetProfileHost h = self(c)->netHost();
@@ -602,8 +605,11 @@ Status opSubStart(OpContext& c) {
   MeconIface* m = self(c);
   int started;
   const uint32_t now = millis();
-  Status st = subStart(c, m->currentSubs(), m->streamsProduced(), now, &started, MeconIface::streamAllow, m);
+  Iface::SubSet* set = m->currentSubs();
+  const bool had_debug = set && set->s[SID_DEBUG].active;
+  Status st = subStart(c, set, m->streamsProduced(), now, &started, MeconIface::streamAllow, m, MeconIface::debugAllow);
   m->scheduleStream(started, now);
+  if (st == ST_OK && set && !had_debug && set->s[SID_DEBUG].active) m->debugReplay();   // the history first (DEBUG.md)
   return st;
 }
 
@@ -1190,6 +1196,13 @@ size_t MeconIface::onMqtt(const Cli::Context& ctx, const uint8_t* msg, size_t le
 
 void MeconIface::begin(MyMesh* mesh, const uint8_t device_id[16], uint32_t epoch, bool epoch_saved) {
   _mesh = mesh;
+  Debug::clockUser() = mesh;
+  Debug::clockFn() = [](void* u) -> uint32_t { return static_cast<MyMesh*>(u)->getRTCClock()->knownTime(); };
+  {   // the first entry of the boot: how it started
+    const uint32_t why = board.getResetReason();
+    const char* name = board.getResetReasonString(why);
+    Debug::Rec(Debug::E_BOOT_RESET).code((int32_t)why).str("name", name && strcmp(name, "Not available") ? name : nullptr);
+  }
   hexOf(_id_hex, device_id, 16);
   // the management channel's waits follow the radio in use (#81): a channel reply here, and the window for rf.request's replies on a slot
   _lora.setAirtime([](void*, size_t bytes) { return radio_driver.getEstAirtimeFor((int)bytes); }, nullptr);
@@ -1221,6 +1234,15 @@ void MeconIface::begin(MyMesh* mesh, const uint8_t device_id[16], uint32_t epoch
 // A stream beyond read (logs, the private streams) also needs the link that will carry it to be allowed it by itself: a
 // signature authorises the request, not the wire, so a signed sub.start on the open TCP port or a default-PIN BLE link
 // does not send positions or contacts over that link.
+// The debug ring: the request's context and the link's own, as for the streams beyond read (DebugOps.h).
+const char* MeconIface::debugAllow(void* user, uint8_t cls) {
+  MeconIface* m = static_cast<MeconIface*>(user);
+  uint8_t caller = 0;
+  const char* why = debugRefusal(m->_ctx, m->_link_ctx, m->_auth.enrolled(), cls, &caller);
+  if (why) auditDebugRefusal(m->_mesh ? m->_mesh->getRTCClock()->knownTime() : 0, caller);
+  return why;
+}
+
 bool MeconIface::streamAllow(void* user, uint8_t cls) {
   MeconIface* m = static_cast<MeconIface*>(user);
   if (!Cli::decide(m->_ctx, cls).allow) return false;
@@ -1479,6 +1501,32 @@ void MeconIface::drainLogs() {
     int n = writeLog(ev, sizeof(ev), _clock, _epoch, ts != 0, ts, a[j], j == 0 ? dropped : 0);
     if (n > 0) n = _prov.sign(STREAMS[SID_LOGS].name, ev, (size_t)n, sizeof(ev));   // signed like every event (#234)
     if (n > 0) sendEvent(SID_LOGS, ev, (size_t)n);
+  }
+}
+
+// The debug ring's new entries (and a new subscriber's history), as debug events within the stream's rate (DebugOps.h).
+void MeconIface::drainDebug() {
+  bool any = _mqtt_subs.s[SID_DEBUG].active;
+  for (Link& l : _links) any = any || l.subs.s[SID_DEBUG].active;
+  if (!any) {
+    _debug.skip();
+    return;
+  }
+  const uint32_t now = millis();
+  const uint32_t ts = _mesh->getRTCClock()->knownTime();
+  for (int j = 0; j < 4; j++) {   // a few a pass, so a replay does not hold the loop
+    bool history;
+    uint32_t dropped;
+    const Debug::Entry* e = _debug.poll(now, &history, &dropped);
+    if (!e) return;
+    HeapScope hs("stream.debug");
+    // static for the loop task's stack, as the logs' (#234); loop only
+    static char data[DEBUG_DATA_MAX];
+    static char ev[EVENT_ENVELOPE_FIXED + STREAM_NAME_MAX + DEBUG_DATA_MAX + EVENT_SIGN_ROOM];
+    int n = formatDebugData(data, sizeof(data), *e, history, dropped);
+    if (n > 0) n = writeEvent(ev, sizeof(ev), STREAMS[SID_DEBUG].name, ++_clock.seq[SID_DEBUG], _epoch, ts != 0, ts, data);
+    if (n > 0) n = _prov.sign(STREAMS[SID_DEBUG].name, ev, (size_t)n, sizeof(ev));
+    if (n > 0) sendEvent(SID_DEBUG, ev, (size_t)n);
   }
 }
 
@@ -2314,6 +2362,7 @@ void MeconIface::loop(uint32_t now) {
     tellMessages();
     tellInbox();
     drainLogs();   // beside streamTick, not inside it: a signed log event on top of its frame overran the loop stack (#234)
+    drainDebug();
     inventoryTick(now);
   }
   loraTick(now);

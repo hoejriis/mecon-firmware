@@ -26,6 +26,7 @@
 #include "ScreenFeed.h"
 #include "StandingOps.h"
 #include "Streams.h"
+#include "DebugOps.h"
 #include "MgmtChannel.h"
 #include "RegionOps.h"
 #include "MgmtSlot.h"
@@ -107,7 +108,7 @@ public:
   };
   static const uint32_t STREAMS_PRODUCED = (1u << SID_HEALTH) | (1u << SID_RADIO) | (1u << SID_POWER) |
                                            (1u << SID_RUNTIME) | (1u << SID_OBSERVATIONS) | (1u << SID_INVENTORY) |
-                                           (1u << SID_LOGS);
+                                           (1u << SID_LOGS) | (1u << SID_DEBUG);
 
   // epoch_saved: false when this boot's epoch could not be written, so it may repeat and nothing is signed.
   void begin(const Host& host, const uint8_t device_id[16], uint32_t epoch, bool epoch_saved);
@@ -217,6 +218,9 @@ public:
     if (stream == SID_RUNTIME && !_boot_sent) _boot_pending = true;
   }
   static bool streamAllow(void* self, uint8_t cls);
+  // The debug stream and debug.list (DebugOps.h): null to allow, else the reason; a refusal is audited.
+  static const char* debugAllow(void* self, uint8_t cls);
+  void debugReplay() { _debug.replay(); }
 
 private:
   static bool authorize(void* self, const OpEntry& op, const Request& req);
@@ -349,6 +353,7 @@ private:
   LoopGap _gap;
   bool _boot_sent = false, _boot_pending = false;   // the runtime boot event: once per epoch
   LogFeed _logs;
+  DebugFeed _debug;
   Print* _out = nullptr;   // the console, for events raised outside loop()
   // packet.transmit: one packet at a time, held here until the duty window lets it go now, so that its deadline is the
   // interface's to keep (a queued packet has none); its job ends transmitted, expired, failed or unknown.

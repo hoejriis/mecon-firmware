@@ -26,12 +26,13 @@ class LocationProvider;
 
 namespace Iface {
 
-enum StreamId : uint8_t { SID_HEALTH = 0, SID_RADIO, SID_POWER, SID_RUNTIME, SID_OBSERVATIONS, SID_CONNECTIVITY, SID_ENVIRONMENT, SID_INVENTORY, SID_LOGS, SID_LOCATION, SID_RF, SID_SCREEN, STREAM_COUNT };
+enum StreamId : uint8_t { SID_HEALTH = 0, SID_RADIO, SID_POWER, SID_RUNTIME, SID_OBSERVATIONS, SID_CONNECTIVITY, SID_ENVIRONMENT, SID_INVENTORY, SID_LOGS, SID_LOCATION, SID_RF, SID_SCREEN, SID_DEBUG, STREAM_COUNT };
 
 struct StreamDef {
   const char* name;
   uint16_t min_s, max_s, default_s;   // period bounds and default, seconds; all 0 for an event stream (no period)
   uint8_t cls;                        // the CLI privilege class a subscriber needs (Cli::Class: 0 read ... 3 posture)
+  bool keyed;                         // only for a key to the device, on a link that may carry it (DEBUG.md section 1)
   bool events() const { return default_s == 0; }
 };
 extern const StreamDef STREAMS[STREAM_COUNT];
@@ -64,8 +65,11 @@ struct SubSet {
 // allow(user, cls) says whether the caller may use a stream of that class; it decides with the caller's real context,
 // like the CLI line the data would come from. A caller that may not gets ST_REFUSED.
 typedef bool (*StreamAllowFn)(void* user, uint8_t cls);
+// A keyed stream (the debug stream) is decided by keyed(user, cls) instead: null to allow, else the refusal's reason,
+// which the answer carries. No keyed callback: a keyed stream is refused.
+typedef const char* (*KeyedAllowFn)(void* user, uint8_t cls);
 Status subStart(OpContext& c, SubSet* set, uint32_t supported, uint32_t now, int* started, StreamAllowFn allow,
-                void* allow_user);
+                void* allow_user, KeyedAllowFn keyed = nullptr);
 Status subStop(OpContext& c, SubSet* set, uint32_t supported);
 
 // Device-wide pacing: a stream runs at the shortest period any transport asked for, and each event is built once and

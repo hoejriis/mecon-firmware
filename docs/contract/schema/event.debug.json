@@ -1,0 +1,37 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/hoejriis/mecon-firmware/docs/contract/schema/event.debug.json",
+  "title": "Data of a debug event (DEBUG.md sections 3 to 5)",
+  "description": "One entry of the debug ring. A new subscription first gets the entries of this boot already in the ring, marked history, then each new entry as it is written. At most 20 events a second; an entry overwritten in the ring before it could be sent is counted in dropped of the next event, and debug.list still has every entry the ring holds. Never a secret (DEBUG.md section 2).",
+  "type": "object",
+  "required": ["seq", "up_ms", "ts", "sub", "ev", "dropped"],
+  "properties": {
+    "seq": {"type": "integer", "minimum": 0, "description": "The entry's number, counted per boot from 0 (not the event envelope's seq)"},
+    "up_ms": {"type": "integer", "minimum": 0, "description": "Milliseconds since boot when the entry was written"},
+    "ts": {"type": ["integer", "null"], "description": "Unix seconds when the entry was written; null while the device clock was not set"},
+    "sub": {"enum": ["boot", "wifi"], "description": "The subsystem; more are added as their events are"},
+    "ev": {"type": "string", "pattern": "^[a-z-]{1,16}$", "description": "The event, one of the sub's in DEBUG.md section 5"},
+    "code": {"type": ["integer", "null"], "description": "The platform's raw code, on the events that carry one; null when the platform gave none"},
+    "cut": {"const": true, "description": "A member did not fit the entry and was left out"},
+    "history": {"const": true, "description": "Written before this subscription started"},
+    "dropped": {"type": "integer", "minimum": 0},
+    "name": {"type": ["string", "null"]},
+    "profile": {"type": ["integer", "null"], "minimum": 0},
+    "ssid": {"type": "string"},
+    "blind": {"type": "boolean"},
+    "rssi": {"type": "integer"},
+    "ip": {"type": "string"},
+    "ms": {"type": "integer", "minimum": 0},
+    "heard": {"type": "integer", "minimum": 0},
+    "profiles": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["profile", "rssi"],
+        "properties": {"profile": {"type": "integer", "minimum": 0}, "rssi": {"type": "integer"}}
+      }
+    },
+    "why": {"enum": ["none-heard", "cooling", "no-profile"]}
+  }
+}

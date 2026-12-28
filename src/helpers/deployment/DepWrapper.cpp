@@ -66,7 +66,7 @@ static bool u32Field(const JsonDoc& d, const char* key, uint32_t* out) {
 
 static bool streamIsPrivate(const JsonDoc& d) {
   // inventory carries the entries; rf the managed devices' own replies to this Companion's rf.request (Streams.cpp)
-  static const char* const PRIVATE[] = { "screen", "location", "logs", "inventory", "rf" };
+  static const char* const PRIVATE[] = { "screen", "location", "logs", "inventory", "rf", "debug" };
   char name[33];
   int ta = jsonFind(d, 0, "args");
   int ts = ta >= 0 ? jsonFind(d, ta, "stream") : -1;
@@ -90,6 +90,7 @@ OpClass contractOpClass(const char* op, const JsonDoc& body) {
       strcmp(op, "identity.rotate") == 0)
     return OPC_SENSITIVE;
   if (strcmp(op, "identity.delegate.put") == 0) return OPC_SENSITIVE;   // the sealed key of a delegated identity (AUTHORITY 10b)
+  if (strcmp(op, "debug.list") == 0) return OPC_SENSITIVE;   // the debug ring's entries: what the debug stream carries (DEBUG.md)
   return OPC_JOB;
 }
 

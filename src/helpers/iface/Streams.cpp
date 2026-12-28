@@ -23,18 +23,19 @@ namespace Iface {
 
 // TELEMETRY.md section 2.
 const StreamDef STREAMS[STREAM_COUNT] = {
-  {"health", 5, 3600, 60, Cli::C_READ},
-  {"radio", 5, 3600, 60, Cli::C_READ},
-  {"power", 30, 3600, 300, Cli::C_READ},
-  {"runtime", 60, 3600, 300, Cli::C_READ},
-  {"observations", 0, 0, 0, Cli::C_READ},
-  {"connectivity", 10, 3600, 60, Cli::C_READ},
-  {"environment", 30, 3600, 300, Cli::C_READ},
-  {"inventory", 300, 3600, 3600, Cli::C_PRIVATE},   // entries on the Companion; counts only on the server roles
-  {"logs", 0, 0, 0, Cli::C_POSTURE},   // the audit ring: the same class as `get audit`
-  {"location", 30, 3600, 300, Cli::C_PRIVATE},   // private: the broker, the device's own links, a signed request
-  {"rf", 0, 0, 0, Cli::C_PRIVATE},   // the replies to this Companion's rf.request: the managed devices' own results
-  {"screen", 5, 3600, 60, Cli::C_PRIVATE},   // private: a frame can show message text; parts, sent by ScreenFeed
+  {"health", 5, 3600, 60, Cli::C_READ, false},
+  {"radio", 5, 3600, 60, Cli::C_READ, false},
+  {"power", 30, 3600, 300, Cli::C_READ, false},
+  {"runtime", 60, 3600, 300, Cli::C_READ, false},
+  {"observations", 0, 0, 0, Cli::C_READ, false},
+  {"connectivity", 10, 3600, 60, Cli::C_READ, false},
+  {"environment", 30, 3600, 300, Cli::C_READ, false},
+  {"inventory", 300, 3600, 3600, Cli::C_PRIVATE, false},   // entries on the Companion; counts only on the server roles
+  {"logs", 0, 0, 0, Cli::C_POSTURE, false},   // the audit ring: the same class as `get audit`
+  {"location", 30, 3600, 300, Cli::C_PRIVATE, false},   // private: the broker, the device's own links, a signed request
+  {"rf", 0, 0, 0, Cli::C_PRIVATE, false},   // the replies to this Companion's rf.request: the managed devices' own results
+  {"screen", 5, 3600, 60, Cli::C_PRIVATE, false},   // private: a frame can show message text; parts, sent by ScreenFeed
+  {"debug", 0, 0, 0, Cli::C_POSTURE, true},   // the debug ring (DEBUG.md): a key to the device, on a link that may carry it
 };
 
 int streamIndex(const char* name, size_t len) {
@@ -56,12 +57,17 @@ static int streamArg(OpContext& c, uint32_t supported) {
 }
 
 Status subStart(OpContext& c, SubSet* set, uint32_t supported, uint32_t now, int* started, StreamAllowFn allow,
-                void* allow_user) {
+                void* allow_user, KeyedAllowFn keyed) {
   *started = -1;
   const int s = streamArg(c, supported);
   if (s < 0) return ST_INVALID;
   const StreamDef& def = STREAMS[s];
-  if (!allow || !allow(allow_user, def.cls)) return ST_REFUSED;   // before anything else of the request is looked at
+  if (def.keyed) {   // before anything else of the request is looked at
+    const char* why = keyed ? keyed(allow_user, def.cls) : "not-permitted";
+    if (why) { c.error = why; return ST_REFUSED; }
+  } else if (!allow || !allow(allow_user, def.cls)) {
+    return ST_REFUSED;
+  }
   int64_t period = def.default_s, life = LIFE_DEFAULT_S;
   const int pt = jsonFind(*c.doc, c.req->args, "period_s"), lt = jsonFind(*c.doc, c.req->args, "lifetime_s");
   if (pt >= 0 && def.events()) { c.error = "no-period"; return ST_INVALID; }   // an event stream has no period

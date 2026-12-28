@@ -10,7 +10,7 @@ The contracts a manager implements to manage mecon-firmware devices. They need n
 | [Management authority](AUTHORITY.md) | Deployments, authority sets and rotation, signed requests and results, replay, caller kinds, local unlock, enrolment changes and recovery |
 | [Managed operations](OPERATIONS.md) | Every operation, with its class, roles and transports; jobs, owed results, confirm-or-revert and reset scopes |
 | [Telemetry](TELEMETRY.md) | The stream model, every stream and its fields, access and limits |
-| [Debugging](DEBUG.md) | The debug ring and stream, and the diagnostic reads, for a caller with a key to the device; a design, not built |
+| [Debugging](DEBUG.md) | The debug ring and stream, and the diagnostic reads, for a caller with a key to the device; the ring and stream on main, not yet in a release, the diagnostic reads not built |
 | [Signed updates](UPDATES.md) | Release anchors and manifests, preflight, who may offer, delivery per target, the update lifecycle |
 | [Management channel](MANAGEMENT_CHANNEL.md) | Binding one native channel as the management channel, with commit-or-revert |
 | [Management over LoRa](LORA_MANAGEMENT.md) | The device interface over point-to-point and channel LoRa |

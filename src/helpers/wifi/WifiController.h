@@ -54,6 +54,7 @@ private:
   bool _reboot_noted = false;             // this boot's reboot is counted (RebootLoop.h)
   bool _scanning = false;                 // a scan is running in the radio
   uint32_t _scan_t0 = 0;                  // when it was started
+  uint32_t _join_at = 0;                  // when the join in progress began (the debug ring's joined entry)
   uint32_t _scan_ev_at = 0;               // when loop() first saw its done event (0 = not yet)
   volatile bool _scan_armed = false;      // a scan of ours is running: the done event is ours to take
   volatile bool _ev_scan_done = false;    // the done event arrived (set from the event loop task)
