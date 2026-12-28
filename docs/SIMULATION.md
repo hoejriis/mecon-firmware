@@ -126,6 +126,8 @@ identity and channel table survive a cut at any byte or between write and rename
 
 Tests that wait on a node's first transmission after a boot are marked `@pytest.mark.timescale(10)`: the duty-cycle window is seeded at the limit on boot, so the first packet can wait for up to one 30 s bin of airtime to age out, and these tests run ten times faster than real time to keep that wait short.
 
+One firmware timer is held to the wall clock under a time scale: the serial reassembly timeout, which runs from a message's first frame (5 s on a device), is 5 s of real time whatever the scale, because the client on the node's serial port runs in real time. At 60 times real time 5 s of node time would be 83 ms of the client's time, and a loaded host stalls longer than that within one request (`src/helpers/iface/IfaceFrames.h`, `variants/sim/sim_runtime.cpp`). At real time it stays 5 s.
+
 ## Lock-step virtual time
 
 `--lockstep` replaces a node's clock with one the ether broker owns (`LockstepClock` in `variants/sim/sim_radio.cpp`;

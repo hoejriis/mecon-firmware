@@ -12,6 +12,7 @@
 #include <errno.h>
 #include "sim_config.h"
 #include "sim_clock.h"
+#include <helpers/iface/IfaceFrames.h>
 
 SimConfig& sim_cfg() { static SimConfig c; return c; }
 
@@ -35,6 +36,13 @@ RealClock& real() { static RealClock c; return c; }   // constructed on first us
 SimClock* sim_real_clock() { return &real(); }
 void sim_set_clock(SimClock* c) { g_override = c; }
 SimClock* sim_clock() { return g_override ? g_override : &real(); }
+
+// The serial reassembly timeout (src/helpers/iface/IfaceFrames.h), from a message's first frame: the device's 5 s of the
+// client's real time, so a node running faster than real time gives it time_scale times as much of its own.
+uint32_t Iface::simReassemblyTimeoutMs() {
+  const double scaled_ms = Iface::REASSEMBLY_DEVICE_TIMEOUT_MS * g_sim.time_scale;
+  return scaled_ms > Iface::REASSEMBLY_DEVICE_TIMEOUT_MS ? (uint32_t)scaled_ms : Iface::REASSEMBLY_DEVICE_TIMEOUT_MS;
+}
 
 unsigned long millis() { return (unsigned long)(uint32_t)(sim_clock()->nowUs() / 1000 + g_sim.millis_start); }
 unsigned long micros() { return (unsigned long)(uint32_t)sim_clock()->nowUs(); }

@@ -14,7 +14,18 @@ const size_t FRAME_HDR = 4;
 const size_t FRAME_PAYLOAD = 168;
 const size_t FRAME_MAX = FRAME_HDR + FRAME_PAYLOAD;
 const unsigned FRAME_MAX_COUNT = 25;      // 25 * 168 = 4200 >= MAX_MSG
-const uint32_t REASSEMBLY_TIMEOUT_MS = 5000;
+const uint32_t REASSEMBLY_DEVICE_TIMEOUT_MS = 5000;
+#if defined(SIM_FREE_HEAP)
+// The timeout runs from a message's first frame: the whole message must arrive within it. The simulator runs a node's
+// clock faster than real time while the client on its serial port runs on the wall clock: at 60 times, 5 s is 83 ms of
+// the client's time, and a loaded host stalls longer than that within one message. There the timeout is the device's
+// 5 s of real time, whatever the time scale (variants/sim/sim_runtime.cpp); at real time it is 5 s.
+// A macro, not a function, so the device's comparison in IfaceFrames.cpp keeps its text (the mutants name it).
+uint32_t simReassemblyTimeoutMs();
+#define REASSEMBLY_TIMEOUT_MS (::Iface::simReassemblyTimeoutMs())
+#else
+const uint32_t REASSEMBLY_TIMEOUT_MS = REASSEMBLY_DEVICE_TIMEOUT_MS;
+#endif
 const int QUEUE_MESSAGES = 8;
 const size_t RESULT_RESERVE = 512;        // queue bytes events may not use, so a short result (busy) always fits
 

@@ -112,10 +112,12 @@ def test_a_dip_shorter_than_the_mean_does_not_move_the_level(nodes, kind):
     level_is(i, "ok")
     changes = status(i)["battery_level_changes"]
     # a dip of a third of the time, to a critical voltage, in step with no window: a window ends inside one now and then,
-    # so a level taken from the last reading would trip; the mean of a window is about 3670 mV
+    # so a level taken from the last reading would trip. The mean of a window is about 3770 mV. The dips are timed on the
+    # wall clock, and a loaded host stretches them. 3300 mV is just below critical (3400), so the level stays ok until the
+    # dips fill 64% of the time; a deeper dip left less margin (45% at 3000 mV) and failed under load (Issue #153).
     end = time.time() + 8 * WINDOW_S
     while time.time() < end:
-        set_battery(n, 3000)
+        set_battery(n, 3300)
         time.sleep(0.5)
         set_battery(n, 4000)
         time.sleep(1.0)

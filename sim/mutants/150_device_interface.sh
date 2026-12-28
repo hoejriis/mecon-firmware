@@ -3,6 +3,7 @@
 mutate iface_auth_refused_handler_still_runs src/helpers/iface/IfaceDispatch.cpp "else if (!_auth || !_auth(_auth_user, *op, req)) {" "else if (false) {" unit:test_iface
 mutate iface_dedupe_cache_returns_nothing src/helpers/iface/IfaceCache.h "if (!_e[i].used || strcmp(_e[i].id, id) != 0) continue;" "if (true) continue;" unit:test_iface
 mutate iface_reassembly_timeout_ignored src/helpers/iface/IfaceFrames.cpp "if (_active && (uint32_t)(now_ms - _start) >= REASSEMBLY_TIMEOUT_MS)" "if (false)" unit:test_iface
+mutate sim_reassembly_floor_ignored variants/sim/sim_runtime.cpp '  return scaled_ms > Iface::REASSEMBLY_DEVICE_TIMEOUT_MS ? (uint32_t)scaled_ms : Iface::REASSEMBLY_DEVICE_TIMEOUT_MS;' '  return Iface::REASSEMBLY_DEVICE_TIMEOUT_MS;' sim/tests/test_device_interface.py::test_at_sixty_times_real_time_a_request_whose_frames_are_300_ms_apart_is_still_whole
 mutate iface_id_charset_unchecked src/helpers/iface/IfaceEnvelope.cpp "req.id, sizeof(req.id), CS_ID, 1)" "req.id, sizeof(req.id), CS_ANY, 1)" unit:test_iface
 mutate iface_duplicate_keys_accepted src/helpers/iface/IfaceJson.cpp "if (keyEq(d, keys[j], c)) return J_DUP_KEY;" "if (false) return J_DUP_KEY;" unit:test_iface
 mutate iface_new_xid_does_not_discard src/helpers/iface/IfaceFrames.cpp "if (_active && xid != _xid) drop();   // one message at a time: the newer one wins" "" unit:test_iface

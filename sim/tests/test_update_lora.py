@@ -164,7 +164,10 @@ def test_an_image_arrives_over_lora_installs_attests_and_is_confirmed(nodes):
     install_and_confirm(n, img, "lo-1")
 
 
-@pytest.mark.timescale(10)
+# At 4x, not the 10x of the other tests here: the frames come over the serial port on the wall clock, and the board answers
+# a block early after 8 s of its own time without a frame. At 10x that is 0.8 s of wall time, which a loaded host
+# exceeded (Issue #153); at 4x it is 2 s. The 40 s window is then 10 s of wall time, for 72 frames.
+@pytest.mark.timescale(4)
 def test_a_transfer_pauses_at_its_window_and_a_reboot_keeps_it_until_the_same_manifest_resumes_it(nodes):
     img = image(30000)   # 261 frames
     n, d = start(nodes, "lp", 62)
@@ -175,8 +178,8 @@ def test_a_transfer_pauses_at_its_window_and_a_reboot_keeps_it_until_the_same_ma
     t = Transfer(d, img, res, "lp-1")
     for base in range(0, 72, 8):
         assert t.block(base) == (base, base + 8, 0xFF)
-    # The window ends (40 s of the device's clock, 4 s here): the job is paused, not failed.
-    g = wait_for(lambda: job_get(d, "lp-1")["state"] == "paused" and job_get(d, "lp-1"), "pause at the window")
+    # The window ends (40 s of the device's clock, 10 s here): the job is paused, not failed.
+    g = wait_for(lambda: job_get(d, "lp-1")["state"] == "paused" and job_get(d, "lp-1"), "pause at the window", timeout=30.0)
     assert (g["next"], g["frames_total"], g["window_end"], g["reason"]) == (72, 261, RTC + 40, "window"), g
     assert t.send(72) is None and job_get(d, "lp-1")["next"] == 72, "a frame that arrives while paused is dropped"
     # The one-job lock holds while paused.

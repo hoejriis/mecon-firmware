@@ -52,6 +52,23 @@ def test_a_burst_of_broken_frames_answers_incomplete_once(nodes):
     assert len(burst(21)) == 1, "a later burst is told again"
 
 
+
+@pytest.mark.timescale(60)
+def test_at_sixty_times_real_time_a_request_whose_frames_are_300_ms_apart_is_still_whole(nodes):
+    """The reassembly timeout runs from a message's first frame. At 60 times real time the device's 5 s is 83 ms of the
+    client's wall clock, and a loaded CI host stalled the client longer than that within one request: rf.bulk answered
+    `incomplete`. The simulator gives the client the device's 5 s of real time (src/helpers/iface/IfaceFrames.h), so a
+    request whose last frame leaves about 0.9 s after its first is still whole; without it, it outlasts 83 ms."""
+    n, (c, i) = start(nodes, "gap60")
+    env = i.envelope("clock.get", {"pad": "g" * 600})
+    frames = mecon_iface.fragment(json.dumps(env).encode(), 9)
+    assert len(frames) > 2
+    for f in frames:
+        c._send(f)
+        time.sleep(0.3)
+    r = i.wait_result(env["id"], timeout=10)
+    assert r["status"] == "ok", r
+
 def test_hello_reports_identity_versions_and_capabilities(nodes):
     n, (c, i) = start(nodes)
     r = i.request("hello")
