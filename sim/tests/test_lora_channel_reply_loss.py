@@ -10,14 +10,15 @@ import test_lora_management as tlm
 from test_deployment_authority import wrap
 from test_lora_management import CH, on_channel, target
 
-SCALE = 10                  # nodes run 10x real time: a 1.7 s frame takes ~170 ms of wall clock (20x lost frames on a loaded host)
 SLOW = "869.525,125,10,5"   # `set radio freq,bw,sf,cr`: the 10% band, BW 125 kHz, SF10, CR 4/5 (the private bench's setting)
 N = 10
-CLEAR_S = 12.0 / SCALE      # wall seconds of quiet air before a request: 12 s of node time, past the ~8 s a reply's repeats last
+CLEAR_US = 12e6             # quiet air before a request, in broker time: past the ~8 s a reply's repeats last
+WAIT_S = 90.0               # wall seconds a request waits for its reply (about 15 s on an idle host)
+BUDGET_S = 1800.0           # wall seconds for the whole run (about 140 on an idle host): a wedged run fails inside the job limit
 TRIES = 3                   # a request that never reached the target is sent again, as a manager does on a timeout
 
 
-@pytest.mark.timescale(SCALE)
+@pytest.mark.lockstep()
 def test_every_channel_reply_arrives_whole_at_sf10_with_repeaters_in_range(ether, nodes, monkeypatch):
     # The helpers of test_lora_management set each node's radio from its module-level FAST: here that is the slow setting, for the
     # manager, the target and both repeaters. The tx delay stays at its default (0.5).
@@ -30,13 +31,15 @@ def test_every_channel_reply_arrives_whole_at_sf10_with_repeaters_in_range(ether
         for b in names[i + 1:]:
             ether.set_link(a, b)
     whole, missing, lost, sizes = 0, [], [], set()
+    t0 = time.monotonic()
     for k in range(N):
         for attempt in range(TRIES):
-            time.sleep(CLEAR_S)
+            assert time.monotonic() - t0 < BUDGET_S, "over the wall budget at request %d try %d: the simulator is stuck" % (k, attempt)
+            assert ether.wait_until_us(ether.now_us() + CLEAR_US, timeout=120.0)
             since = len(ether.tx_log)
-            # the event subscription lasts lifetime_s of node time, which runs SCALE times real time: renew it for each request
+            # the event subscription lasts lifetime_s of node time: renew it for each request
             assert m.i.request("sub.start", {"stream": "rf", "lifetime_s": 300})["status"] == "ok"
-            r = m.send(d.node_key, wrap(d.node_key, "status.get", job=None, rid="cl%d" % k), slot=CH, timeout=12.0)
+            r = m.send(d.node_key, wrap(d.node_key, "status.get", job=None, rid="cl%d" % k), slot=CH, timeout=WAIT_S)
             st = m.i.request("status.get")
             rf = st.get("result", {}).get("rf") or {"status": st}
             print("request", k, "try", attempt, "reply", "whole" if r else "NONE",
@@ -57,7 +60,8 @@ def test_every_channel_reply_arrives_whole_at_sf10_with_repeaters_in_range(ether
             missing.append(k)   # a reply went out and did not arrive whole, or the request never got through in TRIES
     print("target lora", d.i.request("status.get")["result"].get("lora"), "reply bytes", sorted(sizes))
     print("manager heard (frame idx, time) of the last reply", m.i.request("lora.trace")["result"]["heard"][:12])
-    # Without the channel waits none of the ten arrives whole. Under host load one in ten can still lose a frame at the manager
-    # (Issue #138, which tightens this back to none).
+    # Without the channel waits none of the ten arrives whole. On lock-step time the run is the same every time, whatever the
+    # host load: one reply in ten (request 9) still loses its first frame to a repeater's late copy of the request
+    # (Issue #148, which tightens this back to none).
     assert len(missing) <= 1, "%d of %d channel replies whole; no whole reply for requests %s (lost and sent again: %s)" % (
         whole, N, missing, lost)
