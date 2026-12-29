@@ -12,8 +12,6 @@ mutate clirun_posture_unchecked examples/companion_radio/MeconIface.cpp '  ctx.p
 mutate clirun_record_unmasked $F '  snprintf(out, cap, "%.*s***", (int)(rest - line), line);' '  snprintf(out, cap, "%s", line);' $T::test_the_record_masks_every_secret_and_the_reply_does_not_echo_it
 # the reply scrub is belt and braces since CommonCLI's `password` stopped echoing the new password, so no sim reply carries the
 # secret any more; the native case's console stub still echoes it
-mutate clirun_reply_unscrubbed $F '  if (secret) scrub(reply, cap, secret, secret_len);' '' $U
-mutate clirun_reboot_runs $F '  else if (r.cls == Cli::C_REBOOT || reboots(cmd)) refusal = "reboots";' '  else if (r.cls == Cli::C_REBOOT) refusal = "reboots";' $U
 mutate clirun_unit_unsigned $F '  if (h.ctx.auth != Cli::A_SIGNED) refusal = "signature-required";
   else if' '  if (h.ctx.auth == Cli::A_NONE) refusal = "signature-required";
   else if' $U

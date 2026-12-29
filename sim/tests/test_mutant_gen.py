@@ -43,11 +43,22 @@ extern "C" { void c_one(void) { } }
 
 def test_each_operator():
     assert made("void f() {\n  if (a < b && ok(a)) g(1);\n}\n") == {
-        "f#negate1": "if (!(a < b && ok(a))) g(1);", "f#boundary1": "if (a <= b && ok(a)) g(1);",
+        "f#negate1": "if (!(a < b && ok(a))) g(1);", "f#guard1": "if (false) g(1);",
+        "f#part1": "if (ok(a)) g(1);", "f#part2": "if (a < b ) g(1);", "f#boundary1": "if (a <= b && ok(a)) g(1);",
         "f#call1": "if (a < b && ok(a)) (void)0;", "f#constant1": "if (a < b && ok(a)) g(2);"}
     assert made("bool f() {\n  return a == b ? true : c;\n}\n") == {
         "f#negate1": "return a != b ? true : c;", "f#constant1": "return a == b ? false : c;"}
     assert made("void f() {\n  o->p.q(x);\n  n = 0x0Fu;\n}\n") == {"f#call1": "(void)0;", "f#constant1": "n = 0x10u;"}
+
+
+def test_each_part_of_a_condition_goes_with_the_operator_that_binds_it():
+    def parts(line):
+        return [v for k, v in made("void f() {\n  %s\n}\n" % line).items() if "#part" in k]
+    assert parts("return a && !b(c, d) || e;") == ["return !b(c, d) || e;", "return a  || e;", "return a && !b(c, d) ;"]
+    assert parts("return a || b && c;") == ["return b && c;", "return a || c;", "return a || b ;"]
+    assert parts("return x || (y && z);") == ["return x || (z);", "return x || (y );", "return (y && z);", "return x ;"]
+    assert parts("v = p && q ? r : s;") == ["v = q ? r : s;", "v = p  ? r : s;"]
+    assert parts("T&& r = std::move(p);") == parts("auto g = [](int&& a) { };") == []
 
 
 def test_what_is_left_alone():
@@ -68,7 +79,7 @@ def test_an_edit_outside_a_function_keeps_its_ids():
     src = "int a() { return 1; }\nint b() {\n  if (x) return 2;\n  return 3;\n}\n"
     moved = "// new\nint c() { return 9; }\n" + src.replace("return 1", "return 7 + 7")
     of_b = [[m.id for m in g.generate("f", s) if m.function == "b"] for s in (src, moved)]
-    assert of_b[0] == of_b[1] == ["f::b#negate1", "f::b#constant1", "f::b#constant2"]
+    assert of_b[0] == of_b[1] == ["f::b#negate1", "f::b#guard1", "f::b#constant1", "f::b#constant2"]
 
 
 def test_every_module_exists_has_mutants_and_names_unit_tests():
@@ -103,6 +114,9 @@ def test_a_change_runs_the_mutants_of_the_functions_it_touches(monkeypatch):
     assert [m.function for m in g.spot(DIFF)] == ["a", "c"]
     assert g.spot(DIFF.replace("x.h", "z.h")) == []
     assert len(g.spot(DIFF, 1)) == 1
+    src = src.replace("  one", "  if (x && y) g(1);")   # a condition's mutants go before the others
+    assert [m.id.split("#")[1] for m in g.spot(DIFF, 4)] == ["negate1", "guard1", "part1", "part2"]
+    assert len(g.spot(DIFF, 5)) == 5
 
 
 def test_every_mutant_has_its_night():
@@ -151,7 +165,7 @@ def test_a_run_gives_no_verdict_when_the_clean_tests_fail(tree):
 
 @pytest.mark.parametrize("code,out,verdict", [
     (0, "", "survived"), (1, "[  FAILED  ] A.B", "killed"), (1, "1 failed, 3 succeeded", "killed"),
-    (1, "Program received signal SIGSEGV", "killed"), (1, "error: expected ';'", "invalid"), (None, "", "killed")])
+    (1, "Program received signal SIGSEGV", "killed"), (1, "error: expected ';'", "invalid"), (None, "", "timeout")])
 def test_the_verdict_of_a_unit_run(monkeypatch, code, out, verdict):
     def run(cmd, timeout, **kw):
         assert cmd[-4:] == ["-f", "test_a", "-f", "test_b"]
@@ -166,8 +180,35 @@ def test_the_report_counts_per_module_and_names_survivors():
     rows = [{"id": "a.h::N::f#negate1", "verdict": "killed"}, {"id": "a.h::N::f#call2", "verdict": "survived"},
             {"id": "a.h::g#call1", "verdict": "killed"}, {"id": "b.h::h#constant1", "verdict": "invalid"}]
     text = g.report(rows)
-    assert "| `a.h` | 2 | 1 | 0 |" in text and "| `b.h` | 0 | 0 | 1 |" in text
+    assert "| `a.h` | 2 | 1 | 0 | 0 |" in text and "| `b.h` | 0 | 0 | 0 | 1 |" in text
     assert "| `a.h::N::f` | 1 | 1 | call2 |" in text and "a.h::g`" not in text
+
+
+def test_one_survivor_more_than_recorded_fails():
+    rows = [{"id": "a.h::N::f#negate%d" % n, "verdict": "survived"} for n in (3, 12)] + [{"id": "a.h::g#call1", "verdict": "killed"}]
+    assert g.survivors(rows) == {"a.h::N::f negate": 2}
+    text = "# why\n" + "\n".join("%s %d" % kv for kv in g.survivors(rows).items()) + "\n"
+    assert g.beyond(rows, g.known(text)) == []
+    assert g.beyond(rows, {"a.h::N::f negate": 1}) == ["a.h::N::f negate: 2 survived, 1 known: negate3, negate12"]
+    assert len(g.beyond(rows, {"a.h::N::f call": 9})) == 1   # another operator's count does not cover it
+
+
+def test_the_check_reads_the_record(tree, capsys):
+    (tree / "sim").mkdir()
+    (tree / g.SURVIVORS).write_text("m.h::f constant 1\n")
+    r = tree / "r"
+    for ids, code in ((["m.h::f#constant1"], 0), (["m.h::f#constant1", "m.h::f#constant2"], 1), ([], 1)):   # nothing run is no pass
+        r.write_text("".join(json.dumps({"id": i, "verdict": "survived"}) + "\n" for i in ids))
+        assert g.main(["x", "check", str(r)]) == code, capsys.readouterr().out
+
+
+def test_every_recorded_survivor_names_a_function_that_has_such_mutants():
+    made_ = {}
+    for m in g.every():
+        key = g.re.sub(r"#(\D+)\d+$", r" \1", m.id)
+        made_[key] = made_.get(key, 0) + 1
+    stale = {k: n for k, n in g.known(g.read(g.SURVIVORS)).items() if n > made_.get(k, 0)}
+    assert not stale, "renamed or gone: move or remove these lines of %s: %s" % (g.SURVIVORS, stale)
 
 
 def test_the_workflows_use_it():
@@ -179,5 +220,7 @@ def test_the_workflows_use_it():
     assert "mutant_gen.py spot src.diff" in step and step.index("mutant_gen.py spot") < step.index("called_plan.py \"$EVENT\"")
     assert jobs["generated"]["env"]["IDS"].count("needs.list.outputs.generated") == 1
     night = wf("mutant-report.yml")["jobs"]
-    assert night["mutants"]["strategy"]["matrix"]["part"] == [0, 1, 2, 3]
-    assert "NR % 4 == p" in str(night["mutants"]["steps"]) and night["report"]["needs"] == "mutants"
+    for steps in (jobs["generated"]["steps"], night["report"]["steps"]):
+        assert "mutant_gen.py check" in steps[-1]["run"]
+    assert night["mutants"]["strategy"]["matrix"]["part"] == [0, 1, 2, 3, 4, 5]
+    assert "NR % 6 == p" in str(night["mutants"]["steps"]) and night["report"]["needs"] == "mutants"

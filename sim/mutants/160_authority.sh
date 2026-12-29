@@ -10,7 +10,6 @@ mutate deploy_duplicate_runs_again src/helpers/iface/DeployAuth.cpp '    if (rv 
 mutate deploy_replay_runs src/helpers/iface/DeployAuth.cpp '    if (rv == Dep::RV_TOO_OLD) {' '    if (false) {' $DA::test_an_older_job_id_is_a_replay_and_a_newer_one_runs
 mutate deploy_unsigned_write_after_enrolment src/helpers/iface/DeployAuth.cpp '  if (_dep_ls != Dep::LS_ABSENT && !_signed && !plain_read &&' '  if (false && !_signed && !plain_read &&' $DA::test_unsigned_writes_are_refused_once_enrolled_but_reads_work
 mutate deploy_signed_principal_may_erase src/helpers/cli/CliPolicy.h '    /* signed         N */ { CLI_ROW(ALLOW,           ALLOW,           NOT_PERMITTED,   ALLOW,           NOT_PERMITTED,   ALLOW, ALLOW, ALLOW),' '    /* signed         N */ { CLI_ROW(ALLOW,           ALLOW,           NOT_PERMITTED,   ALLOW,           ALLOW,           ALLOW, ALLOW, ALLOW),' unit:test_cli_engine
-mutate deploy_signed_context_follows_the_signature_not_the_transport src/helpers/cli/CliPolicy.h '  if (c.remote != wire_remote) return P_UNTRUSTED;   // a local-looking remote caller, or the reverse: fail closed' '' unit:test_cli_engine
 # --- the second slice (AUTHORITY.md sections 4, 9, 11): the provisioned marker, deployment.reset, the recovery paths
 mutate deploy_marker_ignored_at_load src/helpers/iface/DeployAuth.cpp '    // No copy of the record, but the provisioned marker says there was one: corrupt, never absent (section 4).
     _dep_ls = Dep::withMarker(Dep::LS_ABSENT, Dep::markerRead());' '    _dep_ls = Dep::LS_ABSENT;' $DA::test_the_provisioned_marker_makes_lost_files_corrupt_not_absent
@@ -29,7 +28,6 @@ mutate deploy_enrolled_rule_dropped_from_the_table src/helpers/cli/CliPolicy.h '
 mutate deploy_enrolled_rule_takes_the_cables_destructive_class src/helpers/cli/CliPolicy.h '      !(p == P_CABLE && cls == C_DESTRUCTIVE) && !unlock_posture)' '      false)' unit:test_cli_engine
 mutate deploy_marker_alone_reads_as_absent src/helpers/deployment/DepMarker.h 'return (ls == LS_ABSENT && m == MK_PRESENT) ? LS_CORRUPT : ls;' 'return ls;' unit:test_dep_state
 mutate deploy_remote_reboot_unsigned_when_enrolled src/helpers/cli/CliPolicy.h ' && !(cls == C_REBOOT && !c.remote && p != P_NETCON_ADMIN) &&' ' && !(cls == C_REBOOT) &&' unit:test_cli_engine
-mutate enrolled_ethernet_console_reboots src/helpers/cli/CliPolicy.h ' && !c.remote && p != P_NETCON_ADMIN) &&' ' && !c.remote) &&' unit:test_cli_engine
 mutate deploy_frames_not_told_enrolled examples/companion_radio/MyMesh.cpp '    fctx.enrolled = _iface.enrolled();' '    (void)0;' sim/tests/test_deployment_authority.py::test_a_signed_config_apply_runs_and_a_resend_runs_nothing
 
 # ---- the authority layer on the Repeater and Room server console
@@ -38,7 +36,6 @@ mutate server_enrolled_flag_not_published src/helpers/iface/DeployAuth.cpp '  Cl
 mutate server_contexts_ignore_the_enrolled_flag src/helpers/cli/CliCaller.h '  c.enrolled = s.enrolled;' '  c.enrolled = false;' unit:test_cli_engine
 mutate server_remote_admin_not_told_enrolled src/helpers/cli/CliCaller.h '  c.enrolled = s.enrolled;' '  c.enrolled = s.enrolled && !c.remote;' $DS::test_lora_remote_admin_keeps_reads_only_once_enrolled
 mutate server_signed_line_not_the_signed_principal src/helpers/iface/DeployAuth.cpp '  if (_env.publish_caller) Cli::serverCaller().signed_line = true;' '' $DS::test_a_signed_config_apply_runs_once_and_its_duplicate_and_replay_run_nothing
-mutate server_signed_promotion_for_any_caller src/helpers/cli/CliCaller.h '  if (s.signed_line && console) c.auth = A_SIGNED;' '  if (s.signed_line) c.auth = A_SIGNED;' unit:test_cli_engine
 mutate server_console_ignores_signed_wrappers src/helpers/iface/ConsoleIface.cpp '        if (DeployAuth::isWrapper(_line, _len))' '        if (false)' $DS::test_a_signed_config_apply_runs_once_and_its_duplicate_and_replay_run_nothing
 mutate server_console_unsigned_write_allowed_once_enrolled src/helpers/iface/ConsoleIface.cpp '    case DeployAuth::PRE_DENY: return false;' '    case DeployAuth::PRE_DENY: return true;' $DS::test_unsigned_writes_are_refused_once_enrolled_over_the_console
 mutate server_console_has_no_deployment_reset src/helpers/iface/ConsoleIface.cpp '  {"deployment.reset", opDeployReset, PRIV_WRITE, true},' '  {"deployment.resetx", opDeployReset, PRIV_WRITE, true},' $DS::test_a_signed_reset_over_the_console_unenrols_and_keeps_the_rest
@@ -68,14 +65,9 @@ mutate unlock_cli_flag_not_stamped examples/companion_radio/MyMesh.cpp '      ct
 mutate unlock_server_cli_flag_not_published src/helpers/iface/ConsoleIface.cpp '    Cli::serverCaller().unlocked = consoleUnlocked;   // the console lines of the stock CLI see the unlock too' '' $DS::test_the_console_unlock_opens_the_posture_in_normal_and_nothing_else
 mutate unlock_policy_opens_hardened_posture src/helpers/cli/CliPolicy.h '  const bool unlock_posture = unlockManagement(c) && cls == C_POSTURE && c.posture == 0 && !(flags & F_NO_UNLOCK);' '  const bool unlock_posture = unlockManagement(c) && cls == C_POSTURE;' unit:test_cli_engine
 mutate unlock_policy_opens_writes src/helpers/cli/CliPolicy.h '  const bool unlock_posture = unlockManagement(c) && cls == C_POSTURE && c.posture == 0 && !(flags & F_NO_UNLOCK);' '  const bool unlock_posture = unlockManagement(c) && c.posture == 0;' unit:test_cli_engine
-mutate unlock_policy_honoured_for_any_principal src/helpers/cli/CliPolicy.h 'inline bool unlockManagement(const Context& c) { return c.unlocked && principalOf(c) == P_CABLE; }' 'inline bool unlockManagement(const Context& c) { return c.unlocked; }' unit:test_cli_engine
 mutate unlock_hmac_ignores_the_message src/helpers/deployment/DepHmac.cpp '  update(&c, msg, msg_len);' '' unit:test_dep_hmac
 mutate unlock_compare_checks_one_byte src/helpers/deployment/DepHmac.cpp '  for (size_t i = 0; i < n; i++) diff |= (uint8_t)(a[i] ^ b[i]);' '  for (size_t i = 0; i < 1 && i < n; i++) diff |= (uint8_t)(a[i] ^ b[i]);' unit:test_dep_hmac
-mutate unlock_set_unlock_not_sensitive src/helpers/deployment/DepWrapper.cpp ' || strcmp(op, "deployment.set_unlock") == 0 || strcmp(op, "deployment.continuity.put") == 0 ||
-      strcmp(op, "identity.rotate") == 0)' ' || strcmp(op, "deployment.continuity.put") == 0 ||
-      strcmp(op, "identity.rotate") == 0)' unit:test_dep_wrapper
 
-mutate unlock_salvage_takes_the_older_frame src/helpers/deployment/DepState.cpp '      if (s->has_salvage && gen <= best) continue;' '' unit:test_dep_state
 
 # --- second review (H1): the rescue console's file commands
 mutate rescue_files_not_locked examples/companion_radio/MyMesh.cpp '    if (file_cmd && rescueFilesLocked()) {' '    if (false) {' sim/tests/test_deployment_authority.py::test_the_rescue_file_commands_are_refused_while_a_record_exists_healthy_or_corrupt
@@ -87,15 +79,12 @@ mutate rescue_files_open_in_hardened examples/companion_radio/MyMesh.cpp '  retu
 mutate provision_unsigned_over_ble src/helpers/iface/DeployAuth.cpp '  const bool present = cx.transport == Cli::T_USB && cx.auth == Cli::A_CABLE;' '  const bool present = (cx.transport == Cli::T_USB && cx.auth == Cli::A_CABLE) || (cx.transport == Cli::T_BLE && cx.auth == Cli::A_PAIRED_PIN);' sim/tests/test_deployment_authority.py::test_an_unsigned_first_provisioning_over_ble_is_refused_whatever_the_pin_and_the_cable_still_works
 
 # --- second review (M2): signed lowering, and Hardened only with a local unlock secret in the record
-mutate posture_signed_may_not_lower src/helpers/cli/CliPolicy.h '(flags & F_CABLE_ONLY) && p != P_CABLE && p != P_SIGNED) r = R_NOT_PERMITTED;' '(flags & F_CABLE_ONLY) && p != P_CABLE) r = R_NOT_PERMITTED;' unit:test_cli_engine
-mutate posture_hardened_without_secret_allowed src/helpers/cli/CliPolicy.h '  if (r == R_ALLOW && (flags & F_RAISES) && c.enrolled && !c.has_unlock_secret) r = R_NO_UNLOCK_SECRET;' '' unit:test_cli_engine
 mutate posture_raise_not_flagged src/helpers/cli/CliRegistry.h 'r.flags = strcmp(arg, "hardened") != 0 ? F_CABLE_ONLY : F_RAISES;' 'r.flags = strcmp(arg, "hardened") != 0 ? F_CABLE_ONLY : 0;' unit:test_cli_engine
 mutate posture_companion_secret_not_told examples/companion_radio/MyMesh.cpp 'the rescue console
     ctx.has_unlock_secret = _iface.hasUnlockSecret();' 'the rescue console' sim/tests/test_deployment_authority.py::test_an_unlocked_cable_may_enter_hardened_because_the_record_holds_the_secret_and_without_one_nobody_unsigned_may
 mutate posture_server_secret_not_told src/helpers/cli/CliCaller.h '  c.has_unlock_secret = s.has_secret && s.has_secret(s.has_secret_user);' '  c.has_unlock_secret = false;' sim/tests/test_deployment_authority_server.py::test_an_unlocked_console_may_enter_hardened_because_the_record_holds_the_secret
 
 # --- second review (L1): a damaged marks copy blocks every member
-mutate marks_fallback_not_detected src/helpers/deployment/DepRecord.cpp '  if (out->state == LS_OK) out->other_damaged = c[1 - out->slot]->data && !intact[1 - out->slot];' '' unit:test_dep_state
 mutate marks_fallback_trusted src/helpers/deployment/DepState.cpp 'reconcileMarks(distrust ? nullptr : &lm.marks, s->set, &s->marks);' 'reconcileMarks(s->marks_lost ? nullptr : &lm.marks, s->set, &s->marks);' sim/tests/test_deployment_authority.py::test_a_damaged_marks_copy_blocks_every_member_so_a_captured_request_cannot_run_again
 mutate marks_fallback_not_reported src/helpers/iface/DeployAuth.cpp '  w.key("marks_fallback"); w.boolean(s.marks_fallback);' '  w.key("marks_fallback"); w.boolean(false);' sim/tests/test_deployment_authority.py::test_a_damaged_marks_copy_blocks_every_member_so_a_captured_request_cannot_run_again
 
@@ -151,7 +140,6 @@ DB=sim/tests/test_device_id_binding.py
 mutate devid_domain_wrong src/helpers/iface/DevIdSig.h 'const char DEVID_DOMAIN[] = "MECON-DEVID-v1";' 'const char DEVID_DOMAIN[] = "MECON-DEVID-v0";' unit:test_deployment_vectors
 mutate devid_key_not_signed src/helpers/iface/DevIdSig.h '  memcpy(out + n, node_key, 32);' '  memset(out + n, 0, 32);' unit:test_deployment_vectors
 mutate devid_nonce_not_signed src/helpers/iface/DevIdSig.h '  return n + nl;' '  return n;' unit:test_deployment_vectors
-mutate devid_nonce_unchecked src/helpers/iface/DevIdSig.h '  if (nl && !devIdNonceValid(nonce, nl)) return 0;' '  if (false) return 0;' unit:test_deployment_vectors
 mutate devid_nonce_one_too_long src/helpers/iface/DevIdSig.h 'len > DEVID_NONCE_MAX) return false;' 'len > DEVID_NONCE_MAX + 1) return false;' unit:test_deployment_vectors
 mutate devid_hello_companion_unsigned examples/companion_radio/MeconIface.cpp '  const Status ds = writeDeviceIdSig(c, mesh->self_id, m->deviceIdHex());' '  const Status ds = ST_OK;' $DB::test_companion_hello_and_cli_sign_the_device_id
 mutate devid_hello_console_unsigned src/helpers/iface/ConsoleIface.cpp '    const Status ds = writeDeviceIdSig(c, *m->host().identity, m->deviceIdHex());' '    const Status ds = ST_OK;' $DB::test_console_hello_and_cli_sign_the_device_id
@@ -174,7 +162,6 @@ mutate prov_console_boot_unsigned src/helpers/iface/ConsoleIface.cpp '      if (
 mutate prov_console_logs_unsigned src/helpers/iface/ConsoleIface.cpp '      if (n > 0) n = _prov.sign(STREAMS[SID_LOGS].name, ev, (size_t)n, sizeof(ev));   // signed like every event (#234)' '' $PV::test_console_boot_and_log_events_are_signed
 # A private sub.start uses its nonce alone (#293): no mark, so no flash write for a renewal
 mutate private_sub_moves_the_mark src/helpers/iface/DeployAuth.cpp '  if (v.cls == Dep::OPC_JOB || v.cls == Dep::OPC_SENSITIVE) {' '  if (v.cls != Dep::OPC_PLAIN) {' sim/tests/test_private_streams.py::test_a_private_renewal_takes_no_job_and_moves_no_mark
-mutate private_sub_needs_no_nonce src/helpers/deployment/DepWrapper.cpp '    if (out->cls == OPC_SENSITIVE || out->cls == OPC_NONCE) {' '    if (out->cls == OPC_SENSITIVE) {' unit:test_dep_wrapper
 mutate private_sub_nonce_reusable src/helpers/iface/DeployAuth.cpp '  if (v.cls == Dep::OPC_SENSITIVE || v.cls == Dep::OPC_NONCE) issueNonce(nonce_slot);   // used once' '  if (v.cls == Dep::OPC_SENSITIVE) issueNonce(nonce_slot);' sim/tests/test_private_streams.py::test_a_private_renewal_takes_no_job_and_moves_no_mark
 mutate private_stop_off_the_mark src/helpers/deployment/DepWrapper.cpp 'strcmp(op, "sub.start") == 0 ? OPC_NONCE : OPC_JOB' 'strcmp(op, "sub.start") == 0 ? OPC_NONCE : OPC_PLAIN' sim/tests/test_private_streams.py::test_a_private_stop_stays_on_the_mark
 mutate replay_without_the_mark src/helpers/iface/DeployAuth.cpp '(AUTHORITY.md section 8).
@@ -203,14 +190,11 @@ mutate entropy_seed_static src/helpers/EntropyPool.h '    mesh::Utils::sha256(_s
 mutate entropy_no_counter src/helpers/EntropyPool.h '      memcpy(in + POOL_SIZE, &counter, sizeof(counter));' '      memset(in + POOL_SIZE, 0, sizeof(counter));' unit:test_entropy_pool
 mutate entropy_next_seed_is_output src/helpers/EntropyPool.h '    in[POOL_SIZE + sizeof(uint32_t)] = 1;' '    in[POOL_SIZE + sizeof(uint32_t)] = 0;' unit:test_entropy_pool
 mutate entropy_mix_replaces src/helpers/EntropyPool.h 'dest[off + k] ^= block[k];' 'dest[off + k] = block[k];' unit:test_entropy_pool
-mutate entropy_unseeded_mixes src/helpers/EntropyPool.h '    if (!_seeded) return;' '' unit:test_entropy_pool
 mutate entropy_partial_block_dropped src/helpers/EntropyPool.h 'const size_t n = sz - off < POOL_SIZE ? sz - off : POOL_SIZE;' 'const size_t n = sz - off < POOL_SIZE ? 0 : POOL_SIZE;' unit:test_entropy_pool
 
 # --- the deferred items of the second authority review
 mutate unlock_opens_connectivity src/helpers/cli/CliRegistry.h 'C_POSTURE,     F_NO_UNLOCK,  Posture::W_CONNMODE,' 'C_POSTURE,     0,            Posture::W_CONNMODE,' unit:test_cli_engine
 mutate unlock_opens_mgmt_flag src/helpers/cli/CliRegistry.h '    r.flags = F_NO_UNLOCK;' '' unit:test_cli_engine
-mutate unlock_flag_ignored src/helpers/cli/CliPolicy.h ' && c.posture == 0 && !(flags & F_NO_UNLOCK);' ' && c.posture == 0;' unit:test_cli_engine
-mutate job_id_may_block src/helpers/deployment/DepWrapper.cpp ' || out->job_id >= MARK_BLOCKED)) goto done;' ')) goto done;' unit:test_dep_wrapper
 mutate job_id_cap_one_low src/helpers/deployment/DepWrapper.cpp 'out->job_id >= MARK_BLOCKED)) goto done;' 'out->job_id >= MARK_BLOCKED - 1)) goto done;' unit:test_dep_wrapper
 mutate load_skips_door_repeater examples/simple_repeater/MyMesh.cpp 'reply, 150, load_changed)) {' 'reply, 150, load_changed) && false) {' sim/tests/test_region_map.py::test_a_load_in_progress_leaves_the_front_door_working
 mutate load_skips_door_room examples/simple_room_server/MyMesh.cpp 'reply, 150, load_changed)) {' 'reply, 150, load_changed) && false) {' sim/tests/test_region_map.py::test_a_load_in_progress_leaves_the_front_door_working
@@ -224,16 +208,8 @@ mutate lora_every_op_console src/helpers/iface/ConsoleIface.cpp '  if (_on_lora)
 mutate lora_every_op_companion examples/companion_radio/MeconIface.cpp '  if (_on_lora) d.setOpFilter(_lora_channel ? loraChannelOpAllowed : loraOpAllowed);' '' $LM::test_an_operation_this_link_does_not_carry_is_unknown_here
 mutate lora_hello_offers_all src/helpers/iface/ConsoleIface.cpp '    if (lora && !feature && !loraOpAllowed(cap)) return;   // an operation this link does not carry is not offered on it' '' $LM::test_hello_over_lora_offers_only_what_this_link_carries
 mutate lora_refusal_counts_as_verified src/helpers/iface/ConsoleIface.cpp '      if (n > 0) _lora.queueReply(*p, res, (size_t)n, verified, now);' '      if (n > 0) _lora.queueReply(*p, res, (size_t)n, true, now);' $LM::test_unverified_answers_stay_within_their_budget
-mutate lora_budget_off src/helpers/iface/LoraLink.h '    if (_tok < 15000) return false;' '' unit:test_lora_link
-mutate lora_unverified_may_flood src/helpers/iface/LoraLink.h 'if (!verified && (p.channel || p.path_len == PATH_UNKNOWN || !takeBudget(now)))' 'if (!verified && (p.channel || !takeBudget(now)))' unit:test_lora_link
-mutate lora_messages_mix src/helpers/iface/LoraLink.h '    if (p->rx && (p->xid != xid || p->count != cnt)) freeRx(*p);' '' unit:test_lora_link
-mutate lora_padding_kept src/helpers/iface/LoraLink.h '    if (cnt != 0 && idx + 1 == cnt) {' '    if (false) {' unit:test_lora_link
 # Issue #689: a repeated point-to-point reply carries a trailer, and the receiver ends a last frame at its NUL.
-mutate lora_repeat_not_detected src/helpers/iface/LoraLink.h '    if (!p.channel && p.last_valid && p.last_xid == p.xid)' '    if (false)' unit:test_lora_link
 mutate lora_full_frame_without_trailer src/helpers/iface/LoraLink.h '        if (p.tx_off + take < p.tx_len) f[fn++] = p.tx_rep;' '        if (p.tx_off + take < p.tx_len) {}' unit:test_lora_link
-mutate lora_last_frame_not_cut_at_nul src/helpers/iface/LoraLink.h '      if (end) blen = (size_t)(static_cast<const uint8_t*>(end) - (f + LORA_HDR));' '' unit:test_lora_link
-mutate lora_no_reassembly_deadline src/helpers/iface/LoraLink.h 'if (p.rx && !p.complete && (int32_t)(now - p.first_ms) >= (int32_t)reassemblyMs(p, p.channel)) partsMissing(p, now);' '' unit:test_lora_link
-mutate lora_reply_never_expires src/helpers/iface/LoraLink.h 'if (p.tx && (int32_t)(now - p.tx_deadline) >= 0) { _c.dropped_deadline++; freeTx(p); }' '' unit:test_lora_link
 mutate lora_path_not_reversed src/helpers/iface/LoraLink.h 'path + (size_t)(hops - 1 - i) * hash_size' 'path + (size_t)i * hash_size' unit:test_lora_link
 mutate lora_channel_reads_go src/helpers/iface/ConsoleIface.cpp 'd.setOpFilter(_lora_channel ? loraChannelOpAllowed : loraOpAllowed);' 'd.setOpFilter(loraOpAllowed);' $LM::test_the_channel_refuses_what_its_members_could_read_and_says_nothing_unverified
 mutate lora_channel_without_a_binding src/helpers/iface/ConsoleIface.cpp '_lora_key_ok = mgmtState(h, &rec) == MGMT_BOUND && _mgmt_slot.read(name, _lora_key);' '_lora_key_ok = _mgmt_slot.read(name, _lora_key);' $LM::test_a_device_takes_only_its_bound_channel
@@ -250,7 +226,6 @@ mutate standing_temporary_kept src/helpers/iface/StandingOps.cpp 'if (!s.used ||
 mutate standing_lost_at_boot src/helpers/iface/StandingOps.cpp '  load(now);' '' $LM::test_a_standing_instruction_runs_keeps_across_a_reboot_and_can_be_removed
 mutate standing_revoked_runs_on src/helpers/iface/StandingOps.cpp 'if (s.issuer[0] && !_h.issuer_valid(_h.user, s.issuer)) {' 'if (false) {' $LM::test_a_revoked_members_instruction_stops
 mutate standing_never_fires src/helpers/iface/StandingOps.cpp 'if ((uint32_t)(now - s.from_ms) < s.wait_ms) continue;' 'continue;' $LM::test_a_standing_instruction_runs_keeps_across_a_reboot_and_can_be_removed
-mutate standing_put_runs_at_once src/helpers/iface/StandingOps.cpp '    if (s.fresh) { s.fresh = false; s.from_ms = now; continue; }' '' unit:test_standing
 mutate standing_runs_given_back_at_boot src/helpers/iface/StandingOps.cpp '      changed = true;   // the count is kept, so a reboot does not give a bounded instruction its runs back' '' unit:test_standing
 mutate binding_read_every_request_console src/helpers/iface/ConsoleIface.cpp 'if (mgmtMayChangeBinding(msg, len)) _lora_key_dirty = true;' '_lora_key_dirty = true;' $LM::test_only_a_request_that_can_change_the_binding_reads_it_from_flash
 mutate binding_read_every_request_companion examples/companion_radio/MeconIface.cpp 'if (mgmtMayChangeBinding(msg, len)) _lora_bound_dirty = true;' '_lora_bound_dirty = true;' $LM::test_only_a_request_that_can_change_the_binding_reads_it_from_flash

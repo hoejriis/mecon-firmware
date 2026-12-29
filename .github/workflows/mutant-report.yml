@@ -2,9 +2,10 @@ name: Mutant report
 
 # Every night a share of the generated mutants of the guarded modules (sim/mutant_gen.py, Issue #174) runs against the
 # modules' unit tests, and the counts of killed and survived, per module and per function, are kept as the artefact
-# `mutant-report`. Every mutant has its turn in 17 nights, and a module with that
+# `mutant-report`. Every mutant has its turn in 25 nights, and a module with that
 # many mutants is in every night's share.
-# A report, not a gate: a survivor does not fail the run. The run fails when it could not be made.
+# The run fails when a function has more survivors than sim/mutant_survivors.txt records, or when it could not be made.
+# It gates nothing.
 
 on:
   schedule:
@@ -32,7 +33,7 @@ jobs:
       fail-fast: false
       max-parallel: 2
       matrix:
-        part: [0, 1, 2, 3]
+        part: [0, 1, 2, 3, 4, 5]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v6
@@ -46,7 +47,7 @@ jobs:
         run: |
           # every part of a run takes its lines of the same list (the window ends well before midnight UTC comes round)
           python3 sim/mutant_gen.py night $(( $(date +%s) / 86400 )) 240 > night.txt
-          python3 sim/mutant_gen.py run "part-${{ matrix.part }}.jsonl" $(awk -v p=${{ matrix.part }} 'NR % 4 == p' night.txt)
+          python3 sim/mutant_gen.py run "part-${{ matrix.part }}.jsonl" $(awk -v p=${{ matrix.part }} 'NR % 6 == p' night.txt)
       - uses: forgejo/upload-artifact@v4
         if: always()
         with:
@@ -72,3 +73,4 @@ jobs:
           path: |
             mutant-report.md
             parts/*.jsonl
+      - run: python3 sim/mutant_gen.py check parts/*.jsonl

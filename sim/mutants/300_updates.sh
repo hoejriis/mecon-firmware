@@ -1,18 +1,14 @@
 # Mutants for sim/mutate.sh, sourced in file-name order into its shell (variables set here are seen by later files).
 # signed updates, staging and preflight (UPDATES.md sections 3, 4 and 8; src/helpers/updates/)
 UP=sim/tests/test_updates.py
-mutate upd_unknown_key_allowed src/helpers/updates/UpdManifest.cpp '    if (!known) return false;' '' unit:test_updates
 mutate upd_uppercase_hex_accepted src/helpers/updates/UpdManifest.cpp "  if (c >= 'a' && c <= 'f') return c - 'a' + 10;" "  if (c >= 'a' && c <= 'f') return c - 'a' + 10;
   if (c >= 'A' && c <= 'F') return c - 'A' + 10;" unit:test_updates
 mutate upd_signature_unchecked src/helpers/updates/UpdManifest.cpp '  const bool ok = Dep::verifySig(sig, msg, dl + 1 + len, key);' '  const bool ok = true; (void)sig; (void)key;' unit:test_updates "$UP::test_staging_refuses_a_wrong_signature_an_unknown_key_and_a_wrong_target"
 mutate upd_any_key_trusted src/helpers/updates/UpdPreflight.h '  if (!a || strcmp(a->line, m.line) != 0) return refuse("untrusted-release-key");' '  if (!a) a = findAnchor(TEST_ANCHORS[0].key_id);' unit:test_updates
 mutate upd_target_variant_ignored src/helpers/updates/UpdPreflight.h '      strcmp(m.variant, d.variant) != 0 || m.layout != d.layout' '      m.layout != d.layout' unit:test_updates "$UP::test_staging_refuses_a_wrong_signature_an_unknown_key_and_a_wrong_target"
 mutate upd_floor_ignored src/helpers/updates/UpdPreflight.h '  if (m.security_version < d.security_floor) return refuse("below-security-floor");   // 8' '' unit:test_updates "$UP::test_the_rest_of_preflight_is_reported_not_enforced_at_staging"
-mutate upd_min_from_ignored src/helpers/updates/UpdPreflight.h '  if (!d.running_known || !parseVersion(m.min_from, &min_from) || compareVersion(d.running, min_from) < 0)' '  if (false)' unit:test_updates
 mutate upd_downgrade_without_a_signed_offer src/helpers/updates/UpdPreflight.h '!(m.downgrade && deployment_signed)' '!m.downgrade' unit:test_updates
-mutate upd_dev_build_unordered src/helpers/updates/UpdManifest.cpp "  return *p == 0 || *p == '+';   // a development suffix" "  return *p == 0;   // a development suffix" unit:test_updates
 mutate upd_prerelease_above_release src/helpers/updates/UpdManifest.cpp '  if (a.pre != b.pre) return a.pre ? -1 : 1;' '  if (a.pre != b.pre) return a.pre ? 1 : -1;' unit:test_updates
-mutate upd_slot_size_unchecked src/helpers/updates/UpdPreflight.h '  if (m.kind == KIND_APP && m.image_size > d.slot_size) return refuse("too-large");   // 11' '' unit:test_updates
 mutate upd_stage_not_rate_limited src/helpers/updates/UpdService.cpp '  if (_staged_once && (uint32_t)(now_ms - _last_stage_ms) < STAGE_GAP_MS) { c.error = "rate"; return ST_BUSY; }' '' "$UP::test_one_stage_a_second_and_two_slots_the_older_evicted"
 mutate upd_stage_evicts_the_newer src/helpers/updates/UpdService.cpp '<= 0 ? &_s[0] : &_s[1];   // evict the older' '<= 0 ? &_s[1] : &_s[0];   // evict the older' "$UP::test_one_stage_a_second_and_two_slots_the_older_evicted"
 mutate upd_unreadable_floor_reads_as_none src/helpers/updates/UpdService.cpp '  d.security_floor = floorRead(&floor) ? floor : 0xFFFFFFFFu;   // unreadable: no install passes (fail closed)' '  floorRead(&floor); d.security_floor = floor;' "$UP::test_an_unreadable_floor_fails_closed"
@@ -70,9 +66,7 @@ mutate upd_dfu_deadline_says_not_installed $U '    const bool installed = want[0
 mutate upd_dfu_takes_a_url $U '    if (by_url) { free(m); c.error = "unsupported-source"; return ST_REFUSED; }   // the bootloader takes it over USB only' '' "$UF::test_a_dfu_board_takes_no_ip_source_and_no_app_image"
 mutate upd_dfu_second_offer_while_open $U '    if (open) {   // no supersede here: a DFU replaces the whole image, and one job at a time' '    if (false) {' "$UF::test_a_dfu_offer_while_the_last_one_awaits_its_confirmation_is_busy"
 FP=src/helpers/updates/UpdFloorPage.h
-mutate upd_floor_page_rewrites_every_raise $FP '  if (s.floor >= v) return true;' '' unit:test_upd_floor_page
 mutate upd_floor_page_lowers $FP '  if (s.floor >= v) return true;' '  if (s.floor == v) return true;' unit:test_upd_floor_page
-mutate upd_floor_page_ignores_trailing_data $FP '    if (!p.read((uint32_t)off, s, sizeof(s)) || !Dep::markerSlotErased(s)) { r.readable = false; return r; }' '    if (!p.read((uint32_t)off, s, sizeof(s))) { r.readable = false; return r; }' unit:test_upd_floor_page
 mutate upd_floor_page_no_read_back $FP '  return floorPageRead(p, &now) && now >= v;' '  return true;' unit:test_upd_floor_page
 mutate upd_floor_page_no_complement $FP '  if (w[0] == FLOOR_MAGIC) return (w[2] == ~w[1] && crc_ok) ? SLOT_FLOOR : SLOT_INVALID;' '  if (w[0] == FLOOR_MAGIC) return crc_ok ? SLOT_FLOOR : SLOT_INVALID;' unit:test_upd_floor_page
 mutate upd_dfu_reset_counts_from_the_offer examples/companion_radio/MeconIface.cpp '    _updates.replyWritten(millis());   // the reply goes out on this pass: a DFU reset the request asked for waits for it' '' "$UF::test_the_reset_into_the_bootloader_waits_for_the_answer"
@@ -80,7 +74,6 @@ mutate upd_dfu_reset_counts_from_the_offer_console src/helpers/iface/ConsoleIfac
 mutate upd_dfu_status_zero_hash $U '      w.key("sha256"); if (_running_known) hex(w, _running_sha, 32); else w.null();   // the nRF52 attests by version' '      w.key("sha256"); hex(w, _running_sha, 32);' "$UF::test_a_dfu_offer_resets_into_the_bootloader_and_the_new_image_attests"
 # a board that reports one of several names (Heltec V4 / V4.3) takes a manifest for any of them, and only a whole name
 UPF=src/helpers/updates/UpdPreflight.h
-mutate upd_hardware_name_prefix_matches $UPF '    if (len == n && n && memcmp(p, want, n) == 0) return true;' '    if (n && memcmp(p, want, n) == 0) return true;' unit:test_updates
 mutate upd_hardware_names_ignored $UPF '  if (!d.hardware_names) return false;' '  return false;' unit:test_updates
 UB=sim/tests/test_update_broker_push.py
 mutate upd_push_budget_too_low src/helpers/updates/UpdService.h '  static const uint32_t HEAP_NEEDED = 20 * 1024;' '  static const uint32_t HEAP_NEEDED = 19 * 1024;' $UB::test_the_heap_a_push_asks_for
@@ -90,7 +83,6 @@ mutate upd_download_no_timeout src/helpers/updates/UpdService.cpp 'literal ? nul
 mutate dfu_reset_ignores_a_cancel src/helpers/updates/UpdService.cpp 'if (t && t->find(_dfu_job, &j) == JobTable::FOUND && !jobTerminal(j->state)) slotEnterDfu();' 'slotEnterDfu();' sim/tests/test_update_dfu.py::test_a_cancel_before_the_reset_keeps_the_device_in_its_image
 # slice 3a of LoRa updates: the target side (docs/contract/LORA_UPDATES.md sections 4, 5 and 7)
 UL=sim/tests/test_update_lora.py
-mutate upd_lora_window_over_12h_accepted src/helpers/iface/LoraTransfer.cpp '  return window_end > issued_at && window_end - issued_at <= TRANSFER_WINDOW_MAX_S;' '  return window_end > issued_at;' unit:test_updates
 mutate upd_lora_resume_issues_a_new_token $U '  memcpy(tok_bytes, kept.token, sizeof(tok_bytes));' '  CryptoRNG rng_;
   rng_.random(tok_bytes, sizeof(tok_bytes));' "$UL::test_a_transfer_pauses_at_its_window_and_a_reboot_keeps_it_until_the_same_manifest_resumes_it"
 mutate upd_lora_resume_erases_the_sector_holding_the_offset src/helpers/updates/UpdSlot.cpp '  if (!long_enough || truncate(path.c_str(), (off_t)offset) != 0) return false;' '  if (!long_enough || truncate(path.c_str(), (off_t)(offset / 4096 * 4096)) != 0) return false;' "$UL::test_a_transfer_pauses_at_its_window_and_a_reboot_keeps_it_until_the_same_manifest_resumes_it"
@@ -109,4 +101,3 @@ mutate upd_lora_padding_not_taken_off $LD '  for (size_t i = want; i < n; i++) i
   return want;' '  return n;' unit:test_lora_dispatch "$UR::test_an_image_crosses_the_radio_through_the_gateway_is_resent_where_a_frame_was_lost_and_installs"
 mutate upd_lora_rf_bulk_nine_frames examples/companion_radio/MeconIface.cpp 'd.tok[arr].size > (int)Iface::BULK_BLOCK_MAX' 'd.tok[arr].size > 16' "$UR::test_the_gateway_refuses_what_it_cannot_send_and_queues_nothing"
 mutate upd_lora_rf_bulk_takes_a_request_frame $LD '  return n >= BULK_HDR + 1 + BULK_TAG && n <= BULK_ROOM && f[0] == BULK_MARKER;' '  return n >= BULK_HDR + 1 + BULK_TAG && n <= BULK_ROOM;' unit:test_lora_dispatch "$UR::test_the_gateway_refuses_what_it_cannot_send_and_queues_nothing"
-mutate upd_lora_answer_relayed_from_any_node $LD '  return sent_to_valid && memcmp(sent_to, from, 32) == 0 && answerHeard(d, n);' '  return sent_to_valid && answerHeard(d, n);' unit:test_lora_dispatch

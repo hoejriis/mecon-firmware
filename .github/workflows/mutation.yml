@@ -221,9 +221,8 @@ jobs:
         run: for m in ${{ matrix.mutant.m }}; do echo "== $m"; tail -15 ".sim-logs/mut_$m.log" 2>/dev/null; done
 
   generated:
-    # The generated mutants of the functions this change touches. A survivor is reported and does not fail the job: some
-    # change nothing a caller can see, and none is sorted yet (Issue #174). It fails when the unit tests do not pass on the
-    # clean source.
+    # The generated mutants of the functions this change touches. It fails when a function has more
+    # survivors than sim/mutant_survivors.txt records, and when the unit tests do not pass on the clean source.
     needs: list
     if: needs.list.outputs.generated != '""'
     runs-on: ${{ github.server_url == 'https://github.com' && 'ubuntu-latest' || (needs.list.outputs.generated == '""' && 'short' || 'mecon-fw-ci') }}
@@ -246,6 +245,8 @@ jobs:
         run: python3 sim/mutant_gen.py run generated.jsonl $IDS
       - if: always()
         run: if [ -s generated.jsonl ]; then python3 sim/mutant_gen.py report generated.jsonl | tee -a "$GITHUB_STEP_SUMMARY"; fi
+      - name: No survivor beyond the recorded ones
+        run: python3 sim/mutant_gen.py check generated.jsonl
 
   alarm:
     # The weekly run is the only place the whole set runs: when it fails or is cancelled, one tracking Issue on the forge is

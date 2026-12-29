@@ -15,7 +15,6 @@ mutate dl_tag_over_less $SEAL 'void tagOf(const uint8_t k[32], const uint8_t* ct
 mutate dl_counter_stuck $SEAL '    for (int i = 15; i >= 0 && ++block[i] == 0; i--) {}   // the next counter value' '' $T::test_the_published_vector_is_what_the_firmware_opens
 # the table at rest
 mutate dlg_tag_ignored src/helpers/deployment/DepDelegates.cpp '  const bool ok = constTimeEqual(tag, in + DLG_HDR + m, DLG_TAG);' '  const bool ok = true;' unit:test_dep_delegates
-mutate dlg_length_unbound src/helpers/deployment/DepDelegates.cpp '  if (m == 0 || m > DLG_PLAIN_MAX || m % DLG_REC != 0 || len != DLG_HDR + m + DLG_TAG || m > cap) return false;' '  if (m == 0 || m > DLG_PLAIN_MAX || m % DLG_REC != 0 || m > cap) return false;' unit:test_dep_delegates
 mutate dlg_stored_in_clear $F '    ok = len && _env.dlg_blob->save(sealed, len);' '    ok = len && _env.dlg_blob->save(plain, o);' $T::test_a_member_provisions_an_identity_whose_key_is_sealed_in_flight_and_at_rest
 # who may put, and when
 mutate dl_not_enrolled $F '  if (ls == Dep::LS_ABSENT) { *err = "not_enrolled"; return false; }' '' $T::test_a_member_provisions_an_identity_whose_key_is_sealed_in_flight_and_at_rest

@@ -1,6 +1,5 @@
 # Mutants for sim/mutate.sh, sourced in file-name order into its shell (variables set here are seen by later files).
 # --- device interface core (docs/contract/DEVICE_INTERFACE.md): undo each rule and test_iface must go red
-mutate iface_auth_refused_handler_still_runs src/helpers/iface/IfaceDispatch.cpp "else if (!_auth || !_auth(_auth_user, *op, req)) {" "else if (false) {" unit:test_iface
 mutate iface_dedupe_cache_returns_nothing src/helpers/iface/IfaceCache.h "if (!_e[i].used || strcmp(_e[i].id, id) != 0) continue;" "if (true) continue;" unit:test_iface
 mutate iface_reassembly_timeout_ignored src/helpers/iface/IfaceFrames.cpp "if (_active && (uint32_t)(now_ms - _start) >= REASSEMBLY_TIMEOUT_MS)" "if (false)" unit:test_iface
 mutate sim_reassembly_floor_ignored variants/sim/sim_runtime.cpp '  return scaled_ms > Iface::REASSEMBLY_DEVICE_TIMEOUT_MS ? (uint32_t)scaled_ms : Iface::REASSEMBLY_DEVICE_TIMEOUT_MS;' '  return Iface::REASSEMBLY_DEVICE_TIMEOUT_MS;' sim/tests/test_device_interface.py::test_at_sixty_times_real_time_a_request_whose_frames_are_300_ms_apart_is_still_whole
@@ -8,10 +7,7 @@ mutate iface_id_charset_unchecked src/helpers/iface/IfaceEnvelope.cpp "req.id, s
 mutate iface_duplicate_keys_accepted src/helpers/iface/IfaceJson.cpp "if (keyEq(d, keys[j], c)) return J_DUP_KEY;" "if (false) return J_DUP_KEY;" unit:test_iface
 mutate iface_new_xid_does_not_discard src/helpers/iface/IfaceFrames.cpp "if (_active && xid != _xid) drop();   // one message at a time: the newer one wins" "" unit:test_iface
 mutate iface_events_take_the_result_slot src/helpers/iface/IfaceFrames.h '    return _count < QUEUE_MESSAGES - 1 && _cap >= keep' '    return _count < QUEUE_MESSAGES && _cap >= keep' unit:test_iface
-mutate iface_reads_are_cached src/helpers/iface/IfaceDispatch.cpp '  if (n > 0 && cache && op && op->mutating && (st == ST_OK || st == ST_FAILED))' '  if (n > 0 && cache && op && (st == ST_OK || st == ST_FAILED))' unit:test_iface
 mutate iface_dropped_message_keeps_its_buffer src/helpers/iface/IfaceFrames.h ' _mask = 0; _have_last = false; release(); }' ' _mask = 0; _have_last = false; }' unit:test_iface
-mutate iface_duplicate_skips_the_authority_check src/helpers/iface/IfaceDispatch.cpp '      if (dop && (!_auth || !_auth(_auth_user, *dop, req)))' '      if (false)' unit:test_iface
-mutate iface_expired_ids_forgotten src/helpers/iface/IfaceCache.h '      if (_h[i] == h) return EXPIRED;' '      if (false) return EXPIRED;' unit:test_iface
 mutate iface_auth_ignores_the_caller examples/companion_radio/MeconIface.cpp '  return v.allow;
 }
 
@@ -39,24 +35,13 @@ mutate config_empty_profile_not_null src/helpers/iface/IfaceConfig.cpp '    *is_
 mutate config_radio_format_unchecked src/helpers/iface/IfaceConfig.cpp '      if (k.format && !checkFormat(k.format, out)) {' '      if (false) {' unit:test_iface_config
 mutate iface_cache_entry_too_small_for_an_apply src/helpers/iface/IfaceCache.h '#define IFACE_CACHE_ENTRY_CAP 384' '#define IFACE_CACHE_ENTRY_CAP 128' unit:test_iface_config
 # Deployment authority, device side (the security review of 2026-10-25)
-mutate dep_membership_stale_admission_ok src/helpers/deployment/DepRecord.cpp '      if (m.admitted_revision <= cur.authority_revision) return BAD_AUTHORITY_SET;   // new here, admitted before?' '' unit:test_dep_record
-mutate dep_membership_lowered_ok src/helpers/deployment/DepRecord.cpp '    } else if (m.admitted_revision < old->admitted_revision) {' '    } else if (false) {' unit:test_dep_record
 mutate dep_admitted_not_stored src/helpers/deployment/DepRecord.cpp '    x.adm[i].admitted_revision = p.u32();' '    p.u32();' unit:test_dep_record
-mutate dep_update_skips_membership src/helpers/deployment/DepProvision.cpp '  if (checkMembership(cur, *set) != OK) return P_BAD_AUTHORITY_SET;' '' unit:test_dep_provision
-mutate dep_provision_skips_membership src/helpers/deployment/DepProvision.cpp '  if (se == OK && has && checkMembership(*cur, *set) != OK) return P_BAD_AUTHORITY_SET;' '' unit:test_dep_provision
 mutate dep_reprovision_resets_sync_generation src/helpers/deployment/DepProvision.cpp '  r.provision_revision = p.provision_revision;' '  r.provision_revision = p.provision_revision; r.sync_key_generation = 0;' unit:test_dep_provision
 mutate dep_malformed_own_code src/helpers/deployment/DepWrapper.cpp '    case WR_MALFORMED: return "unauthenticated";' '    case WR_MALFORMED: return "bad_job_id";' unit:test_dep_wrapper
 mutate dep_duplicate_text_not_compared src/helpers/deployment/DepProvision.cpp '  if (se == DUPLICATE && (p.set_len != cur->set_len' '  if (false && (p.set_len != cur->set_len' unit:test_dep_provision
 mutate dep_update_duplicate_not_compared src/helpers/deployment/DepProvision.cpp '    if (set_len != cur.set_len || memcmp(set_text, current.set_text, set_len) != 0 ||' '    if (false &&' unit:test_dep_provision
-mutate dep_weak_dak_pinned src/helpers/deployment/DepProvision.cpp '    if (p.n_rotations > 0 || weakKey(p.dak)) return P_UNTRUSTED_AUTHORITY_KEY;' '    if (p.n_rotations > 0) return P_UNTRUSTED_AUTHORITY_KEY;' unit:test_dep_provision
-mutate dep_provision_rotation_applied src/helpers/deployment/DepProvision.cpp '    if (p.n_rotations > 0) return P_UNTRUSTED_AUTHORITY_KEY;' '' unit:test_dep_provision
-mutate dep_duplicate_member_key_ok src/helpers/deployment/DepAuthority.cpp '      if (memcmp(s->members[j].instance_id, mb.instance_id, ID_LEN) == 0 ||
-          memcmp(s->members[j].public_key, mb.public_key, KEY_LEN) == 0)' '      if (memcmp(s->members[j].instance_id, mb.instance_id, ID_LEN) == 0)' unit:test_dep_authority
 mutate dep_member_id_prefix_ok src/helpers/deployment/DepAuthority.cpp '      if (memcmp(s->members[j].instance_id, mb.instance_id, 6) == 0) return BAD_AUTHORITY_SET;' '      ;' unit:test_dep_authority
-mutate dep_member_id_prefix_too_long src/helpers/deployment/DepAuthority.cpp 'mb.instance_id, 6) == 0) return BAD_AUTHORITY_SET;' 'mb.instance_id, 7) == 0) return BAD_AUTHORITY_SET;' unit:test_dep_authority
 mutate dep_member_id_prefix_too_short src/helpers/deployment/DepAuthority.cpp 'mb.instance_id, 6) == 0) return BAD_AUTHORITY_SET;' 'mb.instance_id, 5) == 0) return BAD_AUTHORITY_SET;' unit:test_dep_authority
-mutate dep_weak_member_key_ok src/helpers/deployment/DepAuthority.cpp '    if (weakKey(mb.public_key)) return BAD_AUTHORITY_SET;' '' unit:test_dep_authority
-mutate dep_weak_rotation_key_ok src/helpers/deployment/DepAuthority.cpp ' && to <= MAX_EPOCH && !weakKey(key)) {' ' && to <= MAX_EPOCH) {' unit:test_dep_authority
 mutate dep_weak_key_test_disabled src/helpers/deployment/DepAuthority.cpp '  return !fe_isnonzero(p.X) && !fe_isnonzero(d);   // the identity: X = 0, Y = Z' '  return false;' unit:test_dep_authority
 mutate dep_set_epoch_unbounded src/helpers/deployment/DepAuthority.cpp ' || s->authority_epoch == 0 || s->authority_epoch > MAX_EPOCH)' ')' unit:test_dep_authority
 mutate dep_wrong_deployment_code src/helpers/deployment/DepAuthority.cpp '  if (memcmp(out->deployment_id, ctx.deployment_id, ID_LEN) != 0) return WRONG_DEPLOYMENT;' '  if (memcmp(out->deployment_id, ctx.deployment_id, ID_LEN) != 0) return BAD_AUTHORITY_SET;' unit:test_dep_authority
@@ -64,19 +49,13 @@ mutate dep_fallback_not_flagged src/helpers/deployment/DepState.cpp '    s->othe
 mutate dep_fallback_not_reported src/helpers/deployment/DepState.cpp '    w.key("fallback"); w.boolean(s->other_damaged);' '' unit:test_dep_state
 mutate dep_lost_marks_fresh src/helpers/deployment/DepState.cpp '  s->blocked = reconcileMarks(distrust ? nullptr : &lm.marks, s->set, &s->marks);' '  s->blocked = reconcileMarks(&lm.marks, s->set, &s->marks);' unit:test_dep_state
 mutate dep_replay_window_reopened src/helpers/deployment/DepReplay.cpp '  return job_id == w.mark ? RV_DUPLICATE : RV_TOO_OLD;' '  return job_id == w.mark ? RV_DUPLICATE : (w.mark - job_id < 24 ? RV_NEW : RV_TOO_OLD);' unit:test_dep_replay
-mutate dep_replay_mark_reruns src/helpers/deployment/DepReplay.cpp '  if (job_id > w.mark) return RV_NEW;' '  if (job_id >= w.mark) return RV_NEW;' unit:test_dep_replay
-mutate dep_marks_readmission_kept src/helpers/deployment/DepRecord.cpp '    } else if (mem.admitted_revision > stored->m[j].admitted_revision) {' '    } else if (false) {' unit:test_dep_record
 mutate dep_marks_fallback_reopens src/helpers/deployment/DepRecord.cpp '      nm.wm = stored->m[j].wm;                            // the same admission, or the record fell back: keep it' '      nm.wm.mark = stored->m[j].admitted_revision == mem.admitted_revision ? stored->m[j].wm.mark : 0;' unit:test_dep_record
 mutate dep_marks_missing_member_fresh src/helpers/deployment/DepRecord.cpp '      nm.wm.mark = mem.admitted_revision > stored->revision ? 0 : MARK_BLOCKED;' '      nm.wm.mark = 0;' unit:test_dep_record
 mutate dep_marks_lost_fresh src/helpers/deployment/DepRecord.cpp '      nm.wm.mark = MARK_BLOCKED;                          // the marks were lost: nothing to trust' '      nm.wm.mark = 0;' unit:test_dep_record
 mutate dep_removal_newer_first src/helpers/deployment/DepRecord.h '  order[0] = known ? 1 - newer_slot : 0;' '  order[0] = known ? newer_slot : 0;' unit:test_dep_record
-mutate dep_job_id_optional src/helpers/deployment/DepWrapper.cpp '    if ((out->cls == OPC_JOB || out->cls == OPC_SENSITIVE) && !out->has_job) goto done;' '' unit:test_dep_wrapper
 mutate dep_unknown_op_plain src/helpers/deployment/DepWrapper.cpp '  return OPC_JOB;
 }' '  return OPC_PLAIN;
 }' unit:test_dep_wrapper
-mutate dep_issuer_unbound src/helpers/deployment/DepWrapper.cpp '    if (memcmp(bound_issuer, issuer, ID_LEN) != 0) { e = WR_BAD_SIGNATURE; goto done; }' '' unit:test_dep_wrapper
-mutate dep_nonce_unchecked src/helpers/deployment/DepWrapper.cpp '    if (out->cls == OPC_SENSITIVE || out->cls == OPC_NONCE) {' '    if (false) {' unit:test_dep_wrapper
-mutate dep_private_stream_plain src/helpers/deployment/DepWrapper.cpp '    if (strcmp(name, p) == 0) return true;' '    if (strcmp(name, p) == 0) return false;' unit:test_dep_wrapper
 # the Repeater and Room server console interface, and the per-role key table
 mutate config_onoff_word_dropped src/helpers/iface/IfaceConfig.cpp '      const bool onoff = (k.flags & KF_ONOFF) != 0;' '      const bool onoff = false;' unit:test_iface_config
 mutate config_server_table_ignored src/helpers/iface/IfaceConfig.cpp '  *n = h->keys ? h->nkeys : NKEYS;
@@ -103,7 +82,6 @@ mutate conn_change_not_detected examples/companion_radio/MeconIface.cpp '    if 
 mutate conn_stream_not_registered examples/companion_radio/main.cpp '  the_mesh.iface().setConnectivity(ifaceConnWrite, ifaceConnSignature);' '  (void)0;' sim/tests/test_device_interface.py::test_connectivity_reports_the_links_and_each_change_at_once
 mutate conn_tls_names_swapped src/helpers/net/NetTelemetry.h '  static const char* const TLS[] = {"plain", "verified", "unverified"};' '  static const char* const TLS[] = {"plain", "unverified", "verified"};' sim/tests/test_device_interface.py::test_connectivity_reports_the_links_and_each_change_at_once
 mutate conn_reconnects_not_counted src/helpers/mqtt/MqttController.cpp '  _sessions++;' '' sim/tests/test_device_interface.py::test_connectivity_reports_the_links_and_each_change_at_once
-mutate loopgap_never_raised src/helpers/iface/Streams.h '    if (last && now - last > max) max = now - last;' '' unit:test_streams
 mutate loopgap_read_not_reset src/helpers/iface/Streams.h '  uint32_t take() { uint32_t m = max; max = 0; return m; }' '  uint32_t take() { return max; }' unit:test_streams
 mutate obs_limiter_refills_to_full src/helpers/iface/Streams.h '      tokens = tokens + refill > RATE ? RATE : tokens + refill;' '      tokens = RATE;' unit:test_streams
 mutate lpp_sign_ignored src/helpers/iface/Lpp.cpp '    if (t->is_signed && (raw & (1u << (8 * t->size - 1)))) v -= (int64_t)1 << (8 * t->size);' '' unit:test_lpp
@@ -134,7 +112,6 @@ mutate logs_what_ignores_the_event src/helpers/iface/Streams.h 'Posture::AuditRi
 mutate logs_companion_never_polled examples/companion_radio/MeconIface.cpp '  const int k = _logs.poll(millis(), Posture::audit(), a, &dropped);' '  const int k = 0;' sim/tests/test_telemetry_streams.py::test_logs_send_a_posture_change_and_a_refusal_with_names
 mutate logs_console_never_polled src/helpers/iface/ConsoleIface.cpp '    const int k = _logs.poll(now, Posture::audit(), a, &dropped);' '    const int k = 0;' sim/tests/test_telemetry_streams.py::test_logs_on_the_repeater_console
 mutate logs_history_sent_on_subscribe examples/companion_radio/MeconIface.cpp '    _logs.skip(Posture::audit());   // what is recorded while nobody listens is history' '' sim/tests/test_telemetry_streams.py::test_logs_do_not_replay_history
-mutate logs_poll_ignores_serial src/helpers/iface/Streams.h '      if ((int32_t)(r.serial[i] - (r.recorded - fresh)) <= 0) continue;   // recorded before the last poll' '' unit:test_streams
 mutate logs_lost_records_not_counted src/helpers/iface/Streams.h '    limit.dropped += fresh - held;   // recorded since, but no longer shown' '' unit:test_streams
 mutate logs_drops_never_cleared src/helpers/iface/Streams.h '    limit.dropped = 0;
     return n;' '    return n;' unit:test_streams
@@ -147,7 +124,6 @@ mutate online_before_requests_open src/helpers/mqtt/MqttController.cpp '    _sta
 mutate iface_incomplete_answered_every_time examples/companion_radio/MeconIface.cpp '  if (l.incomplete_sent && (uint32_t)(now - l.incomplete_ms) < INCOMPLETE_QUIET_MS) return;' '' sim/tests/test_device_interface.py::test_a_burst_of_broken_frames_answers_incomplete_once
 mutate iface_incomplete_silenced_for_good examples/companion_radio/MeconIface.cpp '  if (l.incomplete_sent && (uint32_t)(now - l.incomplete_ms) < INCOMPLETE_QUIET_MS) return;' '  if (l.incomplete_sent) return;' sim/tests/test_device_interface.py::test_a_burst_of_broken_frames_answers_incomplete_once
 mutate iface_queue_full_without_its_id examples/companion_radio/MeconIface.cpp '  int n = writeResult(busy, sizeof(busy), id, ST_BUSY, nullptr, "queue-full");' '  int n = writeResult(busy, sizeof(busy), "", ST_BUSY, nullptr, "queue-full");' sim/tests/test_device_interface.py::test_a_result_that_does_not_fit_is_refused_under_its_own_id
-mutate iface_result_id_not_bounded src/helpers/iface/IfaceEnvelope.cpp "if (n < left && n <= ID_MAX && from[n] == '\"')" "if (n < left && from[n] == '\"')" unit:test_iface
 mutate iface_events_built_mid_request examples/companion_radio/MeconIface.cpp '  const bool receiving = rxPartial();' '  const bool receiving = false;' sim/tests/test_device_interface.py
 mutate contacts_saved_mid_request examples/companion_radio/MyMesh.cpp '  if (dirty_contacts_expiry && millisHasNowPassed(dirty_contacts_expiry) && !receiving) {' '  if (dirty_contacts_expiry && millisHasNowPassed(dirty_contacts_expiry)) {' sim/tests/test_contacts.py
 mutate rf_replies_not_counted examples/companion_radio/MeconIface.cpp '  _rf_frames_in++;' '' sim/tests/test_lora_management.py::test_a_companions_whole_status_reaches_a_companion_manager

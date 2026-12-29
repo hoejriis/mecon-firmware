@@ -4,7 +4,6 @@
 P=src/helpers/updates/UpdFloorPage.h
 FP=unit:test_upd_floor_page
 T=sim/tests/test_update_floor_recover.py
-mutate floor_recover_readable_page_rewritten $P '  if (floorPageScan(p).readable) return FLOOR_PAGE_READABLE;' '' $FP
 mutate floor_recover_compiled_only $P '  r->floor = r->from_slot ? r->slot_max : compiled;' '  r->floor = compiled;' $FP
 mutate floor_recover_no_read_back $P '  return (after.readable && !after.held && after.floor >= r->floor) ? FLOOR_RECOVERED : FLOOR_RECOVER_IO;' '  (void)after; return FLOOR_RECOVERED;' $FP
 mutate floor_recover_hold_kept $P '  r->holds_dropped = last_is_hold || torn_hold;' '  r->holds_dropped = false; (void)last_is_hold; (void)torn_hold;' $FP

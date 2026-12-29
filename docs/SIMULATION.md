@@ -262,12 +262,13 @@ In CI the guarded mutants run once a week, early on Sunday (00:40 UTC), on `main
 
 ### Generated mutants
 
-`sim/mutant_gen.py` makes mutants from the source of the guarded modules at run time, so no file holds their text (Issue #174). It knows four changes: a comparison's boundary (`<` and `<=`), a negated condition, a dropped call, and a changed constant. A mutant is named after its function and its place in it, for example `src/helpers/deployment/DepReplay.cpp::Dep::markAccepted#boundary2`, so an edit elsewhere leaves it alone.
+`sim/mutant_gen.py` makes mutants from the source of the guarded modules at run time, so no file holds their text (Issue #174). It knows six changes: a comparison's boundary (`<` and `<=`), a negated condition, a guard that never holds, one part of an `&&` or `||` condition dropped, a dropped call, and a changed constant. A mutant is named after its function and its place in it, for example `src/helpers/deployment/DepReplay.cpp::Dep::markAccepted#boundary2`, so an edit elsewhere leaves it alone.
 
 - `MODULES` in the script lists the modules and the unit tests that judge each. A guarded module that only the simulated boards run is not in it yet.
-- A pull request runs the mutants of the functions it changes in those modules, at most 40, in the `generated` job of the mutation check.
-- Every night `mutant-report.yml` runs 240 of them. Every mutant has its turn in 17 nights. The artefact `mutant-report` counts killed and survived per module and names the survivors per function.
-- **A generated survivor fails nothing yet.** Some change nothing a caller can see, and they are not sorted. The hand-written mutants below still decide the check.
+- A pull request runs the mutants of the functions it changes in those modules, at most 40 with those of conditions first, in the `generated` job of the mutation check.
+- Every night `mutant-report.yml` runs 240 of them. Every mutant has its turn in 25 nights. The artefact `mutant-report` counts killed and survived per module and names the survivors per function.
+- **A new survivor fails the check.** `sim/mutant_survivors.txt` counts the known ones per function and operator. When a function has more, add the test that catches it. If the change makes no difference to any caller, raise the count and say why in the pull request.
+- A hand-written mutant is not needed when a generated one makes the same change and the same test catches it. Write one only for a fault the six changes cannot make.
 - `sim/mutant_gen.py show <id>` prints a mutant as a diff, and `run results.jsonl <id>` tries it.
 
 ### Hand-written mutants

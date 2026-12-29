@@ -6,6 +6,8 @@
     sim/mutant_gen.py night <n> <max>            night n's share: every mutant has its turn, max a night
     sim/mutant_gen.py show <id>                  the mutant as a diff
     sim/mutant_gen.py run <results> <id>...      try each on its module's unit tests; one JSON line each in <results>
+    sim/mutant_gen.py check <results>...         exit 1 when a function has more survivors than sim/mutant_survivors.txt records
+    sim/mutant_gen.py record <results>...        that file's lines from a run of every mutant
     sim/mutant_gen.py report <results>...        killed and survived per module and per function, as Markdown
 
 An id is <file>::<function>#<operator><k>, the k-th place in that function where the operator applies, so an edit outside a
@@ -13,12 +15,15 @@ function leaves its mutants alone and nothing in the tree names source text. A f
 
 The operators:
 - boundary: < and <=, > and >= change places;
+- guard: the condition of an if is false, so what it guards against passes;
+- part: one part of an && or || condition is dropped;
 - negate: the condition of an if is negated, and == and != elsewhere change places;
 - call: a statement that only calls something is dropped;
 - constant: true and false change places, and a number goes up by one.
 
-A generated mutant that survives is a finding to sort, not a failed run: some change nothing a caller can see. The
-hand-written mutants (sim/mutate.sh) still decide a run."""
+Some survivors change nothing a caller can see, and some show a missing test. The known ones are counted in
+sim/mutant_survivors.txt, per function and operator, so an edit that moves them needs no change there. One more than recorded
+fails the check: add the test, or raise the count and say in the pull request why the change makes no difference."""
 import difflib
 import json
 import os
@@ -28,6 +33,7 @@ import sys
 
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
 SPOT_MAX = 40
+SURVIVORS = "sim/mutant_survivors.txt"
 
 # The guarded modules that a unit test judges, each with the tests that do. A module only the simulated boards run is not
 # here: a mutant there costs a simulator build, and its hand-written mutants stay.
@@ -218,6 +224,8 @@ def sites(text, toks, pair, lo, hi):
                 declares = any(x == "=" for x, _, _ in toks[k + 1:shut])
                 if not declares:
                     out.append(("negate", s, e, "!(" + text[s:e] + ")"))
+                    if text[s:e].strip() not in ("false", "0"):
+                        out.append(("guard", s, e, "false"))
                     in_if.append(shut)
         elif t in ("<", "<=", ">", ">=") and spaced(i) and before != "operator":
             out.append(("boundary", a, b, SWAP[t]))
@@ -241,6 +249,39 @@ def sites(text, toks, pair, lo, hi):
                 if shut and toks[shut + 1][0] == ";":
                     out.append(("call", a, toks[shut][2], "(void)0"))
         i += 1
+    return out + parts(text, toks, pair, lo, hi)
+
+
+def parts(text, toks, pair, lo, hi):
+    """The parts of every && and || condition in the body, each dropped with the operator that binds it closest."""
+    out, i, run = [], lo + 1, []   # run: the operators of the condition being read, begin: where it starts
+    begin = i
+
+    def close(end):
+        cuts = [begin - 1] + run + [end]
+        for n in range(len(cuts) - 1) if run else ():
+            left, right = cuts[n], cuts[n + 1]
+            use_left = n > 0 and (n == len(cuts) - 2 or toks[left][0] == "&&" or toks[right][0] == "||")
+            a, b = (toks[left][1], toks[right - 1][2]) if use_left else (toks[left + 1][1], toks[right + 1][1])
+            out.append(("part", a, b, ""))
+    while i < hi:
+        t = toks[i][0]
+        if t in ("(", "[", "{") and i in pair:
+            if t == "{":
+                close(i)
+                run, begin = [], i + 1
+            out += parts(text, toks, pair, i, pair[i])
+            i = pair[i] + 1
+            if t == "{":
+                run, begin = [], i
+            continue
+        if t in ("&&", "||") and text[toks[i][1] - 1].isspace():   # not the && of a reference type: int&& a
+            run.append(i)
+        elif t in (";", ",", "?", ":", "=", "return", "else"):
+            close(i)
+            run, begin = [], i + 1
+        i += 1
+    close(hi)
     return out
 
 
@@ -308,8 +349,13 @@ def changed_lines(diff):
 
 def spot(diff, limit=SPOT_MAX):
     changed = changed_lines(diff)
-    return spread([m for m in every([p for p in MODULES if p in changed])
-                   if any(m.first <= n <= m.last for n in changed[m.path])], limit) if set(changed) & set(MODULES) else []
+    paths = [p for p in MODULES if p in changed]
+    rows = [m for m in every(paths) if any(m.first <= n <= m.last for n in changed[m.path])] if paths else []
+    # the conditions first: they decide who may do what, and few of their mutants survive
+    first = spread([m for m in rows if re.search(r"#(guard|part|negate)\d+$", m.id)], limit)
+    rest = [m for m in rows if not re.search(r"#(guard|part|negate)\d+$", m.id)]
+    keep = {m.id for m in first + (spread(rest, limit - len(first)) if len(first) < limit else [])}
+    return [m for m in rows if m.id in keep]
 
 
 def night(n, limit):
@@ -321,12 +367,12 @@ def night(n, limit):
 
 
 def judge(tests, timeout):
-    """killed, survived or invalid (the mutant does not build), from the module's unit tests."""
+    """killed, survived, timeout or invalid (the mutant does not build), from the module's unit tests."""
     cmd = ["sim/run.sh", "pio", "test", "-e", "native", "-a", "--gtest_fail_fast"] + [x for t in tests for x in ("-f", t)]
     try:
         r = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True, errors="replace", timeout=timeout)
     except subprocess.TimeoutExpired:
-        return "killed"   # it never ends: a run of the clean code takes a fraction of the limit
+        return "timeout"   # it never ends, or the host was too slow: neither caught nor survived
     if r.returncode == 0:
         return "survived"
     failed = r"test cases: [0-9]+ failed|[0-9]+ failed, [0-9]+ succeeded|\[FAILED\]|\[  FAILED  \]|Program received signal"
@@ -360,6 +406,32 @@ def run(results, ids, judge=judge, timeout=600):
     return True
 
 
+def survivors(rows):
+    """{<file>::<function> <operator>: how many survived}."""
+    out = {}
+    for r in rows:
+        if r["verdict"] == "survived":
+            key = re.sub(r"#(\D+)\d+$", r" \1", r["id"])
+            out[key] = out.get(key, 0) + 1
+    return out
+
+
+def known(text):
+    rows = [l.rsplit(" ", 1) for l in text.split("\n") if l and not l.startswith("#")]
+    return {k: int(n) for k, n in rows}
+
+
+def beyond(rows, recorded):
+    """A line for each function and operator with more survivors than recorded, naming the survivors."""
+    out = []
+    for key, n in sorted(survivors(rows).items()):
+        if n > recorded.get(key, 0):
+            stem = "#".join(key.rsplit(" ", 1))
+            ids = [r["id"] for r in rows if r["verdict"] == "survived" and re.fullmatch(re.escape(stem) + r"\d+", r["id"])]
+            out.append("%s: %d survived, %d known: %s" % (key, n, recorded.get(key, 0), ", ".join(i.rsplit("#", 1)[1] for i in ids)))
+    return out
+
+
 def report(rows):
     """Markdown: killed and survived per module, then the functions with a survivor and which they are."""
     modules, funcs = {}, {}
@@ -367,11 +439,11 @@ def report(rows):
         path, rest = r["id"].split("::", 1)
         name, op = rest.rsplit("#", 1)
         for table, key in ((modules, path), (funcs, (path, name))):
-            table.setdefault(key, {"killed": 0, "survived": 0, "invalid": 0, "left": []})[r["verdict"]] += 1
+            table.setdefault(key, {"killed": 0, "survived": 0, "timeout": 0, "invalid": 0, "left": []})[r["verdict"]] += 1
         if r["verdict"] == "survived":
             funcs[path, name]["left"].append(op)
-    out = ["| Module | Killed | Survived | Did not build |", "| --- | --- | --- | --- |"]
-    out += ["| `%s` | %d | %d | %d |" % (p, c["killed"], c["survived"], c["invalid"]) for p, c in sorted(modules.items())]
+    out = ["| Module | Killed | Survived | Timed out | Did not build |", "| --- | --- | --- | --- | --- |"]
+    out += ["| `%s` | %d | %d | %d | %d |" % (p, c["killed"], c["survived"], c["timeout"], c["invalid"]) for p, c in sorted(modules.items())]
     left = [(k, c) for k, c in sorted(funcs.items()) if c["left"]]
     if left:
         out += ["", "| Function with survivors | Killed | Survived | Which |", "| --- | --- | --- | --- |"]
@@ -394,12 +466,21 @@ def main(argv):
         print("".join(difflib.unified_diff(text.splitlines(True), m.apply(text).splitlines(True), m.path, m.id, n=1)), end="")
     elif mode == "run":
         return 0 if run(args[0], args[1:]) else 1
-    elif mode == "report":
+    elif mode in ("report", "check", "record"):
         rows = []
         for p in args:
             with open(p, encoding="utf-8") as f:
                 rows += [json.loads(l) for l in f if l.strip()]
-        print(report(rows))
+        if mode == "report":
+            print(report(rows))
+        elif mode == "record":
+            print("\n".join("%s %d" % kv for kv in sorted(survivors(rows).items())))
+        else:
+            new = beyond(rows, known(read(SURVIVORS)))
+            for l in new:
+                print("NEW SURVIVOR " + l)
+            print("%d mutants, %d functions with a new survivor" % (len(rows), len(new)))
+            return 1 if new or not rows else 0
     else:
         sys.exit(__doc__)
     return 0

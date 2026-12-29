@@ -3,7 +3,6 @@
 # running hash takes the trailer; the confirm releases a floor hold. The service's side runs in the simulator.
 F=src/helpers/updates/UpdLoaderBoard.h
 T=unit:test_lora_loader
-mutate ldrboard_confirmed_is_slot_one $F '    _running = (s == Ldr::TRIAL || s == Ldr::CONFIRMED) ? 2 : 1;' '    _running = (s == Ldr::TRIAL) ? 2 : 1;' $T
 mutate ldrboard_deadline_not_booting_one $F '      return r.mark[Ldr::M_DEADLINE] ? 1 : 2;' '      return 2;' $T
 mutate ldrboard_cancel_keeps_the_arm $F '    if (s == Ldr::ARMED) return settle();                                           // a cancel before the reboot' '    if (s == Ldr::ARMED) return true;' $T
 mutate ldrboard_deadline_not_signalled $F '    if (s == Ldr::TRIAL) return Ldr::signalDeadline(_rec);                          // the loader reverts at the next reset' '    if (s == Ldr::TRIAL) return true;' $T
