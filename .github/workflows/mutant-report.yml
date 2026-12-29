@@ -26,7 +26,7 @@ env:
 jobs:
   mutants:
     # at most two of the night's runners at a time, beside the All boards nightly
-    runs-on: ${{ github.server_url == 'https://github.com' && 'ubuntu-latest' || fromJSON('["mecon-fw-ci", "nightly"]') }}
+    runs-on: ${{ fromJSON('["mecon-fw-ci", "nightly"]') }}
     timeout-minutes: 180
     strategy:
       fail-fast: false
@@ -35,12 +35,6 @@ jobs:
         part: [0, 1, 2, 3]
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-python@v6
-        if: github.server_url == 'https://github.com'
-        with:
-          python-version: '3.13'
-      - if: github.server_url == 'https://github.com'
-        run: pip install "platformio==6.2.0"
       - run: python3 tools/pio_fetch.py native
       - name: This part of the night's mutants
         run: |
@@ -56,7 +50,7 @@ jobs:
   report:
     needs: mutants
     if: always()
-    runs-on: ${{ github.server_url == 'https://github.com' && 'ubuntu-latest' || 'short' }}
+    runs-on: short
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4

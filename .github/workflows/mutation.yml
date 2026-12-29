@@ -229,7 +229,7 @@ jobs:
     # clean source.
     needs: list
     if: needs.list.outputs.generated != '""'
-    runs-on: ${{ github.server_url == 'https://github.com' && 'ubuntu-latest' || (needs.list.outputs.generated == '""' && 'short' || 'mecon-fw-ci') }}
+    runs-on: ${{ needs.list.outputs.generated == '""' && 'short' || 'mecon-fw-ci' }}
     timeout-minutes: 120
     env:
       SIM_NO_DOCKER: '1'
@@ -238,12 +238,6 @@ jobs:
       - uses: actions/checkout@v4
         with:
           ref: ${{ github.event.review && github.event.pull_request.head.sha || '' }}
-      - uses: actions/setup-python@v6
-        if: github.server_url == 'https://github.com'
-        with:
-          python-version: '3.13'
-      - if: github.server_url == 'https://github.com'
-        run: pip install "platformio==6.2.0"
       - run: python3 tools/pio_fetch.py native
       - name: Each generated mutant against its module's unit tests
         run: python3 sim/mutant_gen.py run generated.jsonl $IDS
