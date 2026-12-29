@@ -323,10 +323,22 @@ def check_repeater(c, who, password, timeout=30.0, cli_timeout=60.0):
 
 # ---- command line ------------------------------------------------------------------------------------------------------
 
+class _UsbTransport:
+    """A Companion's USB port: the same frames, '<' + length + frame on the wire (tools/mecon_iface_hw.py)."""
+
+    def __init__(self, port):
+        sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+        from mecon_iface_hw import serial_transport
+        self.send_frame, self.read_frame, self.close = serial_transport(port)
+
+
 def _open(a):
-    import ble_transport
-    t = ble_transport.BleTransport(name=a.name, address=a.address, scan_s=a.scan_s)
-    t.connect()
+    if a.port:
+        t = _UsbTransport(a.port)
+    else:
+        import ble_transport
+        t = ble_transport.BleTransport(name=a.name, address=a.address, scan_s=a.scan_s)
+        t.connect()
     c = mc.Companion(t.send_frame, t.read_frame)
     c.open()
     return t, c
@@ -334,6 +346,7 @@ def _open(a):
 
 def main(argv=None):
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument("--port", help="the Companion's USB port, instead of BLE")
     p.add_argument("--name", help="advertised BLE name of the Companion")
     p.add_argument("--address", help="BLE address (BlueZ: AA:BB:CC:DD:EE:FF)")
     p.add_argument("--scan-s", type=float, default=10.0)

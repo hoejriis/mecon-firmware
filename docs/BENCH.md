@@ -12,6 +12,7 @@ preset), and the Repeater's password is not the stock default, which opens nothi
 ```sh
 read -rs MECON_REPEATER_PASSWORD && export MECON_REPEATER_PASSWORD
 python3 tools/bench/companion_checks.py --name <companion> repeater --repeater <name or public-key prefix>
+python3 tools/bench/companion_checks.py --port <companion USB port> repeater --repeater <name or public-key prefix>
 ```
 
 It logs in, requests the status and sends `ver` to the Repeater as a direct message. Each step prints a `PASS` or `FAIL` line
