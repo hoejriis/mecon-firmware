@@ -108,7 +108,7 @@ jobs:
             if ! grep -qx mutation=true called.txt; then echo "no spot check for this change"; : > mutants.txt; : > generated.txt; fi ;;
           esac; fi
           sed -i '/^$/d' generated.txt; echo "$(wc -l < generated.txt) generated mutants"
-          echo "generated=$(jq -R -s -c 'split("\n") | map(select(length > 0)) | join(" ")' generated.txt)" >> "$GITHUB_OUTPUT"
+          echo "generated=$(if [ -s generated.txt ]; then paste -sd' ' generated.txt; else echo none; fi)" >> "$GITHUB_OUTPUT"   # ids hold no space
           # Issue #102: the weekly run on a commit that the last finished scheduled run (any result but cancelled) already
           # tested runs nothing: a red run has raised its alarm, and the same commit again only repeats it. A run by hand,
           # a spot check and any error asking the forge run as before.
@@ -228,12 +228,12 @@ jobs:
     # change nothing a caller can see, and none is sorted yet (Issue #174). It fails when the unit tests do not pass on the
     # clean source.
     needs: list
-    if: needs.list.outputs.generated != '""'
-    runs-on: ${{ needs.list.outputs.generated == '""' && 'short' || 'mecon-fw-ci' }}
+    if: needs.list.outputs.generated != 'none'
+    runs-on: ${{ needs.list.outputs.generated == 'none' && 'short' || 'mecon-fw-ci' }}
     timeout-minutes: 120
     env:
       SIM_NO_DOCKER: '1'
-      IDS: ${{ fromJSON(needs.list.outputs.generated || '""') }}
+      IDS: ${{ needs.list.outputs.generated }}
     steps:
       - uses: actions/checkout@v4
         with:
