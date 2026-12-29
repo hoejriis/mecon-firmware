@@ -254,6 +254,7 @@ def _ack_matches(frame, ack):
 ADV_TYPE_REPEATER = 2
 PASSWORD_ENV = "MECON_REPEATER_PASSWORD"
 USB_BOOT_S = 20.0   # an ESP32-S3 Companion answers about 8 s after the reset an open can cause
+USB_TIMEOUT_S, USB_CLI_TIMEOUT_S = 180.0, 240.0   # after that reset the duty window starts full: see main()
 VER_REPLY = re.compile(r"^\S.* \(Build: [^)]+\)$")   # `ver`: "<version> (Build: <date>)" (src/helpers/CommonCLI.cpp)
 
 
@@ -388,9 +389,18 @@ def main(argv=None):
     rp = sub.add_parser("repeater", help="log in to a Repeater, read its status, run `ver`")
     rp.add_argument("--repeater", required=True, help="the Repeater contact: its name, or a public-key prefix (hex)")
     rp.add_argument("--password", help="the Repeater's password; better set %s, which no process list shows" % PASSWORD_ENV)
-    rp.add_argument("--timeout-s", type=float, default=30.0, help="wait for the login and the status answer")
-    rp.add_argument("--cli-timeout-s", type=float, default=60.0)
+    rp.add_argument("--timeout-s", type=float, default=None,
+                    help="wait for the login and the status answer (default 30 s, or %.0f s with --port)" % USB_TIMEOUT_S)
+    rp.add_argument("--cli-timeout-s", type=float, default=None,
+                    help="wait for the `ver` reply (default 60 s, or %.0f s with --port)" % USB_CLI_TIMEOUT_S)
     a = p.parse_args(argv)
+    if a.cmd == "repeater":
+        # Opening the USB port resets the board, and a booted board's duty window starts full (src/helpers/DutyWindow.h):
+        # its first packets wait about a minute for airtime, so the answers come later than over BLE.
+        if a.timeout_s is None:
+            a.timeout_s = USB_TIMEOUT_S if a.port else 30.0
+        if a.cli_timeout_s is None:
+            a.cli_timeout_s = USB_CLI_TIMEOUT_S if a.port else 60.0
     if a.cmd == "repeater" and a.password is None:
         a.password = os.environ.get(PASSWORD_ENV)
         if a.password is None:

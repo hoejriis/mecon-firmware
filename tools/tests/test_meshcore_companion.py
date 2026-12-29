@@ -723,3 +723,19 @@ def test_a_usb_port_alone_is_enough_and_a_missing_one_fails_cleanly(capsys):
     assert cc.main(["--port", "/dev/nonexistent-mecon-port", "repeater", "--repeater", "ab", "--password", "x"]) == 2
     out = capsys.readouterr().out
     assert "FAIL repeater" in out and "could not open the Companion over USB" in out
+
+
+def test_a_usb_port_waits_longer_for_the_repeater_answers(monkeypatch):
+    seen = {}
+
+    def fake_open(a):
+        seen.update(timeout=a.timeout_s, cli=a.cli_timeout_s)
+        raise OSError("stop here")
+    monkeypatch.setattr(cc, "_open", fake_open)
+    base = ["repeater", "--repeater", "ab", "--password", "x"]
+    cc.main(["--port", "/dev/x"] + base)
+    assert seen == {"timeout": cc.USB_TIMEOUT_S, "cli": cc.USB_CLI_TIMEOUT_S}
+    cc.main(["--name", "n"] + base)
+    assert seen == {"timeout": 30.0, "cli": 60.0}
+    cc.main(["--port", "/dev/x"] + base + ["--timeout-s", "5", "--cli-timeout-s", "7"])
+    assert seen == {"timeout": 5.0, "cli": 7.0}
