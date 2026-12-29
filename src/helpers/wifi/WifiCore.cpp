@@ -469,6 +469,9 @@ void WifiCore::onConnected(uint32_t now) {
   _backoff_ms = 0;
   _connect_count++;
   _blind = false;
+  // A link ends any late report of an earlier failed join (#144): a later auth failure of another profile of this
+  // network is that join's own, not an echo to skip.
+  _auth_fail_p = NONE;
   clearStuck();
   for (auto& p : _p) p.blind_tried = false;
   _p[_cur].auth_fails = 0;

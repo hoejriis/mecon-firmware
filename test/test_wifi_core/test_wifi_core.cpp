@@ -247,6 +247,23 @@ TEST(WifiCore, AWrongPassphraseOnBothProfilesOfOneNetworkFailsBoth) {
   EXPECT_EQ(WifiFail::AuthFailed, r.core.lastFail(0));
 }
 
+// ... and the skip ends with a link: once a profile of that network has joined, a later auth failure of it (the network's
+// passphrase changed) is its own and is charged at once, not waited out as a 20 s timeout.
+TEST(WifiCore, AfterALinkAnEarlyAuthFailureOfTheSameNetworkCounts) {
+  Rig r;
+  r.profile(0, "home", 20, "right"); r.profile(9, "home", 255, "wrong");
+  r.ap("home", "right");
+  r.start(); r.run(15000);
+  ASSERT_EQ(WifiState::Connected, r.state());
+  ASSERT_EQ(0, r.core.current());
+  ASSERT_EQ(WifiFail::AuthFailed, r.core.lastFail(9));
+  r.aps["home"].pwd = "changed";   // the network's passphrase changes, and the link drops
+  r.apDown("home"); r.run(500);
+  r.aps["home"].up = true;
+  r.run(8000);
+  EXPECT_EQ(WifiFail::AuthFailed, r.core.lastFail(0)) << "charged on the failed join, well before the join timeout";
+}
+
 // The same-network rule is only for the same network: an auth failure that names no network, early in the join of a
 // profile of another network, may be that join's own and still counts.
 TEST(WifiCore, AnUnnamedEarlyAuthFailureOnAnotherNetworksJoinStillCounts) {

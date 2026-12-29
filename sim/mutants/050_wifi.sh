@@ -61,3 +61,5 @@ mutate wifi_drop_ssid_ignores_own $WIFI_CORE "strcmp(ssid, _profiles->ssid(_cur)
 # Two profiles of one network (Issue #144): the late auth report of the wrong one must not be charged to the right one
 mutate wifi_same_net_late_auth_charged $WIFI_CORE "      (uint32_t)(now - _state_since) < _t.same_net_late_ms && strcmp" "      false && strcmp" unit:test_wifi_core
 mutate wifi_same_net_late_auth_any_net $WIFI_CORE "strcmp(_profiles->ssid(_auth_fail_p), _profiles->ssid(_cur)) == 0)" "true)" unit:test_wifi_core
+mutate wifi_same_net_skip_outlives_link $WIFI_CORE "  _auth_fail_p = NONE;
+  clearStuck();" "  clearStuck();" unit:test_wifi_core
