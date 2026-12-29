@@ -54,8 +54,8 @@ mutate wifi_reboot_never_wanted $WIFI_CORE "  if (_restarts > 0 && _stuck_since 
 mutate wifi_reboot_wanted_at_once $WIFI_CORE "  if (_restarts > 0 && _stuck_since != 0 && (uint32_t)(now - _stuck_since) >= _t.reboot_after_ms) _reboot_wanted = true;" "  if (_restarts > 0 && _stuck_since != 0) _reboot_wanted = true;" unit:test_wifi_core
 mutate wifi_absence_after_restart_clears $WIFI_CORE "if (!any && _restarts == 0) clearStuck();" "if (!any) clearStuck();" unit:test_wifi_core
 mutate wifi_reboot_without_restart $WIFI_CORE "  if (_restarts > 0 && _stuck_since != 0 &&" "  if (_stuck_since != 0 &&" unit:test_wifi_core
-mutate wifi_link_keeps_stuck_count $WIFI_CORE "  _blind = false;
-  clearStuck();" "  _blind = false;" unit:test_wifi_core
+mutate wifi_link_keeps_stuck_count $WIFI_CORE "  clearStuck();
+  for (auto& p : _p) p.blind_tried = false;" "  for (auto& p : _p) p.blind_tried = false;" unit:test_wifi_core
 mutate wifi_stale_drop_charged $WIFI_CORE "  if (ssid && ssid[0] && _cur != NONE && strcmp(ssid, _profiles->ssid(_cur)) != 0) return;" "" unit:test_wifi_core
 mutate wifi_drop_ssid_ignores_own $WIFI_CORE "strcmp(ssid, _profiles->ssid(_cur)) != 0) return;" "strcmp(ssid, _profiles->ssid(_cur)) == 0) return;" unit:test_wifi_core
 # Two profiles of one network (Issue #144): the late auth report of the wrong one must not be charged to the right one

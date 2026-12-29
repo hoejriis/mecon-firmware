@@ -167,16 +167,16 @@
 # Room server Wi-Fi builds); flash is the operation and the scan's extra fields, estimated at 2 to 3 KB. Not measured: written
 # without a board build, so the cells CI's memory job finds over are raised then, to the measured use rounded up to a whole KB.
 Heltec_v3_companion_radio_ble           1477632     128000
-Heltec_v3_companion_radio_standalone    1887232     150528
+Heltec_v3_companion_radio_standalone    1891328     152576
 Heltec_v3_companion_radio_usb            732160      41984
 Heltec_v3_companion_radio_wifi          1464320     124928
-Heltec_v3_repeater                      1644544      95232
+Heltec_v3_repeater                      1648640      97280
 Heltec_v3_room_server                   1624064      98304
 heltec_v4_companion_radio_ble           1498112     128000
-heltec_v4_companion_radio_standalone    1874944     150528
+heltec_v4_companion_radio_standalone    1879040     152576
 heltec_v4_companion_radio_usb            722944      41984
 heltec_v4_companion_radio_wifi          1453056     124928
-heltec_v4_repeater                      1632256      94208
+heltec_v4_repeater                      1636352      96256
 heltec_v4_room_server                   1611776      98304
 t1000e_companion_radio_ble               666624     172032
 t1000e_companion_radio_usb               660480     166912

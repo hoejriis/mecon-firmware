@@ -59,7 +59,7 @@ All of them run on a trusted local transport (USB console, or BLE with a non-def
 | `set wifi.profile <n> clear` | removes the profile, priority back to the default |
 | `get wifi.profile <n>` | `<n>: <ssid> prio=<p> pwd=set\|unset last=<reason>` |
 | `get wifi.profiles [from]` | every configured profile, paged with `... next:<n>` |
-| `get wifi.status` | `connected profile=<n> ssid=<name> rssi=<dBm> ip=<ip> up=<s>`, `backoff next=<s>s why=<why> last=<reason>[ profile=<n>] scan=<age>s|failed|none heard=<n>:<dBm>,...|none` *(since v0.4.23)*, or the state: `scanning`, `connecting`, `no-profile`, `off` |
+| `get wifi.status` | `connected profile=<n> ssid=<name> rssi=<dBm> ip=<ip> up=<s>`, `backoff next=<s>s why=<why> last=<reason>[ profile=<n>] scan=<age>s\|failed\|none heard=<n>:<dBm>,...\|none` *(since v0.4.23)*, or the state: `scanning`, `connecting`, `no-profile`, `off` |
 | `set wifi.ssid`, `set wifi.pwd`, `set wifi.clear`, `get wifi.ssid`, `get wifi.pwd`, `get wifi.enabled`, `get wifi.ip` | stock commands, profile 0 |
 
 Over the device interface, `config.apply` sets the profile keys and `net.profile.clear` removes a profile ([managed operations](contract/OPERATIONS.md#51-device-interface-operations)).
