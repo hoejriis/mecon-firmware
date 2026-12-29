@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-"""Bench assertions over a MeshCore Companion link (Issue #679): the protocol parts of three Bluetooth checks.
+"""Bench assertions over a MeshCore Companion link (Issue #679): the protocol parts of Bluetooth checks.
 
     companion_checks.py --name <advertised name> --pin-file <file> delegates --sender-prefix <12 hex> ...
     companion_checks.py --address AA:BB:CC:DD:EE:FF ping --slot 2 --name <device name> --expect <device name> ...
     companion_checks.py --name <advertised name> dm-ack --to <12 hex prefix or 64 hex key> --streams 12
+    companion_checks.py --name <advertised name> repeater --repeater <name or key prefix>   (password: MECON_REPEATER_PASSWORD)
 
 Each command prints one line, PASS or FAIL, then its evidence, and exits 0 only on PASS. Nothing secret is printed: no PIN, no
 key beyond a 6-byte contact prefix. Read tools/bench/README.md first: these commands transmit on the radio.
@@ -248,6 +249,78 @@ def _ack_matches(frame, ack):
     return got == ack or got == ack[::-1]
 
 
+# ---- 4. a Repeater, as the phone app uses it: login, status, a read-only command line (docs/BENCH.md) -----------------------
+
+ADV_TYPE_REPEATER = 2
+PASSWORD_ENV = "MECON_REPEATER_PASSWORD"
+VER_REPLY = re.compile(r"^\S.* \(Build: [^)]+\)$")   # `ver`: "<version> (Build: <date>)" (src/helpers/CommonCLI.cpp)
+
+
+def find_contact(contacts, who):
+    """The contacts ``who`` names: by name (without regard to case), else by public-key prefix in hex."""
+    want = who.strip().lower()
+    hits = [k for k in contacts if k["name"].strip().lower() == want]
+    if not hits and re.match(r"^[0-9a-f]+$", want):
+        hits = [k for k in contacts if k["key"].hex().startswith(want)]
+    return hits
+
+
+def check_repeater(c, who, password, timeout=30.0, cli_timeout=60.0):
+    """Log in to the Repeater ``who``, read its status and run `ver` over a DM. One PASS or FAIL line per step, with what
+    was decoded; PASS needs all of them. The password is in no line. Returns (ok, evidence lines)."""
+    ev, results = [], []
+
+    def step(name, good, text):
+        results.append(good)
+        ev.append("%s %s: %s" % ("PASS" if good else "FAIL", name, text))
+
+    def ask(name, fn):
+        """(answered, value): a refusal or a broken link is this step's FAIL line, not a traceback."""
+        try:
+            return True, fn()
+        except (mc.CompanionError, TimeoutError) as e:
+            step(name, False, str(e))
+            return False, None
+
+    hits = find_contact(c.get_contacts(), who)
+    if len(hits) != 1:
+        step("contact", False, "%r: %d matching contact(s), need exactly 1" % (who, len(hits)))
+        return False, ev
+    if hits[0]["type"] != ADV_TYPE_REPEATER:
+        step("contact", False, "%r is not a Repeater (contact type %d)" % (hits[0]["name"], hits[0]["type"]))
+        return False, ev
+    key = hits[0]["key"]
+    step("contact", True, "%r %s" % (hits[0]["name"], key[:6].hex()))
+
+    answered, r = ask("login", lambda: c.login(key, password, timeout))
+    logged_in = bool(r and r["ok"])
+    if answered:
+        if r is None:
+            step("login", False, "no answer in %.0f s (a Repeater does not answer a wrong password)" % timeout)
+        elif not r["ok"]:
+            step("login", False, "refused by the server")
+        else:
+            step("login", True, " ".join("%s=%s" % (k, r[k]) for k in ("is_admin", "permissions", "fw_ver_level", "server_time")
+                                         if k in r))
+    if not logged_in:
+        ev.append("status and ver not run: not logged in")
+        return False, ev
+
+    answered, s = ask("status", lambda: c.status(key, timeout))
+    if answered:
+        step("status", s is not None, "no answer in %.0f s" % timeout if s is None else
+             " ".join("%s=%s" % (k, s[k]) for k in mc.REPEATER_STATS_FIELDS))
+
+    answered, reply = ask("ver", lambda: c.run_cli(key, "ver", cli_timeout))
+    if answered:
+        if reply is None:
+            step("ver", False, "no reply in %.0f s%s" % (cli_timeout, "" if r["is_admin"] else
+                                                         " (this login is not an administrator's, so no command runs)"))
+        else:
+            step("ver", VER_REPLY.match(reply) is not None, repr(reply))
+    return all(results), ev
+
+
 # ---- command line ------------------------------------------------------------------------------------------------------
 
 def _open(a):
@@ -286,7 +359,16 @@ def main(argv=None):
     m.add_argument("--text", default="bench dm-ack")
     m.add_argument("--wait-s", type=float, default=90.0)
     m.add_argument("--native", action="store_true", help="send with CMD_SEND_TXT_MSG (no message events)")
+    rp = sub.add_parser("repeater", help="log in to a Repeater, read its status, run `ver`")
+    rp.add_argument("--repeater", required=True, help="the Repeater contact: its name, or a public-key prefix (hex)")
+    rp.add_argument("--password", help="the Repeater's password; better set %s, which no process list shows" % PASSWORD_ENV)
+    rp.add_argument("--timeout-s", type=float, default=30.0, help="wait for the login and the status answer")
+    rp.add_argument("--cli-timeout-s", type=float, default=60.0)
     a = p.parse_args(argv)
+    if a.cmd == "repeater" and a.password is None:
+        a.password = os.environ.get(PASSWORD_ENV)
+        if a.password is None:
+            p.error("give --password or set %s" % PASSWORD_ENV)
     if bool(a.name) == bool(a.address):
         p.error("give exactly one of --name and --address")
     try:
@@ -312,6 +394,9 @@ def main(argv=None):
         elif a.cmd == "ping":
             ok, ev = check_ping(c, a.slot, a.ping_name, a.expect or [a.ping_name], a.collect_s, repeat=not a.no_repeat)
             title = "ping"
+        elif a.cmd == "repeater":
+            ok, ev = check_repeater(c, a.repeater, a.password, a.timeout_s, a.cli_timeout_s)
+            title = "repeater"
         else:
             ok, ev = check_dm_ack(c, a.to, a.text, a.streams, a.wait_s, a.native)
             title = "dm-ack"

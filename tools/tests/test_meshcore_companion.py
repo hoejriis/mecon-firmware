@@ -557,3 +557,153 @@ def test_transport_construction_and_frame_limit():
         t.send_frame(bytes(ble_transport.MAX_FRAME_SIZE + 1))
     assert ble_transport.MAX_FRAME_SIZE == mc.MAX_FRAME_SIZE
     assert ble_transport.RX_UUID.endswith("e0a9-e50e24dcca9e") and ble_transport.SERVICE_UUID.startswith("6e400001")
+
+
+# ---- a Repeater: login, status, a command line (MyMesh.cpp, onContactResponse) -------------------------------------------
+
+SERVER = bytes.fromhex("5e0000000001") + bytes(26)
+VER_TEXT = V + " (Build: 1 Jan 2026)"
+
+
+def login_push(prefix, ok=True, admin=1):
+    if not ok:
+        return bytes([mc.PUSH_LOGIN_FAIL, 0]) + prefix[:6]
+    return bytes([mc.PUSH_LOGIN_SUCCESS, admin]) + prefix[:6] + struct.pack("<I", 1760000000) + bytes([3 if admin else 0, 2])
+
+
+def status_push(prefix, pad=4):
+    values = (4100, 0, -110, -42, 5, 6, 7, 8, 9, 10, 11, 12, 0, 26, 1, 2, 13, 14)
+    return bytes([mc.PUSH_STATUS_RESPONSE, 0]) + prefix[:6] + mc.REPEATER_STATS.pack(*values) + bytes(pad)
+
+
+class ServerFake:
+    """A Companion with one Repeater contact: ``answers`` are the pushes and the reply its requests draw."""
+
+    def __init__(self, password="pw-1234", admin=1, ver=VER_TEXT, ctype=2):
+        self.password, self.admin, self.ver, self.ctype = password, admin, ver, ctype
+        self.q, self.msgs, self.sent = [], [], []
+        self.login_answer = None      # a frame to answer any login with
+
+    def send_frame(self, f):
+        f = bytes(f)
+        self.sent.append(f)
+        sent = bytes([mc.RESP_SENT, 0]) + bytes(4) + struct.pack("<I", 1000)
+        c = f[0]
+        if c == mc.CMD_GET_CONTACTS:
+            self.q += [bytes([mc.RESP_CONTACTS_START]) + struct.pack("<I", 1),
+                       bytes([mc.RESP_CONTACT]) + SERVER + bytes([self.ctype, 0, 0xFF]) + bytes(64) +
+                       b"Hill".ljust(32, b"\0") + bytes(16), bytes([mc.RESP_END_OF_CONTACTS]) + bytes(4)]
+        elif c == mc.CMD_SEND_LOGIN:
+            self.q.append(sent)
+            if self.login_answer:
+                self.q.append(self.login_answer)
+            elif f[33:].decode() == self.password:
+                self.q.append(login_push(f[1:7], admin=self.admin))
+        elif c == mc.CMD_SEND_STATUS_REQ:
+            self.q += [sent, status_push(f[1:7])]
+        elif c == mc.CMD_SEND_TXT_MSG:
+            self.q.append(sent)
+            if self.ver is not None and self.admin:
+                self.msgs.append(msg_frame_contact(SERVER, self.ver, txt_type=mc.TXT_TYPE_CLI_DATA))
+                self.q.append(bytes([mc.PUSH_MSG_WAITING]))
+        elif c == mc.CMD_SYNC_NEXT_MESSAGE:
+            self.q.append(self.msgs.pop(0) if self.msgs else bytes([mc.RESP_NO_MORE_MESSAGES]))
+
+    def read_frame(self, timeout):
+        return self.q.pop(0) if self.q else None
+
+
+def server(**kw):
+    fake = ServerFake(**kw)
+    return fake, mc.Companion(fake.send_frame, fake.read_frame)
+
+
+def repeater_check(c, who="Hill", password="pw-1234"):
+    return cc.check_repeater(c, who, password, timeout=0.05, cli_timeout=0.05)
+
+
+def test_server_frames_are_as_the_firmware_reads_them():
+    assert mc.encode_login(SERVER, "pw") == bytes([26]) + SERVER + b"pw"
+    assert mc.encode_status_req(SERVER) == bytes([27]) + SERVER
+    assert mc.encode_send_cli(SERVER, "ver") == bytes([2, 1, 0, 0, 0, 0, 0]) + SERVER[:6] + b"ver"
+    with pytest.raises(ValueError):
+        mc.encode_login(SERVER[:6], "pw")
+
+
+def test_login_pushes_decode():
+    r = mc.parse_login(login_push(SERVER))
+    assert r == {"ok": True, "is_admin": True, "prefix": SERVER[:6], "server_time": 1760000000, "permissions": 3,
+                 "fw_ver_level": 2}
+    assert mc.parse_login(login_push(SERVER, ok=False)) == {"ok": False, "prefix": SERVER[:6]}
+    assert mc.parse_login(bytes([mc.PUSH_LOGIN_SUCCESS, 0]) + SERVER[:6]) == {"ok": True, "is_admin": False, "prefix": SERVER[:6]}
+
+
+def test_status_push_decodes_past_the_block_padding():
+    s = mc.parse_status(status_push(SERVER, pad=4))
+    assert mc.REPEATER_STATS.size == 56
+    assert (s["batt_mv"], s["noise_floor"], s["last_rssi"], s["packets_recv"], s["up_time_s"]) == (4100, -110, -42, 5, 8)
+    assert (s["last_snr"], s["direct_dups"], s["rx_air_time_s"], s["recv_errors"]) == (6.5, 1, 13, 14)
+    with pytest.raises(mc.CompanionError):
+        mc.parse_status(status_push(SERVER, pad=0)[:-1])
+
+
+def test_the_repeater_check_reads_every_step_and_prints_no_password():
+    fake, c = server()
+    ok, ev = repeater_check(c, who="5E00")
+    assert ok, ev
+    assert [ln.split(":")[0] for ln in ev] == ["PASS contact", "PASS login", "PASS status", "PASS ver"]
+    assert VER_TEXT in ev[3] and "batt_mv=4100" in ev[2] and not any("pw-1234" in ln for ln in ev)
+
+
+def test_the_repeater_check_fails_a_refused_or_unanswered_login():
+    fake, c = server()
+    fake.login_answer = login_push(SERVER, ok=False)
+    ok, ev = repeater_check(c)
+    assert not ok and ev[1] == "FAIL login: refused by the server", ev
+    fake, c = server()
+    ok, ev = repeater_check(c, password="wrong")
+    assert not ok and ev[1].startswith("FAIL login: no answer"), ev
+    assert not any(f[0] == mc.CMD_SEND_STATUS_REQ for f in fake.sent)
+
+
+def test_a_login_push_from_another_server_is_not_this_answer():
+    fake, c = server()
+    fake.login_answer = login_push(bytes.fromhex("0badc0de0001"))
+    assert c.login(SERVER, "pw-1234", timeout=0.05) is None
+
+
+def test_an_old_reply_is_not_taken_for_this_command():
+    fake, c = server(ver=None)
+    fake.msgs.append(msg_frame_contact(SERVER, VER_TEXT, txt_type=mc.TXT_TYPE_CLI_DATA))
+    assert c.run_cli(SERVER, "ver", timeout=0.05) is None
+
+
+def test_a_plain_message_from_the_repeater_is_not_the_reply():
+    fake, c = server(ver=None)
+    send = fake.send_frame
+
+    def send_frame(f):
+        send(f)
+        if f[0] == mc.CMD_SEND_TXT_MSG:
+            fake.msgs.append(msg_frame_contact(SERVER, VER_TEXT))
+    c = mc.Companion(send_frame, fake.read_frame)
+    assert c.run_cli(SERVER, "ver", timeout=0.05) is None
+
+
+def test_the_repeater_check_fails_an_unusable_ver_answer():
+    fake, c = server(ver="Unknown command")
+    ok, ev = repeater_check(c)
+    assert not ok and ev[3] == "FAIL ver: 'Unknown command'", ev
+    fake, c = server(admin=0)
+    ok, ev = repeater_check(c)
+    assert not ok and "not an administrator" in ev[3], ev
+
+
+def test_the_repeater_check_needs_one_repeater_contact():
+    fake, c = server(ctype=1)
+    ok, ev = repeater_check(c)
+    assert not ok and "not a Repeater" in ev[0], ev
+    assert not any(f[0] == mc.CMD_SEND_LOGIN for f in fake.sent)
+    fake, c = server()
+    ok, ev = repeater_check(c, who="nobody")
+    assert not ok and "0 matching" in ev[0], ev

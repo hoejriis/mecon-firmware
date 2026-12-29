@@ -22,6 +22,7 @@ import mecon_iface  # noqa: E402
 # ---- command codes (MyMesh.cpp, #define CMD_*)
 CMD_APP_START, CMD_SEND_TXT_MSG, CMD_SEND_CHANNEL_TXT_MSG, CMD_GET_CONTACTS = 1, 2, 3, 4
 CMD_SYNC_NEXT_MESSAGE, CMD_DEVICE_QUERY, CMD_GET_CHANNEL = 10, 22, 31
+CMD_SEND_LOGIN, CMD_SEND_STATUS_REQ = 26, 27
 
 # ---- response codes (< 0x80, one per command)
 RESP_OK, RESP_ERR, RESP_CONTACTS_START, RESP_CONTACT, RESP_END_OF_CONTACTS = 0, 1, 2, 3, 4
@@ -32,6 +33,7 @@ RESP_CONTACT_MSG_RECV_V3, RESP_CHANNEL_MSG_RECV_V3, RESP_CHANNEL_INFO = 16, 17, 
 
 # ---- push codes (>= 0x80, sent at any time)
 PUSH_SEND_CONFIRMED, PUSH_MSG_WAITING = 0x82, 0x83
+PUSH_LOGIN_SUCCESS, PUSH_LOGIN_FAIL, PUSH_STATUS_RESPONSE = 0x85, 0x86, 0x87
 
 # ---- error codes (the byte after RESP_ERR)
 ERR_UNSUPPORTED_CMD, ERR_NOT_FOUND, ERR_TABLE_FULL, ERR_BAD_STATE, ERR_FILE_IO, ERR_ILLEGAL_ARG, ERR_NOT_PERMITTED = range(1, 8)
@@ -41,6 +43,12 @@ ERR_NAMES = {1: "unsupported-cmd", 2: "not-found", 3: "table-full", 4: "bad-stat
 TXT_TYPE_PLAIN, TXT_TYPE_CLI_DATA, TXT_TYPE_SIGNED_PLAIN = 0, 1, 2
 MAX_FRAME_SIZE = 176          # src/helpers/BaseSerialInterface.h
 PROTOCOL_VER = 3              # DEVICE_QUERY app version: 3 asks for the V3 message frames (SNR in the frame)
+
+# A Repeater's status, struct RepeaterStats (examples/simple_repeater/MyMesh.h), little-endian with no padding
+REPEATER_STATS = struct.Struct("<HHhhIIIIIIIIHhHHII")
+REPEATER_STATS_FIELDS = ("batt_mv", "tx_queue_len", "noise_floor", "last_rssi", "packets_recv", "packets_sent", "air_time_s",
+                         "up_time_s", "sent_flood", "sent_direct", "recv_flood", "recv_direct", "err_events", "last_snr",
+                         "direct_dups", "flood_dups", "rx_air_time_s", "recv_errors")
 
 
 class CompanionError(Exception):
@@ -107,6 +115,51 @@ def encode_send_dm(prefix, text, ts, txt_type=TXT_TYPE_PLAIN, attempt=0):
     if len(prefix) < 6:
         raise ValueError("a recipient needs at least a 6-byte key prefix")
     return bytes([CMD_SEND_TXT_MSG, txt_type, attempt]) + struct.pack("<I", ts) + bytes(prefix[:6]) + text.encode()
+
+
+def encode_send_cli(prefix, text, ts=0):
+    """A command line for a logged-in server, as CLI data. The Companion stamps it with its own clock and expects no ACK."""
+    return encode_send_dm(prefix, text, ts, TXT_TYPE_CLI_DATA)
+
+
+def _full_key(pub_key):
+    if len(pub_key) != 32:
+        raise ValueError("login and status need the full 32-byte public key")
+    return bytes(pub_key)
+
+
+def encode_login(pub_key, password):
+    """CMD_SEND_LOGIN: the server's key, then the password with no terminator (the radio carries at most 15 bytes of it)."""
+    return bytes([CMD_SEND_LOGIN]) + _full_key(pub_key) + password.encode()
+
+
+def encode_status_req(pub_key):
+    return bytes([CMD_SEND_STATUS_REQ]) + _full_key(pub_key)
+
+
+def parse_login(f):
+    """PUSH_CODE_LOGIN_SUCCESS or LOGIN_FAIL: a flag byte, then the server's 6-byte key prefix. A success from current server
+    firmware goes on with its time, the ACL permissions and its firmware level; the legacy "OK" answer stops at the prefix."""
+    if len(f) < 8 or f[0] not in (PUSH_LOGIN_SUCCESS, PUSH_LOGIN_FAIL):
+        raise CompanionError("not a login push %r" % bytes(f[:16]))
+    r = {"ok": f[0] == PUSH_LOGIN_SUCCESS, "prefix": bytes(f[2:8])}
+    if r["ok"]:
+        r["is_admin"] = bool(f[1])
+        if len(f) >= 14:
+            r["server_time"] = struct.unpack_from("<I", f, 8)[0]
+            r["permissions"], r["fw_ver_level"] = f[12], f[13]
+    return r
+
+
+def parse_status(f):
+    """PUSH_CODE_STATUS_RESPONSE from a Repeater: a reserved byte, the 6-byte key prefix, then RepeaterStats. Bytes after
+    the struct are the radio's block padding. A Room server answers with another struct, which this does not decode."""
+    if len(f) < 8 + REPEATER_STATS.size or f[0] != PUSH_STATUS_RESPONSE:
+        raise CompanionError("not a Repeater status push (%d bytes)" % len(f))
+    r = dict(zip(REPEATER_STATS_FIELDS, REPEATER_STATS.unpack_from(f, 8)))
+    r["last_snr"] /= 4.0
+    r["prefix"] = bytes(f[2:8])
+    return r
 
 
 def encode_send_channel(slot, text, ts):
@@ -264,16 +317,48 @@ class Companion:
         return None
 
     def wait_push(self, code, timeout, match=None):
-        """The first push with this code (and match(frame) true), or None after ``timeout`` s."""
+        """The first push with this code, or one of a tuple of codes (and match(frame) true), or None after ``timeout`` s."""
+        codes = code if isinstance(code, tuple) else (code,)
         end = time.time() + timeout
         while True:
             for i, p in enumerate(self.pushes):
-                if p[0] == code and (match is None or match(p)):
+                if p[0] in codes and (match is None or match(p)):
                     return self.pushes.pop(i)
             left = end - time.time()
             if left <= 0:
                 return None
             self.pump(min(0.5, left))
+
+    # -- a server (Repeater) as an app uses it
+    def _ask_server(self, payload, pub_key, codes, timeout):
+        """Send a login or a status request and return this server's push, or None. An earlier push from it is dropped."""
+        def mine(p):
+            return p[2:8] == bytes(pub_key[:6])
+        self.pushes = [p for p in self.pushes if not (p[0] in codes and mine(p))]
+        parse_sent(self.request_ok(payload))
+        return self.wait_push(codes, timeout, match=mine)
+
+    def login(self, pub_key, password, timeout=30.0):
+        """The decoded login push, or None when the server does not answer (a Repeater is silent on a wrong password)."""
+        f = self._ask_server(encode_login(pub_key, password), pub_key, (PUSH_LOGIN_SUCCESS, PUSH_LOGIN_FAIL), timeout)
+        return None if f is None else parse_login(f)
+
+    def status(self, pub_key, timeout=30.0):
+        """A Repeater's decoded status, or None when it does not answer."""
+        f = self._ask_server(encode_status_req(pub_key), pub_key, (PUSH_STATUS_RESPONSE,), timeout)
+        return None if f is None else parse_status(f)
+
+    def run_cli(self, pub_key, command, timeout=60.0):
+        """Send a command line to a logged-in server; its reply text, or None. Queued messages are read off the device
+        before the send (so an earlier reply is not taken for this one) and while waiting; they are not handed back."""
+        self.sync_messages()
+        parse_sent(self.request_ok(encode_send_cli(pub_key[:6], command)))
+
+        def replies(msgs):
+            return [m["text"] for m in msgs if m["kind"] == "direct" and m["txt_type"] == TXT_TYPE_CLI_DATA
+                    and m["from"] == bytes(pub_key[:6])]
+        got = replies(self.poll_messages(timeout, want=replies))
+        return got[0] if got else None
 
     # -- device interface over the same link
     def iface_request(self, op, args=None, timeout=10.0, rid=None):

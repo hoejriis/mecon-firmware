@@ -1,14 +1,14 @@
 # Bench Companion client over BLE (Issue #679)
 
-A MeshCore Companion client for a Linux bench host with BlueZ. It takes the protocol parts of three Bluetooth checks off a
+A MeshCore Companion client for a Linux bench host with BlueZ. It takes the protocol parts of Bluetooth checks off a
 person's sitting: what the device sends and receives over the native Companion protocol. What the stock phone app shows
 (screens, notifications, threads) stays a short look by a person.
 
 | File | What |
 |---|---|
-| `meshcore_companion.py` | transport-agnostic Companion protocol: `open()`, `sync_messages()`, `send_dm()`, `send_channel()`, pushes, interface frames and events. `sim/harness.py` decodes messages with the same `parse_message()` |
+| `meshcore_companion.py` | transport-agnostic Companion protocol: `open()`, `sync_messages()`, `send_dm()`, `send_channel()`, `login()`, `status()`, `run_cli()`, pushes, interface frames and events. `sim/harness.py` decodes messages with the same `parse_message()` |
 | `ble_transport.py` | `bleak` transport (Nordic UART service) and the PIN pairing helper |
-| `companion_checks.py` | the three assertions, each one `PASS`/`FAIL` line plus evidence |
+| `companion_checks.py` | the assertions, each one `PASS`/`FAIL` line plus evidence |
 | `flash_app_private_radio.py` | writes a released app image over an ESP32 bench board without letting it boot on the public radio preset: checks the MAC, saves the private radio first and refuses to write unless it reads back, then checks the radio again right after boot and sets it back at once if it is not private (see its docstring) |
 
 ## Framing
@@ -85,6 +85,8 @@ Connect by advertised name (`--name`) or BlueZ address (`--address`). Each comma
 .venv/bin/python tools/bench/companion_checks.py --name <companion> ping --slot <n> --name <a device> --expect <a device> --expect <another>
 # 3. DM outcome and ACK, with N interface streams subscribed on the held link.
 .venv/bin/python tools/bench/companion_checks.py --name <companion> dm-ack --to <contact key prefix> --streams 12
+# 4. A Repeater: login, status, `ver` (docs/BENCH.md). The password is in MECON_REPEATER_PASSWORD.
+.venv/bin/python tools/bench/companion_checks.py --name <companion> repeater --repeater <name or key prefix>
 ```
 
 1. `delegates` needs the no-channel delegate's DM as a contact message from the sender, the channel-bound delegate's DM as a
@@ -117,6 +119,6 @@ These commands transmit.
 
 ## Tests
 
-`python3 -m pytest tools/tests/test_meshcore_companion.py` runs the protocol layer and the three assertions against a fake
+`python3 -m pytest tools/tests/test_meshcore_companion.py` runs the protocol layer and the assertions against a fake
 device on a virtual clock (their PASS and FAIL logic, the framing, the helpers). It needs neither bleak nor a radio. What it
 cannot show, and hardware validation must: BlueZ pairing, GATT writes and notifications, MTU, and the real firmware's timing.

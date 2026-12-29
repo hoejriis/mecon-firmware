@@ -705,13 +705,13 @@ class CompanionClient:
 
     def login(self, to_pub, password, timeout=30.0):
         """Log in to a repeater/room as an admin (or guest); True on PUSH_CODE_LOGIN_SUCCESS."""
-        f = self.request(bytes([CMD_SEND_LOGIN]) + to_pub + password.encode())
+        f = self.request(meshcore_companion.encode_login(to_pub, password))
         assert f[0] == RESP_SENT, f
         return self.wait_push(PUSH_LOGIN_SUCCESS, timeout=timeout) is not None
 
     def remote_admin(self, to_pub, text):
         """Send a CLI line (TXT_TYPE_CLI_DATA) to a logged-in repeater and return its reply text."""
-        f = self.request(bytes([CMD_SEND_TXT_MSG, 1, 0]) + struct.pack("<I", 0) + to_pub[:6] + text.encode())
+        f = self.request(meshcore_companion.encode_send_cli(to_pub[:6], text))
         assert f[0] == RESP_SENT, f
         msgs = self.sync_messages(timeout=60, want=1)
         assert msgs, "no reply to %r" % text

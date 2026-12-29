@@ -36,6 +36,7 @@ mecon-firmware is MeshCore 1.19.0 with secure management, diagnostics and signed
 - [Contributing](../CONTRIBUTING.md)
 - [Architecture](ARCHITECTURE.md) and [why mecon-firmware](WHY_MECON_FIRMWARE.md)
 - [Simulated-board test harness](SIMULATION.md)
+- [Bench acceptance](BENCH.md): the checks run on test boards before a person looks
 - [Runtime platform](PLATFORM.md): framework, ESP-IDF and BLE stack per target
 - [Upstream delta register](UPSTREAM_DELTA.md) and [upstream and porting](UPSTREAM_AND_PORTING.md)
 - [Versioning and releases](VERSIONING_AND_RELEASES.md)
