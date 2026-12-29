@@ -253,6 +253,7 @@ def _ack_matches(frame, ack):
 
 ADV_TYPE_REPEATER = 2
 PASSWORD_ENV = "MECON_REPEATER_PASSWORD"
+USB_BOOT_S = 20.0   # an ESP32-S3 Companion answers about 8 s after the reset an open can cause
 VER_REPLY = re.compile(r"^\S.* \(Build: [^)]+\)$")   # `ver`: "<version> (Build: <date>)" (src/helpers/CommonCLI.cpp)
 
 
@@ -340,8 +341,20 @@ def _open(a):
         t = ble_transport.BleTransport(name=a.name, address=a.address, scan_s=a.scan_s)
         t.connect()
     c = mc.Companion(t.send_frame, t.read_frame)
-    c.open()
-    return t, c
+    # Opening a USB port can reset the board (an ESP32's auto-reset lines): ask again until it has booted.
+    end = time.time() + (USB_BOOT_S if a.port else 0)
+    while True:
+        try:
+            c.open()
+            return t, c
+        except (TimeoutError, mc.CompanionError):
+            if time.time() >= end:
+                t.close()
+                raise
+            # a reply that came after its wait would be taken for the next command's: drop it first
+            while t.read_frame(0.5) is not None:
+                pass
+
 
 
 def main(argv=None):
@@ -382,15 +395,15 @@ def main(argv=None):
         a.password = os.environ.get(PASSWORD_ENV)
         if a.password is None:
             p.error("give --password or set %s" % PASSWORD_ENV)
-    if bool(a.name) == bool(a.address):
-        p.error("give exactly one of --name and --address")
+    if sum(1 for x in (a.port, a.name, a.address) if x) != 1:
+        p.error("give exactly one of --port, --name and --address")
     try:
         t, c = _open(a)
     except Exception as e:   # not found, not paired, no bleak: a clean FAIL line with the hint, not a traceback
         if type(e).__name__ != "BleError" and not isinstance(e, (OSError, ImportError)):
             raise
         print("FAIL %s" % a.cmd)
-        print("  could not open the Companion over BLE: %s" % e)
+        print("  could not open the Companion over %s: %s" % ("USB" if a.port else "BLE", e))
         return 2
     try:   # every command here transmits: never on a public preset
         radio_guard.require_private_self_info(c.self_info)

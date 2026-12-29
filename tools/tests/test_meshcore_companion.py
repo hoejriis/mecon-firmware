@@ -707,3 +707,19 @@ def test_the_repeater_check_needs_one_repeater_contact():
     fake, c = server()
     ok, ev = repeater_check(c, who="nobody")
     assert not ok and "0 matching" in ev[0], ev
+
+
+def test_the_checks_take_exactly_one_of_port_name_and_address(capsys):
+    for argv in (["repeater", "--repeater", "ab", "--password", "x"],
+                 ["--port", "/dev/nonexistent", "--name", "n", "repeater", "--repeater", "ab", "--password", "x"],
+                 ["--port", "/dev/nonexistent", "--address", "a", "repeater", "--repeater", "ab", "--password", "x"]):
+        with pytest.raises(SystemExit) as e:
+            cc.main(argv)
+        assert e.value.code == 2
+        assert "exactly one of --port, --name and --address" in capsys.readouterr().err
+
+
+def test_a_usb_port_alone_is_enough_and_a_missing_one_fails_cleanly(capsys):
+    assert cc.main(["--port", "/dev/nonexistent-mecon-port", "repeater", "--repeater", "ab", "--password", "x"]) == 2
+    out = capsys.readouterr().out
+    assert "FAIL repeater" in out and "could not open the Companion over USB" in out
