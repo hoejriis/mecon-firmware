@@ -14,8 +14,8 @@ and never printed; the deployment id and authority revision come from the device
 numbers continue above this member's stored mark. `--test-keys` signs with the public test keys (test/fixtures/
 deployment_authority_public_v1.json, instance a): test boards only.
 
-**Status.** The debug stream and `debug.list` are in no release yet (the firmware's Issue #127 builds them), and
-`diag.wifi.scan` is not built (Issue #131): a build without them answers `unknown-op`, which the tool prints.
+**Status.** The debug stream and `debug.list` are on main and in no release yet, and `diag.wifi.scan` is not built
+(Issue #131): a build without them answers `unknown-op`, which the tool prints.
 
 Each event is one line: the device's time (or its uptime), `sub/ev`, `code`, the event's own fields, then `[history]`
 for an entry written before the subscription, `[dropped n]` and `[cut]`. A refusal is printed with the device's reason

@@ -20,6 +20,7 @@
 // without a link, for tests of the screens.
 #pragma once
 #include <helpers/BaseSerialInterface.h>
+#include <helpers/BleEvents.h>
 #include <helpers/BleStart.h>
 #include <stdlib.h>
 #include <stdio.h>
@@ -74,8 +75,12 @@ class SerialBLEInterface : public BaseSerialInterface {
 
   // The log line is written before the central can observe the outcome (the reply or the close), so a test that reads
   // the node log as soon as its connection returns always finds it.
-  void dropClient(const char* why, bool logged = false) {
-    if (_client >= 0) { if (!logged) logLine(why); close(_client); }
+  void dropClient(const char* why, bool logged = false, BleEvents::Why who = BleEvents::W_PEER) {
+    if (_client >= 0) {
+      BleEvents::note(BleEvents::DISCONNECT, who);   // no radio, so no raw code
+      if (!logged) logLine(why);
+      close(_client);
+    }
     _client = -1;
     _paired = false;
     _line_len = 0;
@@ -83,7 +88,12 @@ class SerialBLEInterface : public BaseSerialInterface {
   }
 
   void sendText(const char* s) { send(_client, s, strlen(s), MSG_NOSIGNAL); }
-  void reject(const char* why) { logLine(why); sendText("REJECT\n"); dropClient(why, true); }
+  void reject(const char* why, BleEvents::Why reason = BleEvents::W_OTHER) {
+    BleEvents::note(BleEvents::AUTH_FAILED, reason);
+    logLine(why);
+    sendText("REJECT\n");
+    dropClient(why, true, BleEvents::W_LOCAL);
+  }
 
   // Accept a central; read the pairing line; detect a dropped link. Called every main-loop pass.
   void pump() {
@@ -94,6 +104,7 @@ class SerialBLEInterface : public BaseSerialInterface {
         int one = 1; setsockopt(c, IPPROTO_TCP, TCP_NODELAY, &one, sizeof one);
         fcntl(c, F_SETFL, O_NONBLOCK);
         _client = c; _paired = false; _line_len = 0; _state = IDLE;
+        BleEvents::note(BleEvents::CONNECT);
         logLine("central connected");
       } else {
         close(c);   // not advertising (disabled) or already holding a central
@@ -122,10 +133,11 @@ class SerialBLEInterface : public BaseSerialInterface {
       if (shaped && end && end != _line + 5 && *end == 0 && (uint32_t)given == _pin) {
         _paired = true;
         addBond();
+        BleEvents::note(BleEvents::AUTHENTICATED);
         logLine("paired");
         sendText("PAIRED\n");
       } else {
-        reject("pairing rejected");
+        reject("pairing rejected", shaped ? BleEvents::W_PIN : BleEvents::W_OTHER);
       }
       return;
     }
@@ -160,7 +172,7 @@ public:
   void enable() override { _enabled = true; }
   void disable() override {
     _enabled = false;
-    dropClient("disabled: link dropped");
+    dropClient("disabled: link dropped", false, BleEvents::W_LOCAL);
   }
   bool isEnabled() const override { return _enabled; }
   void loop() override { pump(); }

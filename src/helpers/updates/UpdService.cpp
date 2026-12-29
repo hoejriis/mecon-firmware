@@ -8,6 +8,7 @@
 #include "UpdRecord.h"
 #include "UpdSlot.h"
 #include "helpers/CryptoRNG.h"
+#include "helpers/DebugRing.h"
 #ifdef BATTERY_SLEEP_BOARD
 #include "helpers/BatteryLevel.h"
 #endif
@@ -162,12 +163,30 @@ size_t UpdateService::resultObject(char* out, size_t cap, const char* members, b
   return (size_t)(n + r + 1);
 }
 
+// The update's steps in the debug ring (docs/contract/DEBUG.md section 5), by the job's id. It is the last thing the
+// ring says before the reboot into the new image, and the first after it.
+static void tell(Debug::Ev e, const Job& j) { Debug::Rec(e).str("job", j.id); }
+static void tellFailed(const Job& j, const char* why) {   // up to why's end or its closing quote
+  char b[28];
+  size_t n = 0;
+  while (n < sizeof(b) - 1 && why[n] && why[n] != '"') { b[n] = why[n]; n++; }
+  b[n] = 0;
+  Debug::Rec(Debug::E_UPDATE_FAILED).str("job", j.id).str("why", b);
+}
+static void startProgress(JobTable& t, Job& j) {
+  t.setState(&j, JOB_PROGRESS);
+  tell(Debug::E_UPDATE_DOWNLOADING, j);
+}
+
 // A terminal state for an update job, its result the given members and the image running now.
 void UpdateService::finish(Job& j, uint8_t state, const char* members) {
   char buf[Job::RESULT_CAP];
   const size_t n = resultObject(buf, sizeof(buf), members, false, nullptr, nullptr);
   JobTable* t = table();
   if (t) t->setState(&j, state, n ? buf : nullptr, n);
+  static const char KEY[] = "\"error\":\"";
+  const char* why = state == JOB_FAILED && members ? strstr(members, KEY) : nullptr;
+  if (why) tellFailed(j, why + sizeof(KEY) - 1);
 }
 
 void UpdateService::endTransfer(bool erase) {
@@ -516,6 +535,7 @@ Status UpdateService::opOffer(OpContext& c, uint32_t now_ms) {
     if (!j) { free(m); c.error = "busy"; return ST_BUSY; }
     j->cls = (uint8_t)(1u << Cli::C_UPDATE);
     if (_host.record_caller) _host.record_caller(_host.user, *j);
+    tell(Debug::E_UPDATE_RECEIVED, *j);
     char res[64];
     const int n = snprintf(res, sizeof(res), "{\"dfu\":{\"version\":\"%s\"}}", m->version);   // what the next boot must run
     t->awaitConfirm(j, (uint32_t)within, false, BOOT_ABNORMAL);
@@ -601,6 +621,7 @@ Status UpdateService::opOffer(OpContext& c, uint32_t now_ms) {
   if (!j) { free(m); slotAbandon(); persist(); c.error = "busy"; return ST_BUSY; }
   j->cls = (uint8_t)(1u << Cli::C_UPDATE);
   if (_host.record_caller) _host.record_caller(_host.user, *j);
+  tell(Debug::E_UPDATE_RECEIVED, *j);
 
 #ifdef UPD_LORA
   _phase = by_url ? DOWNLOADING : by_lora ? LORA : RECEIVING;
@@ -740,7 +761,7 @@ Status UpdateService::opChunk(OpContext& c, uint32_t now_ms) {
   JobTable* t = table();
   Job* j = nullptr;
   if (t && t->find(_job, &j) == JobTable::FOUND && j->state == JOB_ACCEPTED) {
-    t->setState(j, JOB_PROGRESS);
+    startProgress(*t, *j);
     persist();
   }
   _received += (uint32_t)n;
@@ -933,7 +954,8 @@ Status UpdateService::loraResume(OpContext& c, Job& j, const LoraSource& ls, uin
   kept.window_end = ls.window_end;
   kept.reason = 0;
   jobLoraPut(j, kept);
-  if (t) t->setState(&j, next > 0 ? JOB_PROGRESS : JOB_ACCEPTED);
+  if (t && next > 0) startProgress(*t, j);
+  else if (t) t->setState(&j, JOB_ACCEPTED);
   j.confirm_left_s = 0;
   uint8_t tok_bytes[16];
   memcpy(tok_bytes, kept.token, sizeof(tok_bytes));
@@ -990,7 +1012,7 @@ void UpdateService::loraAfter(uint32_t now_ms) {
       }
       break;
     case TS_OPEN:
-      if (j->state == JOB_ACCEPTED && st.next > 0) { t->setState(j, JOB_PROGRESS); persist(); }
+      if (j->state == JOB_ACCEPTED && st.next > 0) { startProgress(*t, *j); persist(); }
       break;
     case TS_FAILED:
       failJob(st.reason == TR_STALLED ? "stalled" : st.reason != TR_WRITE ? "cancelled" : _inflate_bad ? "inflate-failed" : "write-failed");
@@ -1011,7 +1033,7 @@ void UpdateService::loraComplete(Job& j) {
   bulkKeysWipe(&_keys);
   memset(_token, 0, sizeof(_token));
   JobTable* t = table();
-  if (t && j.state == JOB_ACCEPTED) t->setState(&j, JOB_PROGRESS);
+  if (t && j.state == JOB_ACCEPTED) startProgress(*t, j);
   _received = _size;
   _readback = new (std::nothrow) Dep::Sha256Ctx();
   if (!_readback) { failJob("low-memory"); return; }
@@ -1045,6 +1067,7 @@ void UpdateService::activate() {
   static const char VERIFIED[] = "{\"step\":\"verified\"}";
   t->setResult(j, VERIFIED, sizeof(VERIFIED) - 1);
   if (_host.jobs) _host.jobs->announce(*j);
+  tell(Debug::E_UPDATE_VERIFIED, *j);
 
   Record r;
   memset(&r, 0, sizeof(r));
@@ -1085,9 +1108,11 @@ void UpdateService::stagedEnd() {
   char m[64 + sizeof(_version) + sizeof(sha)];   // the members are 139 bytes at most (a 24-character version)
   const int n = snprintf(m, sizeof(m), "\"step\":\"staged\",\"staged\":{\"version\":\"%s\",\"sha256\":\"%s\"}", _version, sha);
   if (n < 0 || (size_t)n >= sizeof(m)) { failJob("result"); return; }   // never a cut result: it would not parse
+  tell(Debug::E_UPDATE_VERIFIED, *j);
   finish(*j, JOB_APPLIED, m);
   endTransfer(false);
   persist();
+  tell(Debug::E_UPDATE_APPLIED, *j);
   if (_host.jobs) _host.jobs->announce(*j);
 }
 
@@ -1264,7 +1289,7 @@ void UpdateService::downloadStep(uint32_t now_ms) {
     JobTable* t = table();
     Job* j = nullptr;
     if (t && t->find(_job, &j) == JobTable::FOUND && j->state == JOB_ACCEPTED) {
-      t->setState(j, JOB_PROGRESS);
+      startProgress(*t, *j);
       persist();
     }
   }
@@ -1370,6 +1395,7 @@ bool UpdateService::revertJob(Job& j, const Record* r, const char* reason) {
   }
   JobTable* t = table();
   if (t) t->setState(&j, b == BACK_UNKNOWN ? JOB_FAILED : JOB_REVERTED, n ? buf : nullptr, n);
+  tellFailed(j, b == BACK_UNKNOWN ? "revert-unknown" : reason ? reason : "reverted");
   // The record stays until the previous image is proven (settleRecord): the slot it now boots is on trial too, and a
   // reset in that trial returns to the new image, which the record then sends back again.
   if (b == BACK_REBOOT && _host.reboot) _host.reboot(_host.user);
@@ -1436,6 +1462,7 @@ void UpdateService::dfuReconcile() {
     return;
   }
   _attested = true;
+  tell(Debug::E_UPDATE_APPLIED, *j);
   strncpy(_attested_job, j->id, sizeof(_attested_job) - 1);
   char m[Job::RESULT_CAP];
   const int n = snprintf(m, sizeof(m), "{\"dfu\":{\"version\":\"%s\"},\"update\":{\"job\":\"%s\",\"version\":\"%s\",\"sha256\":null}}",
@@ -1478,6 +1505,7 @@ void UpdateService::reconcile() {
     if (run && run == r.new_id && _running_known && memcmp(_running_sha, r.image_sha, 32) == 0) {
       // The new image runs and is the one installed: it attests, and awaits confirmation.
       _attested = true;
+      tell(Debug::E_UPDATE_APPLIED, *j);
 #ifdef MECON_BOOT_TRACE
       _recon = "attested";
 #endif
