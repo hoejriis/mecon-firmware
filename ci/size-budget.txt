@@ -160,9 +160,11 @@
 # 1,643,524 B (+4) and WioTrackerL1_room_server 702,484 B (+20) over. Each raised to the measured use rounded up to a whole KB.
 # Upstream bounds checks on path and reply lengths (Issue #164): CI's memory job measured t1000e_companion_radio_usb
 # 659,644 B (+188) over. Raised to the measured use rounded up to a whole KB.
+# Upstream receive bounds (Issue #164): main CI (a6448f7f) measured Heltec_v3_companion_radio_usb flash 731,236 B, 100 B over;
+# PR CI does not build that env. Raised to the measured use rounded up to a whole KB; RAM unchanged.
 Heltec_v3_companion_radio_ble           1477632     128000
 Heltec_v3_companion_radio_standalone    1887232     150528
-Heltec_v3_companion_radio_usb            731136      41984
+Heltec_v3_companion_radio_usb            732160      41984
 Heltec_v3_companion_radio_wifi          1464320     124928
 Heltec_v3_repeater                      1644544      95232
 Heltec_v3_room_server                   1624064      98304
