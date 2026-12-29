@@ -1,6 +1,6 @@
 # Debugging a device over its link
 
-> **Status: version 1 (2026-12-25), partly built, on `main` and in no release yet.** Built: the ring, the `debug` stream, `debug.list`, the rules of section 1 and the `boot`, `wifi`, `ble`, `provision`, `config`, `mqtt`, `tls` and `update` events of section 5. Not built: `diag.wifi.scan`, and the `dns` and `mdns` events. Each part loses its mark when a release carries it.
+> **Status: version 1 (2026-12-25), partly built, on `main` and in no release yet.** Built: the ring, the `debug` stream, `debug.list`, the rules of section 1 and the `boot`, `wifi`, `ble`, `provision`, `config`, `mqtt`, `tls`, `update` and `msg` events of section 5. Not built: `diag.wifi.scan`, and the `dns` and `mdns` events. Each part loses its mark when a release carries it.
 
 A device that cannot join its Wi-Fi, reach its broker or finish an update often says no more than `backoff`, `last=other` or nothing at all. This page defines what a device reports, so that whoever holds a key to it can tell why: the Reader, an agent or a manager. It is reported over the USB cable or any other link the device answers on.
 
@@ -89,11 +89,17 @@ A device that cannot join its Wi-Fi, reach its broker or finish an update often 
 | `update` | `verified` | `job`: the image in the slot has the manifest's digest |
 | `update` | `applied` | `job`: the installed image runs, said at each boot until the job is confirmed. On a board that only stages the image: it is staged |
 | `update` | `failed` | `job`, `why` (the error in the job's result; `reverted` when the deadline or a cancel put the previous image back) |
+| `msg` | `tx` | A message packet went on the air: `id`, `path`, `hops`, `fwd` when this node sent it on for others |
+| `msg` | `rx` | A message packet was heard and either opened here or is sent on (`fwd`): `id`, `path`, `hops`, `rssi` (`null` when the packet waited before it was handled), `snr` |
+| `msg` | `ack` | `id`, `dir`: `out`, this node answers the message `id` with an acknowledgement; `in`, the acknowledgement of a message it sent arrived, `ms` after it was composed |
+| `msg` | `drop` | `id`, `path`, `hops`, `why`. Heard and neither opened nor sent on, with its `rssi`: `duplicate` (heard before), `not-next-hop` (a direct packet whose turn is another node's), `filtered` (no key here opens it and this node does not send it on), `no-route` (its path is full), `other`. Not sent: `airtime` (longer than the duty limit allows), `radio` (the radio refused it or did not finish). `queue-full`: there was no free packet to hold one heard or being composed, so `id` is `null`, `path` and `hops` are absent, and it may not have been a message |
 
 On the stream, each entry's object also carries `dropped`, and `history` when it was written before the subscription; `cut` marks an entry a member was left out of. More events are added as their subsystems need them. An event that a build cannot produce never appears, and a field the platform cannot give is `null`, not absent.
 
 - **BLE.** Codes are each stack's own: NimBLE (ESP32) adds a base that names the layer (0x200 the controller, 0x400 and 0x500 the pairing), the nRF52 SoftDevice gives the bare controller reason and `0x80` plus the pairing code. `name` reads both. The entry never holds the central's address or a PIN. The LilyGo, Heltec V3 and Heltec V4 BLE builds and the nRF52 ones report these events; an ESP32 build on the older Bluedroid stack does not.
 - **A BLE link cannot flood the ring.** Anyone in range can connect and fail to pair. At most 12 BLE events are written at once and one more every 5 s; the next one written says in `skipped` how many were left out.
+- **Messages.** `id` is the first 4 bytes of the packet hash: the same on every node the packet reaches, and the start of the `hash` that `message.send` answers and of the observations stream's fingerprint. `path` is `direct`, `flood` or `channel` (which always floods). `hops` counts, for a flood, the nodes that sent it on so far, this one included on a `tx` with `fwd`; for a direct packet, the hops still in its path. Only text messages and group messages leave entries: adverts, requests, and acknowledgements passing through do not. Only a Companion writes `ack`; the acknowledgements of the other roles leave no entry. An entry never holds the text, a contact or channel name, a key, a node or channel hash, or the acknowledgement code.
+- **Radio traffic cannot flood the ring.** For what this node sends, opens or gets acknowledged, at most 12 entries are written at once and one more every 5 s. For everything else, at most 8 at once and one more every 30 s, of which drops may use half, so the repeats a Repeater hears do not hide its forwards. The next entry of the same kind says in `skipped` how many were left out.
 - **Provisioning.** A request over the cable or signed by a member is an attempt. One that nobody vouches for is refused before it is read and leaves no entry.
 - **An update across its reboot.** `received`, `downloading` and `verified` are in the boot before (`"boot":"previous"`), as long as the new image keeps its ring in the same RAM; `applied` or `failed` is in the boot that follows. A job that a caller cancelled before it was applied, or that a newer offer replaced, ends without an entry.
 
@@ -104,5 +110,6 @@ The firmware is built against this page when the simulator tests show each of th
 - a signed one receives the history, then a forced Wi-Fi join failure with its raw `code`;
 - `debug.list` returns the boot before after a soft reset (held by the native test of the ring: a simulated node restarts as a new process, so no RAM outlives its reset there);
 - a BLE pairing, a wrong PIN, a provisioning, a configuration write, a broker session and an update job each leave their entries, in order;
+- a direct message leaves `tx` and its `ack` on the sender, `rx` and `ack` on the receiver; a channel message leaves its forward on a Repeater; one that no key opens is a drop that says why;
 - no event or answer carries any of the secrets of section 2, the boot-before entries included;
 - a signed request over a link that may not carry the class (the open TCP port, a default-PIN BLE link, LoRa) is refused.

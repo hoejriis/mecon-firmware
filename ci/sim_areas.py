@@ -39,7 +39,8 @@ SHARED = (
     "src/helpers/ESP32Board.cpp", "src/helpers/ESP32Board.h", "src/helpers/EntropyPool.h",
     "src/helpers/IdentityStore.cpp", "src/helpers/IdentityStore.h", "src/helpers/KeyValueStore.h",
     "src/helpers/LazySaveRetry.h", "src/helpers/MeconImageDesc.cpp", "src/helpers/MeconVersion.h",
-    "src/helpers/MeshEventListener.h", "src/helpers/NRF52Board.cpp", "src/helpers/NRF52Board.h",
+    "src/helpers/MeshEventListener.h", "src/helpers/MsgEvents.cpp", "src/helpers/MsgEvents.h",
+    "src/helpers/NRF52Board.cpp", "src/helpers/NRF52Board.h",
     "src/helpers/NrfFlashWords.cpp", "src/helpers/NrfFlashWords.h", "src/helpers/NrfWorker.cpp",
     "src/helpers/NrfWorker.h", "src/helpers/PassBlame.h", "src/helpers/PrefsBatch.h",
     "src/helpers/RTC_RX8130CE.cpp", "src/helpers/RTC_RX8130CE.h", "src/helpers/RefCountedDigitalPin.h",
@@ -94,7 +95,7 @@ AREAS = {
             broker_switch_replay disconnect_before_reboot net_restart net_profile_ops
             update_broker_push update_mqtt_bound update_download connectivity_mode connmode_reply
             report_connectivity companion_wifi companion_cli_secrets companion_transport
-            companion_frame_gate postures_companion provenance device_id_binding debug_events
+            companion_frame_gate postures_companion provenance device_id_binding debug_events msg_events
         """),
     },
     "wifi": {

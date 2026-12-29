@@ -100,6 +100,13 @@ Connect by advertised name (`--name`) or BlueZ address (`--address`). Each comma
    the sender is not told of a message it did not send. `--native` sends with `CMD_SEND_TXT_MSG` instead and needs
    `RESP_CODE_SENT` and the push whose ACK matches the send's; a native send raises no `message` events.
 
+`ping` and `dm-ack` take `--key <file>`, a Deployment member's key as `tools/mecon_debug.py` reads it. They then also read the
+attached Companion's debug ring (`debug.list`, signed) before and after, and PASS needs the message events the check should
+have left ([DEBUG](../../docs/contract/DEBUG.md) section 5): after `ping`, a channel message sent and one opened; after
+`dm-ack`, the message sent and its acknowledgement, under one `id`. The link must be one the ring may be read over: a BLE
+link paired with the device's own PIN. A ring that cannot be read is a FAIL. On a build with the events on `main`, in no
+release yet. The other board's ring is read with `tools/mecon_debug.py --list this`.
+
 ## Radio rules
 
 These commands transmit.

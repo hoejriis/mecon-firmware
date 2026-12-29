@@ -7,6 +7,9 @@
   #include <esp_system.h>
 #endif
 
+// Size over speed: a few short entries a second at most, and the nRF52 Companions have little flash left.
+#pragma GCC optimize("Os")
+
 namespace Debug {
 
 namespace {

@@ -45,6 +45,10 @@ enum Ev : uint8_t {
   E_UPDATE_VERIFIED,
   E_UPDATE_APPLIED,
   E_UPDATE_FAILED,
+  E_MSG_TX,
+  E_MSG_RX,
+  E_MSG_ACK,
+  E_MSG_DROP,
   E_COUNT
 };
 struct EvDef {
@@ -77,6 +81,10 @@ inline const EvDef& evDef(uint8_t e) {
     {"update", "verified", false},
     {"update", "applied", false},
     {"update", "failed", false},
+    {"msg", "tx", false},
+    {"msg", "rx", false},
+    {"msg", "ack", false},
+    {"msg", "drop", false},
   };
   return T[e < E_COUNT ? e : 0];
 }
