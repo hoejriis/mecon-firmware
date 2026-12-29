@@ -15,7 +15,7 @@ SELF = (".github/workflows/ci.yml", "ci/ci_paths.py", "ci/main_inherit.py", "ci/
 DOCS_READ_BY_TESTS = ("docs/CLI_REFERENCE.md", "docs/UI.md", "docs/ui/", "docs/contract/")
 FLOOR = ("platformio.ini", "variants/", "boards/", "ci/floor_layout.py", ".github/workflows/floor-layout.yml")
 MUTATION = ("src/", "examples/", "variants/sim/", "sim/", "test/", "platformio.ini", "tools/pio_fetch.py",
-            "ci/all_green_gate.py", ".github/workflows/mutation.yml")
+            "ci/all_green_gate.py", "ci/board_plan.py", ".github/workflows/mutation.yml")
 
 
 def under(path, prefixes):

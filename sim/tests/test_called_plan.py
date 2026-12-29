@@ -101,7 +101,24 @@ def test_main_skips_an_inherited_push(monkeypatch, capsys):
     monkeypatch.setattr(main_inherit, "gate_state", lambda *a: "success")
     monkeypatch.setattr(main_inherit, "git", lambda *a: "tree1")
     monkeypatch.setattr(main_inherit, "tree_of", lambda *a: "tree1")
+    monkeypatch.setattr(main_inherit, "parent_gate_state", lambda *a: "success")
     assert _main(monkeypatch, capsys, "push", [], [])["skip"] == "true"
+
+
+def test_main_runs_the_simulator_and_the_boards_on_the_push_after_a_red_main(monkeypatch, capsys):
+    # Issue #211: main went red on `memory`, and the fix's own push planned no board, so nothing measured the row again
+    monkeypatch.setattr(main_inherit, "lookup", lambda *a: (208, "head", "abc"))
+    monkeypatch.setattr(main_inherit, "gate_state", lambda *a: "success")
+    monkeypatch.setattr(main_inherit, "git", lambda *a: "tree1")
+    monkeypatch.setattr(main_inherit, "parent_gate_state", lambda *a: "failure")
+    assert _main(monkeypatch, capsys, "push", [], [])["skip"] == "false"
+
+
+def test_the_plan_jobs_fetch_the_history_the_main_rule_reads():
+    # the previous commit on main (HEAD^1): with a shallow checkout every push would run the full set
+    for name, job in (("ci.yml", "changes"), ("sim-tests.yml", "plan"), ("target-boards.yml", "plan")):
+        checkout = next(s for s in _wf(name)["jobs"][job]["steps"] if "actions/checkout" in s.get("uses", ""))
+        assert checkout["with"]["fetch-depth"] == 0, name
 
 
 # ---- the shape of the workflows: nothing derived from needs is handed to a called workflow

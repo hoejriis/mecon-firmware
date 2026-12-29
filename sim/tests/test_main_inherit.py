@@ -46,6 +46,7 @@ def test_main_prints_true_for_the_same_tree(capsys, monkeypatch):
     monkeypatch.setattr(main_inherit, "lookup", lambda *a: (7, "headsha", "abc"))
     monkeypatch.setattr(main_inherit, "gate_state", lambda *a: "success")
     monkeypatch.setattr(main_inherit, "git", lambda *a: "tree1")
+    monkeypatch.setattr(main_inherit, "parent_gate_state", lambda *a: "success")
     main_inherit.main(["x", "push", "https://forge.example", "o/r", "abc"])
     assert capsys.readouterr().out.strip() == "inherited=true"
 
@@ -78,6 +79,7 @@ def _main_with(monkeypatch, capsys, state, merge_sha="abc"):
     monkeypatch.setattr(main_inherit, "lookup", lambda *a: (7, "headsha", merge_sha))
     monkeypatch.setattr(main_inherit, "gate_state", lambda *a: state)
     monkeypatch.setattr(main_inherit, "git", lambda *a: "tree1")
+    monkeypatch.setattr(main_inherit, "parent_gate_state", lambda *a: "success")
     main_inherit.main(["x", "push", "https://forge.example", "o/r", "abc"])
     return capsys.readouterr().out.strip()
 
@@ -97,6 +99,7 @@ def test_main_runs_the_full_set_when_the_status_api_fails(capsys, monkeypatch):
     monkeypatch.setattr(main_inherit, "lookup", lambda *a: (7, "headsha", "abc"))
     monkeypatch.setattr(main_inherit, "gate_state", boom)
     monkeypatch.setattr(main_inherit, "git", lambda *a: "tree1")
+    monkeypatch.setattr(main_inherit, "parent_gate_state", lambda *a: "success")
     main_inherit.main(["x", "push", "https://forge.example", "o/r", "abc"])
     assert capsys.readouterr().out.strip() == "inherited=false"
 
@@ -116,3 +119,50 @@ def test_a_missing_head_is_fetched_from_the_pull_request_ref(monkeypatch):
     monkeypatch.setattr(main_inherit, "git", git)
     assert main_inherit.tree_of("headsha", 7) == "tree1"
     assert ("fetch", "--no-tags", "origin", "refs/pull/7/head") in calls
+
+
+# ---- the first main run after a red one (Issue #211)
+
+
+def test_only_a_passed_main_run_of_the_previous_commit_gives_the_subset():
+    for parent in ("failure", "error", "cancelled", "pending", "warning", None, ""):
+        assert D("push", True, "t1", "t1", True, "success", True, parent) == "full", parent
+    assert D("push", True, "t1", "t1", True, "success", True, "success") == "subset"
+
+
+def _forge(monkeypatch, parent_rows):
+    """A push that inherits by every other rule: only the statuses of the previous commit on main vary."""
+    head = [{"id": 1, "context": main_inherit.GATE_CONTEXT, "status": "success"}]
+    monkeypatch.setattr(main_inherit, "lookup", lambda *a: (208, "headsha", "abc"))
+    monkeypatch.setattr(main_inherit, "all_statuses", lambda s, r, sha, t: {"headsha": head, "parentsha": parent_rows}[sha])
+    monkeypatch.setattr(main_inherit, "git", lambda *a: "parentsha" if a[-1] == "HEAD^1" else "tree1")
+
+
+def _rows(*states, context=main_inherit.MAIN_GATE_CONTEXT):
+    return [{"id": i, "context": context, "status": s} for i, s in enumerate(states)]
+
+
+def _inherited(capsys):
+    main_inherit.main(["x", "push", "https://forge.example", "o/r", "abc"])
+    out = capsys.readouterr()
+    return out.out.strip(), out.err
+
+
+def test_the_push_after_a_red_main_runs_the_full_set(monkeypatch, capsys):
+    _forge(monkeypatch, _rows("pending", "failure"))
+    out, err = _inherited(capsys)
+    assert out == "inherited=false"
+    assert "previous main gate failure: full set" in err
+
+
+def test_the_push_after_a_main_run_not_finished_or_not_found_runs_the_full_set(monkeypatch, capsys):
+    # its verdict may still be red, and this push would then turn main green without the job that failed
+    for rows in (_rows("pending"), [], _rows("success", context=main_inherit.GATE_CONTEXT)):
+        _forge(monkeypatch, rows)
+        assert _inherited(capsys)[0] == "inherited=false", rows
+
+
+def test_the_push_after_a_green_main_still_inherits_and_a_rerun_that_passed_counts_as_green(monkeypatch, capsys):
+    for rows in (_rows("success"), _rows("failure", "success")):
+        _forge(monkeypatch, rows)
+        assert _inherited(capsys)[0] == "inherited=true", rows

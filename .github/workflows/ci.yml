@@ -10,7 +10,8 @@ name: CI
 #
 # A push to main whose tree equals its pull request's head tree runs the unit tests only (floor is skipped; sim and boards
 # plan no work in their own plan jobs, ci/called_plan.py, and pass): that tree was gated in full by the pull request's run
-# (ci/main_inherit.py).
+# (ci/main_inherit.py). It does so only after a main commit whose own gate passed: the push after a red main run, or one still
+# running, runs the full set, so a job that failed on main runs again there (Issue #211).
 # sim and boards are never skipped here when they have no work: the forge then leaves their matrix jobs blocked for good.
 #
 # Not gating, and still started on their own: the All boards nightly, the weekly mutation run and runs by hand
@@ -70,7 +71,7 @@ jobs:
           python3 ci/ci_paths.py changed.txt "$all" > plan.txt
           # A push to main on the forge whose tree equals its pull request's head tree was already gated in full by
           # that pull request's run: it runs the unit tests only. Any other case (different tree, no pull request, an
-          # API error, a run by hand, github.com) runs the full set. The rule is ci/main_inherit.py.
+          # API error, a run by hand, github.com, no passed gate on main's previous commit) runs the full set. The rule is ci/main_inherit.py.
           python3 ci/main_inherit.py "${{ github.event_name }}" "${{ github.server_url }}" "${{ github.repository }}" \
             "${{ github.sha }}" > inherit.txt
           cat inherit.txt >> plan.txt

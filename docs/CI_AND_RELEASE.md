@@ -26,6 +26,10 @@ Release assets (images, manifests, `update-set.json`) exist only on the forge's 
 
 A documentation-only change starts no build or test job, only `changes` and `gate`.
 
+A push to `main` whose tree its pull request's passed `gate` already tested runs the unit tests only, and only when the `gate` of `main`'s previous commit passed. After a red run, or one still running, the push runs every job in full, whatever it changes: a job that failed on `main` runs again there before `main` turns green.
+
+A change to `ci/size-budget.txt` builds the pull request set and the environments whose rows it changes, and a change to `ci/size_check.py` builds every environment, so the pull request measures the rows itself.
+
 ## Other workflows
 
 | Workflow | Trigger | What it does |

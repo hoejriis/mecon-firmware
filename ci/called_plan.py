@@ -122,15 +122,9 @@ def main(argv):
         changed = changed_files(base_sha) if base_sha else None
         plan = ci_paths.plan(changed or [], changed is None)
         notes.append("%s changed files" % ("no base:" if changed is None else len(changed)))
-    if event == "push" and server_url != "https://github.com":
-        try:
-            number, head, merge_sha = main_inherit.lookup(server_url, repo, sha, token)
-            state = main_inherit.gate_state(server_url, repo, head, token)
-            head_tree = main_inherit.tree_of(head, number)
-            push_tree = main_inherit.git("rev-parse", "HEAD^{tree}")
-            inherited = main_inherit.decide(event, True, head_tree, push_tree, True, state, merge_sha == sha) == "subset"
-        except Exception as e:  # noqa: BLE001 - any failure means the full set
-            notes.append("no usable pull request (%s)" % type(e).__name__)
+    if event == "push":
+        inherited, note = main_inherit.evaluate(event, server_url, repo, sha, token)
+        notes.append(note)
     if event in ("pull_request", "push") and server_url != "https://github.com":
         try:
             statuses = main_inherit.all_statuses(server_url, repo, sha, token)

@@ -54,7 +54,7 @@ def test_variant_plus_source_is_pr_set_and_variant():
 
 def test_shared_inputs_build_everything():
     for path in ["platformio.ini", "ci/lib-lock.json", "ci/release-variants.json",
-                 "ci/known-upstream-failures.txt", "ci/board_plan.py", "boards/x.json",
+                 "ci/known-upstream-failures.txt", "ci/board_plan.py", "ci/size_check.py", "boards/x.json",
                  ".github/workflows/target-boards.yml"]:
         assert run([path]) == (ALL, True), path
 

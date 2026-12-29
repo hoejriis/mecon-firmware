@@ -1,0 +1,16 @@
+# The main run after a red one, and the board builds of a size-budget change (Issue #211): a job that failed on main runs
+# again on the next push, and a changed budget row is measured by the pull request that changes it.
+MI=ci/main_inherit.py
+MI_T=sim/tests/test_main_inherit.py
+CP_T=sim/tests/test_called_plan.py
+BP=ci/board_plan.py
+BP_T=sim/tests/test_board_plan.py
+mutate main_after_red_inherits $MI 'if gate_state != "success" or parent_state != "success":' 'if gate_state != "success":' $MI_T::test_the_push_after_a_red_main_runs_the_full_set
+mutate main_after_pending_inherits $MI 'or parent_state != "success":' 'or parent_state == "failure":' $MI_T::test_the_push_after_a_main_run_not_finished_or_not_found_runs_the_full_set
+mutate main_after_red_reads_the_pr_gate $MI 'parent, token), MAIN_GATE_CONTEXT)' 'parent, token), GATE_CONTEXT)' $MI_T::test_the_push_after_a_main_run_not_finished_or_not_found_runs_the_full_set
+mutate main_after_red_reads_its_own_commit $MI '"HEAD^1")' '"HEAD")' $MI_T::test_the_push_after_a_red_main_runs_the_full_set
+mutate main_after_red_plans_no_work ci/called_plan.py 'inherited, note = main_inherit.evaluate(event, server_url, repo, sha, token)' 'inherited, note = True, ""' $CP_T::test_main_runs_the_simulator_and_the_boards_on_the_push_after_a_red_main
+mutate budget_row_not_built $BP 'envs |= set(budget_envs)' 'pass' $BP_T::test_a_budget_row_change_builds_the_pr_set_and_that_env
+mutate budget_check_not_built $BP '"ci/called_plan.py", "ci/size_check.py",
+                ".github' '"ci/called_plan.py",
+                ".github' $BP_T::test_shared_inputs_build_everything
