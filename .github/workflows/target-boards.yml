@@ -235,8 +235,10 @@ jobs:
           image = next((p for p in ('.pio/build/%s/firmware.bin' % env, '.pio/build/%s/firmware.hex' % env)
                         if os.path.exists(p)), None)
           sha = hashlib.sha256(open(image, 'rb').read()).hexdigest() if image else None
+          # The PlatformIO platform from the build banner ("PLATFORM: Nordic nRF52 (x) > board"); the size step's nRF52 floor reads it
+          pm = re.search(r'PLATFORM:\s*([^(>\n]+?)\s*(?:\(|>|$)', log, re.M)
           json.dump({'env': env, 'ram': used('RAM'), 'flash': used('Flash'), 'image': image and os.path.basename(image),
-                     'sha256': sha}, open(sys.argv[2], 'w'))
+                     'sha256': sha, 'platform': pm.group(1) if pm else None}, open(sys.argv[2], 'w'))
           PY
             cat "out/memory/$env/memory.json"; echo
           done
@@ -297,35 +299,4 @@ jobs:
       - name: Size budget
         run: |
           set -o pipefail   # an over-budget exit must fail the step, not be hidden by tee
-          python3 - <<'PY' | tee -a "$GITHUB_STEP_SUMMARY"
-          import glob, json, sys
-          budget = {}
-          for line in open('src/ci/size-budget.txt'):
-              f = line.split('#', 1)[0].split()
-              if f: budget[f[0]] = (int(f[1]), int(f[2]))
-          now = {}
-          for p in glob.glob('now/**/memory.json', recursive=True):
-              d = json.load(open(p)); now[d['env']] = d
-          bad = []
-          for env in sorted(now):
-              d = now[env]
-              if env not in budget:
-                  bad.append(f'{env}: no budget in ci/size-budget.txt'); continue
-              for i, k in enumerate(('flash', 'ram')):
-                  if not d.get(k):
-                      bad.append(f'{env}: {k} not reported by the build'); continue
-                  if d[k][0] > budget[env][i]:
-                      bad.append(f'{env}: {k} {d[k][0]:,} B is over its budget of {budget[env][i]:,} B '
-                                 f'(+{d[k][0] - budget[env][i]:,} B)')
-          # a pull request builds a subset (the plan job); every budgeted env must be built only on a full run
-          if '${{ needs.plan.outputs.full }}' == 'true':
-              for env in sorted(set(budget) - set(now)):
-                  bad.append(f'{env}: in ci/size-budget.txt but not built by this workflow')
-          print()
-          if bad:
-              print('**Size budget: over** (raise the budget in this PR if the growth is intended)')
-              for b in bad: print('- ' + b)
-              for b in bad: print('::error::' + b, file=sys.stderr)
-              sys.exit(1)
-          print(f'Size budget: all {len(now)} targets within ci/size-budget.txt.')
-          PY
+          python3 src/ci/size_check.py src/ci/size-budget.txt now '${{ needs.plan.outputs.full }}' | tee -a "$GITHUB_STEP_SUMMARY"

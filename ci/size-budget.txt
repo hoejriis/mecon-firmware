@@ -1,3 +1,6 @@
+# Headroom floor for nRF52 (ci/size_check.py): independent of the rows below, the workflow fails an nRF52 build that leaves under
+# 4,096 B of its flash part free and warns under 8,192 B. The part size is the one the build itself reports, so a row cannot
+# be raised past a full part to make the check pass; the build has to shrink.
 # Size budget per target environment: the most flash and static RAM a build may use, in bytes.
 # The target-boards workflow fails when a build goes over its budget. Raise a budget in the same PR that
 # needs it, and say why in the commit message. Seeded 2026-10-21 from main (dd5c9c44): use + 4 KB, rounded up
