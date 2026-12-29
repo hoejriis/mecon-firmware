@@ -1,11 +1,13 @@
 """The source areas of the simulator plan (ci/sim_plan.py, Issue #44): which simulator test files cover which firmware
 sources. A pull request that changes only files placed in areas runs those areas' tests instead of the whole suite.
 
-Every tracked file under src/, examples/ and variants/ is in exactly one of three places (sim/tests/test_sim_areas.py fails
+Every tracked file under src/, examples/ and variants/ is in exactly one of four places (sim/tests/test_sim_areas.py fails
 with the file's name when a new one is in none):
 
-- SHARED: sources every test runs through: the mesh core, the device-interface core, the storage and board classes every
-  role compiles, the role examples that carry them, and the simulator's own variant. A change to one runs every test.
+- SHARED: sources every test runs through: the mesh core, the device-interface core, the storage classes the roles compile,
+  and the simulator's own variant. A change to one runs every test.
+- ROLES: a role's own sources (its example directory), which no other role compiles. A change to one runs the tests that
+  boot that role (sim/boots.py reads which from the tests) and the shared mesh tests (Issue #171).
 - AREAS: sources one part of the firmware owns, with the test files that cover them. A file may name more than one area
   (the longest matching path wins; at equal length the areas are added together).
 - NOT_BUILT: sources no simulated board compiles: the other boards' variants (the board builds cover them), and
@@ -25,24 +27,20 @@ def tests(names):
 
 # Sources every test runs through.
 SHARED = (
-    "examples/companion_radio/", "examples/simple_repeater/", "examples/simple_room_server/",
-    "examples/simple_sensor/", "src/Dispatcher.cpp", "src/Dispatcher.h", "src/Identity.cpp", "src/Identity.h",
+    "src/Dispatcher.cpp", "src/Dispatcher.h", "src/Identity.cpp", "src/Identity.h",
     "src/Mesh.cpp", "src/Mesh.h", "src/MeshCore.h", "src/Packet.cpp", "src/Packet.h", "src/Utils.cpp",
     "src/Utils.h", "src/helpers/AbstractBridge.h", "src/helpers/AdvertDataHelpers.cpp",
     "src/helpers/AdvertDataHelpers.h", "src/helpers/ArduinoHelpers.h", "src/helpers/AtomicFile.h",
-    "src/helpers/AutoDiscoverRTCClock.cpp", "src/helpers/AutoDiscoverRTCClock.h", "src/helpers/BaseChatMesh.cpp",
+    "src/helpers/BaseChatMesh.cpp",
     "src/helpers/BaseChatMesh.h", "src/helpers/ClientACL.cpp", "src/helpers/ClientACL.h",
     "src/helpers/CompanionNodePrefs.h", "src/helpers/ConfigSerializer.cpp", "src/helpers/ConfigSerializer.h",
     "src/helpers/CryptoRNG.h", "src/helpers/DebugRing.cpp", "src/helpers/DebugRing.h",
     "src/helpers/iface/DebugOps.cpp", "src/helpers/iface/DebugOps.h", "src/helpers/DynamicConfigSerializer.cpp",
     "src/helpers/DynamicConfigSerializer.h",
-    "src/helpers/ESP32Board.cpp", "src/helpers/ESP32Board.h", "src/helpers/EntropyPool.h",
+    "src/helpers/EntropyPool.h",
     "src/helpers/IdentityStore.cpp", "src/helpers/IdentityStore.h", "src/helpers/KeyValueStore.h",
-    "src/helpers/LazySaveRetry.h", "src/helpers/MeconImageDesc.cpp", "src/helpers/MeconVersion.h",
-    "src/helpers/MeshEventListener.h", "src/helpers/NRF52Board.cpp", "src/helpers/NRF52Board.h",
-    "src/helpers/NrfFlashWords.cpp", "src/helpers/NrfFlashWords.h", "src/helpers/NrfWorker.cpp",
+    "src/helpers/MeconVersion.h", "src/helpers/MeshEventListener.h", "src/helpers/NrfFlashWords.h", "src/helpers/NrfWorker.cpp",
     "src/helpers/NrfWorker.h", "src/helpers/PassBlame.h", "src/helpers/PrefsBatch.h",
-    "src/helpers/RTC_RX8130CE.cpp", "src/helpers/RTC_RX8130CE.h", "src/helpers/RefCountedDigitalPin.h",
     "src/helpers/ReplyEchoGuard.h", "src/helpers/RoutingPolicy.h", "src/helpers/SimpleMeshTables.h",
     "src/helpers/StaticPoolPacketManager.cpp", "src/helpers/StaticPoolPacketManager.h",
     "src/helpers/StatsFormatHelper.h", "src/helpers/TransportKeyStore.cpp", "src/helpers/TransportKeyStore.h",
@@ -58,11 +56,27 @@ SHARED = (
     "src/helpers/iface/StandingOps.h", "src/helpers/iface/jsmn.h", "variants/sim/",
 )
 
+# A role's own sources, which only that role's simulated boards compile (test_sim_areas.py follows the includes to check it).
+ROLES = {
+    "companion": ("examples/companion_radio/", "src/helpers/LazySaveRetry.h"),
+    "repeater": ("examples/simple_repeater/",),
+    "room_server": ("examples/simple_room_server/",),
+    "sensor": ("examples/simple_sensor/",),
+}
+
+# The mesh tests a role change runs as well as the tests that boot the role: what every role does on the air.
+ROLE_SHARED_TESTS = tests("mesh mesh_protocol")
+
 # Sources the simulator never builds. The other boards' variants are built by the board builds (ci/board_plan.py), not
 # here; src/ entries are hardware-only classes behind flags no simulated environment sets.
 NOT_BUILT = (
     "variants/",   # every board but the simulator (variants/sim/ is SHARED, a longer path)
     "src/armstubs.cpp",   # stubs for the ARM board builds
+    # no simulated board's sources include these (the board classes, the hardware clocks, the image descriptor)
+    "src/helpers/AutoDiscoverRTCClock.cpp", "src/helpers/AutoDiscoverRTCClock.h", "src/helpers/ESP32Board.cpp",
+    "src/helpers/ESP32Board.h", "src/helpers/MeconImageDesc.cpp", "src/helpers/NRF52Board.cpp",
+    "src/helpers/NRF52Board.h", "src/helpers/NrfFlashWords.cpp", "src/helpers/RTC_RX8130CE.cpp",
+    "src/helpers/RTC_RX8130CE.h", "src/helpers/RefCountedDigitalPin.h",
     "src/helpers/bridges/", "src/helpers/esp32/ESPNOWRadio.cpp", "src/helpers/esp32/ESPNOWRadio.h",
     "src/helpers/esp32/TBeamBoard.cpp", "src/helpers/esp32/TBeamBoard.h", "src/helpers/ethernet/RAK13800/",
     "src/helpers/ethernet/ch390/", "src/helpers/radiolib/CustomLLCC68.h",
@@ -379,11 +393,13 @@ INI_TESTS = tests("board_plan battery_sleep")
 # Documentation the tests read, by a path they build at run time, so a literal name match cannot see it. Any other docs/
 # file is read by no test (checked 2026-12 over sim/, tools/ and ci/), so sim_plan.py picks no test for it: a test that
 # merely mentions one in a docstring or a comment is no reason to run it.
-# docs/contract/ (schemas, fixtures, the operations matrix, release keys) is in FULL in sim_plan.py.
+# docs/contract/ has rules of its own in sim_plan.py: its documents are here, its schemas and fixtures run the tests that
+# load them.
 DOCS = {
     "docs/ui/": tests("ui_captures"),
     "docs/UI.md": tests("ui_captures"),
     "docs/CLI_REFERENCE.md": tests("cli_reference_sync"),
+    "docs/contract/OPERATIONS.md": tests("operations_matrix"),
 }
 
 # File names too common to match a test's text by name alone: matched by their whole path.
@@ -394,10 +410,12 @@ FIRMWARE = ("src/", "examples/", "variants/")
 
 
 def place(path):
-    """Where a firmware file is placed: ("shared", []), ("areas", [area names]), ("not_built", []) or (None, []) for a file
-    the map does not know. The longest matching path wins; at equal length SHARED beats areas, which beat NOT_BUILT."""
+    """Where a firmware file is placed: ("shared", []), ("roles", [role]), ("areas", [area names]), ("not_built", []) or
+    (None, []) for a file the map does not know. The longest matching path wins; at equal length SHARED beats roles, which
+    beat areas, which beat NOT_BUILT."""
     best, kinds, names = -1, set(), []
     for kind, name, entries in ([("shared", None, SHARED), ("not_built", None, NOT_BUILT)]
+                                + [("roles", r, paths) for r, paths in ROLES.items()]
                                 + [("areas", a, d["paths"]) for a, d in AREAS.items()]):
         for e in entries:
             if path == e or (e.endswith("/") and path.startswith(e)):
@@ -407,9 +425,9 @@ def place(path):
                     kinds.add(kind)
                     if name:
                         names.append(name)
-    for kind in ("shared", "areas", "not_built"):
+    for kind in ("shared", "roles", "areas", "not_built"):
         if kind in kinds:
-            return kind, (sorted(set(names)) if kind == "areas" else [])
+            return kind, (sorted(set(names)) if kind in ("roles", "areas") else [])
     return None, []
 
 # Data files no simulator test opens: only the board builds read them (ci/board_plan.py names the budget file; a test

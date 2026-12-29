@@ -26,7 +26,7 @@ jobs:
   plan:
     # What this run tests (#30: the runners are shared and limited). main, a dispatch and a ready pull request labelled
     # full-ci run every test. Any other pull request asks ci/sim_plan.py: a firmware source runs the tests of its area
-    # (ci/sim_areas.py); a shared or unplaced source, or a change to what the simulated boards are built from or run on, runs
+    # or the tests that boot its role (ci/sim_areas.py); a shared or unplaced source, or a change to what the simulated boards are built from or run on, runs
     # every test; anything else runs the test files that name a changed file, or none.
     # a short job: the short lane (one slot, 15 min at most) keeps it from queueing behind multi-hour builds (Issue #48)
     runs-on: ${{ github.server_url == 'https://github.com' && 'ubuntu-latest' || 'short' }}
@@ -34,6 +34,7 @@ jobs:
     outputs:
       mode: ${{ steps.plan.outputs.mode }}
       files: ${{ steps.plan.outputs.files }}
+      count: ${{ steps.plan.outputs.count }}
       shards: ${{ steps.plan.outputs.shards }}
     steps:
       - uses: actions/checkout@v4
@@ -68,7 +69,10 @@ jobs:
             full)  echo "mode=full" >> "$GITHUB_OUTPUT"; echo 'shards=[0, 1, 2, 3, 4, 5]' >> "$GITHUB_OUTPUT" ;;
             # never an empty matrix: the sim job's `if` skips it, and an empty vector can fail instead of skipping
             none)  echo "mode=none" >> "$GITHUB_OUTPUT"; echo 'shards=[0]' >> "$GITHUB_OUTPUT" ;;
-            files\ *) echo "mode=files" >> "$GITHUB_OUTPUT"; echo "files=${p#files }" >> "$GITHUB_OUTPUT"; echo 'shards=[0]' >> "$GITHUB_OUTPUT" ;;
+            # files <shards> <entry> ...: a list gets the shards its measured time needs
+            files\ [1-6]\ *) rest=${p#files }; n=${rest%% *}; echo "mode=files" >> "$GITHUB_OUTPUT"
+              echo "files=${rest#* }" >> "$GITHUB_OUTPUT"; echo "count=$n" >> "$GITHUB_OUTPUT"
+              echo "shards=[$(seq -s ', ' 0 $((n - 1)))]" >> "$GITHUB_OUTPUT" ;;
             *) echo "unexpected plan: $p"; exit 1 ;;
           esac
 
@@ -123,7 +127,7 @@ jobs:
     # The suite takes about 2.5 hours of tests in one job, so it runs in six shards split by test on measured times
     # (sim/shard.py, sim/shard_times.json): about 25 minutes of tests each. sim/tests/test_shard.py fails if a test could
     # be dropped. Lock-step nodes wait on a broker barrier, so a deadlock would otherwise hold the runner for GitHub's 6 h
-    # default before anyone saw a result. A pull request whose plan is a list of files runs them in one job.
+    # default before anyone saw a result. A pull request whose plan is a list runs it on as many of the shards as its measured time needs.
     # a shard runs about 25 to 30 min of tests (2026-12-08); on a shared self-hosted runner with 2 CPUs under load a shard ran
     # past 75 min with no test hung (2026-12-16), so the limit covers a slow host, not only drift
     timeout-minutes: 120
@@ -175,13 +179,14 @@ jobs:
           PYTEST_ARGS: ${{ github.event.inputs.pytest_args }}
           MODE: ${{ needs.plan.outputs.mode }}
           FILES: ${{ needs.plan.outputs.files }}
+          COUNT: ${{ needs.plan.outputs.count }}
         run: |
           echo "host at start: $(nproc) CPUs, load $(cut -d' ' -f1-3 /proc/loadavg 2>/dev/null || echo unknown)"
           trap 'echo "host at end: $(nproc) CPUs, load $(cut -d" " -f1-3 /proc/loadavg 2>/dev/null || echo unknown)"' EXIT
           if [ -n "$PYTEST_ARGS" ]; then
             if [ "${{ matrix.shard }}" = 0 ]; then python3 -m pytest $PYTEST_ARGS -v; fi
           elif [ "$MODE" = files ]; then
-            python3 -m pytest $FILES -v
+            python3 -m pytest sim/tests --plan "$FILES" --shard ${{ matrix.shard }}/$COUNT -v
           else
             python3 -m pytest sim/tests --shard ${{ matrix.shard }}/6 -v
           fi

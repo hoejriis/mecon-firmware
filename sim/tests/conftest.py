@@ -1,3 +1,4 @@
+import functools
 import os
 import sys
 
@@ -5,7 +6,7 @@ import pytest
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
 
-from sim import harness  # noqa: E402
+from sim import boots, harness  # noqa: E402
 import loadinfo  # noqa: E402
 from sim.ether import Ether  # noqa: E402
 
@@ -39,18 +40,36 @@ def _lockstep(request):
 def pytest_addoption(parser):
     parser.addoption("--shard", default=None, metavar="INDEX/COUNT",
                      help="run one shard of the suite, split by test on measured times (sim/shard.py)")
+    parser.addoption("--plan", default=None, metavar="ENTRIES",
+                     help="run a plan of ci/sim_plan.py: test files and role=<role>, separated by spaces")
+
+
+def _rel(item):
+    """The item's id relative to sim/tests: "test_x.py::test_y[param]"."""
+    return os.path.relpath(str(item.fspath), os.path.dirname(os.path.abspath(__file__))) + "::" + item.nodeid.split("::", 1)[1]
+
+
+def _keep_planned(config, items):
+    """--plan keeps the tests a pull request's plan names (ci/sim_plan.py)."""
+    entries = set((config.getoption("--plan") or "").split())
+    if not entries:
+        return
+    known = boots.load()
+    keep = [item for item in items if boots.selects(entries, _rel(item), known)]
+    config.hook.pytest_deselected(items=[item for item in items if item not in set(keep)])
+    items[:] = keep
 
 
 def pytest_collection_modifyitems(config, items):
-    """--shard i/n keeps this shard's tests. Every shard collects the same suite and sim/shard.py assigns each test to
+    """--plan first, then --shard i/n of what it left. --shard i/n keeps this shard's tests. Every shard collects the same suite and sim/shard.py assigns each test to
     exactly one, so splitting cannot drop a test."""
+    _keep_planned(config, items)
     spec = config.getoption("--shard")
     if not spec:
         return
     from sim import shard
     index, count = shard.parse(spec)
-    here = os.path.dirname(os.path.abspath(__file__))
-    rel = {item: os.path.relpath(str(item.fspath), here) + "::" + item.nodeid.split("::", 1)[1] for item in items}
+    rel = {item: _rel(item) for item in items}
     keep = set(shard.assign(sorted(rel.values()), count, shard.load_times())[0][index])
     deselected = [item for item in items if rel[item] not in keep]
     items[:] = [item for item in items if rel[item] in keep]
@@ -97,12 +116,18 @@ def ether(tmp_path, request):
     assert not e.errors, e.errors
 
 
+@functools.lru_cache(maxsize=1)
+def _boots():
+    return boots.load()
+
+
 @pytest.fixture
 def nodes(tmp_path, request):
     """Factory for nodes; every node is stopped at test end."""
     made = []
 
     def make(kind, name, **kw):
+        _boots().check(_rel(request.node), kind)   # the plan would run this test for this role
         kw.setdefault("time_scale", _scale(request))
         ls = _lockstep(request)
         if ls:

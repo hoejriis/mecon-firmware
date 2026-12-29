@@ -1,8 +1,9 @@
-"""ci/sim_areas.py: the source areas of the simulator plan (Issue #44). Every firmware source is placed (in an area, in
-SHARED, or in the set the simulator never builds), every test file the map names exists, and a one-area change plans a
+"""ci/sim_areas.py: the source areas of the simulator plan (Issue #44). Every firmware source is placed (in an area, in a
+role, in SHARED, or in the set the simulator never builds), every test file the map names exists, and a one-area change plans a
 list of files while a shared or unplaced source plans every test."""
 import json
 import os
+import re
 import subprocess
 import sys
 
@@ -11,6 +12,7 @@ ROOT = os.path.join(HERE, "..", "..")
 sys.path.insert(0, os.path.join(ROOT, "ci"))
 import sim_areas  # noqa: E402
 import sim_plan  # noqa: E402
+from sim import boots  # noqa: E402
 
 
 def tracked(*tops):
@@ -25,8 +27,15 @@ def real_tests():
 
 
 def plan(changed):
-    p = sim_plan.plan(changed, real_tests(), "")
-    return sim_plan.capped(p, json.load(open(os.path.join(ROOT, "sim", "shard_times.json"), encoding="utf-8")))
+    return sim_plan.plan(changed, real_tests(), "")
+
+
+TIMES = json.load(open(os.path.join(ROOT, "sim", "shard_times.json"), encoding="utf-8"))
+
+
+def share(p):
+    """The part of the suite's measured time a plan runs."""
+    return 1.0 if p == "full" else 0.0 if p == "none" else sim_plan.estimate(p, TIMES) / sum(TIMES.values())
 
 
 def test_every_firmware_file_is_placed():
@@ -38,7 +47,7 @@ def test_every_firmware_file_is_placed():
 def test_every_file_has_one_answer():
     # the longest matching path decides; two lists naming the same file with a path of the same length is a conflict
     lists = [("shared", sim_areas.SHARED), ("not_built", sim_areas.NOT_BUILT)] + \
-            [("areas", d["paths"]) for d in sim_areas.AREAS.values()]
+            [("areas", d["paths"]) for d in sim_areas.AREAS.values()] + [("roles", p) for p in sim_areas.ROLES.values()]
     for f in tracked("src", "examples", "variants"):
         hits = [(len(e), kind) for kind, entries in lists for e in entries
                 if f == e or (e.endswith("/") and f.startswith(e))]
@@ -49,13 +58,14 @@ def test_every_file_has_one_answer():
 def test_every_path_in_the_map_names_a_tracked_file():
     files = tracked("src", "examples", "variants")
     entries = list(sim_areas.SHARED) + list(sim_areas.NOT_BUILT) + [p for d in sim_areas.AREAS.values() for p in d["paths"]]
+    entries += [p for paths in sim_areas.ROLES.values() for p in paths]
     stale = [e for e in entries if not any(f == e or (e.endswith("/") and f.startswith(e)) for f in files)]
     assert not stale, "in ci/sim_areas.py but no tracked file: " + ", ".join(stale)
 
 
 def test_every_test_file_the_map_names_exists():
     named = {t for d in sim_areas.AREAS.values() for t in d["tests"]}
-    named |= set(sim_areas.SOURCE_SCANNERS) | set(sim_areas.INI_TESTS) | {t for v in sim_areas.DOCS.values() for t in v}
+    named |= set(sim_areas.ROLE_SHARED_TESTS) | set(sim_areas.SOURCE_SCANNERS) | set(sim_areas.INI_TESTS) | {t for v in sim_areas.DOCS.values() for t in v}
     missing = sorted(t for t in named if not os.path.isfile(os.path.join(ROOT, t)))
     assert not missing, missing
     for name, d in sim_areas.AREAS.items():
@@ -71,19 +81,20 @@ def test_a_one_area_change_plans_files_not_full():
 
 
 def test_the_narrow_areas_plan_a_fraction_of_the_suite():
-    # an area that shares tests with a hub (the LoRa suite alone is longer than one shard's time cap) plans full by that
-    # cap; these are the areas whose tests are their own, so a test added to one that pulls in a hub fails here
+    # an area that shares tests with a hub (the LoRa suite alone is longer than one shard) needs several shards; these are
+    # the areas whose tests are their own, so a test added to one that pulls in a hub fails here
     for name in ("mqtt", "wifi", "battery", "diagnostics", "cli", "ble", "ui", "roles", "messages", "reset"):
         first = next(p for p in sim_areas.AREAS[name]["paths"])
         f = first if not first.endswith("/") else next(t for t in tracked("src", "examples") if t.startswith(first))
         p = plan([f])
         assert not isinstance(p, str), name
         assert len(p) < len(real_tests()) / 3, (name, len(p))
+        assert sim_plan.shards(p, TIMES) == 1, name
 
 
 def test_a_shared_file_plans_everything():
     for f in ["src/Mesh.cpp", "src/helpers/BaseChatMesh.cpp", "src/helpers/iface/IfaceDispatch.cpp",
-              "examples/companion_radio/MyMesh.cpp", "variants/sim/sim_radio.cpp", "variants/sim/platformio.ini"]:
+              "variants/sim/sim_radio.cpp", "variants/sim/platformio.ini"]:
         assert sim_areas.place(f)[0] == "shared", f
         assert plan([f, "src/helpers/mqtt/MqttCore.cpp"]) == "full", f
 
@@ -131,8 +142,13 @@ def test_a_file_in_two_areas_runs_both():
 
 
 def test_the_documents_the_tests_read():
-    assert plan(["docs/contract/OPERATIONS.md"]) == "full"
-    assert plan(["docs/contract/schema/x.result.json"]) == "full"
+    assert plan(["docs/contract/OPERATIONS.md"]) == ["sim/tests/test_operations_matrix.py"]
+    assert plan(["docs/contract/AUTHORITY.md"]) == "none"
+    for f in ("schema/hello.result.json", "fixtures/requests.json"):
+        p = plan(["docs/contract/" + f])
+        assert {"sim/tests/test_device_interface.py", "sim/tests/test_device_interface_server.py",
+                "sim/tests/test_result_schemas.py"} <= set(p), f
+        assert share(p) < 0.25, (f, share(p))
     assert plan(["docs/ui/main.txt"]) == ["sim/tests/test_ui_captures.py"]
     assert plan(["docs/UI.md"]) == ["sim/tests/test_ui_captures.py"]
     assert plan(["docs/CLI_REFERENCE.md"]) == ["sim/tests/test_cli_reference_sync.py"]
@@ -143,10 +159,85 @@ def test_the_documents_the_tests_read():
 def test_no_test_reads_a_document_this_map_does_not_know():
     # the premise of the line above: every test and tool that builds a path into docs/ reads one of these
     known = ("contract", "ui", "UI.md", "CLI_REFERENCE.md")
-    import re
     pat = re.compile(r"""["']docs["']\s*,\s*["']([^"']+)["']""")
     for rel, text in list(real_tests().items()) + [(f, open(os.path.join(ROOT, f), encoding="utf-8").read())
                                                     for f in tracked("tools", "sim", "ci") if f.endswith(".py")
                                                     and not f.startswith("sim/tests/")]:
         for m in pat.finditer(text):
             assert m.group(1) in known, "%s reads docs/%s: map it in ci/sim_areas.py DOCS" % (rel, m.group(1))
+
+
+def test_a_role_change_runs_the_tests_that_boot_the_role():
+    got = {r: plan([next(f for f in tracked(paths[0]) if f.endswith("Mesh.cpp"))]) for r, paths in sim_areas.ROLES.items()}
+    for r, p in got.items():
+        assert [e for e in p if e.startswith("role=")] == ["role=" + r], p
+        assert set(sim_areas.ROLE_SHARED_TESTS) <= set(p)
+    # the acceptance of Issue #171: a Sensor change runs the Sensor's tests and the shared ones, in one shard
+    assert sim_plan.shards(got["sensor"], TIMES) == 1 and share(got["sensor"]) < 0.05
+    assert share(got["room_server"]) < 0.3 and share(got["repeater"]) < 0.6
+
+
+# ---- the premise of ROLES and NOT_BUILT: who compiles what, read from the simulator's build and the includes ----
+
+INCLUDE = re.compile(r"^\s*#\s*include(?:_next)?\s*[\"<]([^\">]+)[\">]", re.M)
+
+
+def compiled():
+    """{sim environment: every tracked source it can compile}. #if is ignored and an include whose directory is not the
+    includer's matches every file of that name, so this reads too many files, never too few."""
+    import configparser
+    ini = configparser.RawConfigParser(strict=False, inline_comment_prefixes=(";",))
+    ini.read([os.path.join(ROOT, "platformio.ini"), os.path.join(ROOT, "variants", "sim", "platformio.ini")])
+
+    def option(section, key):
+        while not ini.has_option(section, key):
+            section = ini.get(section, "extends").strip()
+        return re.sub(r"\$\{([^}]+)\.(\w+)\}", lambda m: option(m[1], m[2]), ini.get(section, key))
+    files = [f for f in tracked("src", "examples", "variants") if not f.startswith("variants/") or f.startswith("variants/sim/")]
+    text = {f: open(os.path.join(ROOT, f), encoding="utf-8", errors="replace").read() for f in files
+            if f.endswith((".h", ".hpp", ".c", ".cc", ".cpp", ".inc"))}
+    named = {}
+    for f in text:
+        named.setdefault(os.path.basename(f), []).append(f)
+
+    def includes(f):
+        for i in INCLUDE.findall(text[f]):
+            beside = os.path.normpath(os.path.join(os.path.dirname(f), i))
+            if beside in text:
+                yield beside
+            else:
+                yield from (g for g in named.get(os.path.basename(i), ()) if ("/" + g).endswith("/" + os.path.normpath(i)))
+    out = {}
+    for env in (s[4:] for s in ini.sections() if s.startswith("env:sim_")):
+        todo = {"variants/sim/sim_prelude.h"}
+        for sign, pattern in re.findall(r"([+-])<([^>]*)>", option("env:" + env, "build_src_filter")):
+            if pattern == "*":
+                assert sign == "-"   # the base starts from nothing
+                continue
+            path = re.escape(os.path.normpath("src/" + pattern)).replace(r"\*", "[^/]*")
+            hit = {f for f in text if re.fullmatch(path, f)}
+            assert hit, "%s: build_src_filter %s names no file" % (env, pattern)
+            todo = todo | hit if sign == "+" else todo - hit
+        seen = set()
+        while todo:
+            f = todo.pop()
+            seen.add(f)
+            todo |= set(includes(f)) - seen
+        out[env] = seen
+    return out
+
+
+def test_only_a_roles_own_boards_compile_its_sources():
+    built = compiled()
+    assert {boots.role(k) for k in boots.kinds()} == set(sim_areas.ROLES)
+    for r in sim_areas.ROLES:
+        mine = {e for e, files in built.items() if any(sim_areas.place(f) == ("roles", [r]) for f in files)}
+        assert mine == {"sim_" + k for k in boots.kinds() if boots.role(k) == r}, r
+
+
+def test_no_board_compiles_a_source_said_not_to_be_built():
+    # headers behind a flag no simulated board sets: the includes reach them, the preprocessor does not
+    behind_a_flag = ("src/helpers/bridges/", "src/helpers/ethernet/RAK13800/", "src/helpers/ethernet/ch390/", "src/helpers/stm32/")
+    wrong = sorted({f for files in compiled().values() for f in files if sim_areas.place(f)[0] == "not_built"
+                    and not f.startswith(behind_a_flag)})
+    assert not wrong, wrong

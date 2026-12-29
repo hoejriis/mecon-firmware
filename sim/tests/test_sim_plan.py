@@ -15,7 +15,7 @@ SHARED = "import mecon_iface\n"
 
 def test_firmware_and_build_inputs_run_everything():
     for c in ["src/main.cpp", "variants/sim/x.h", "platformio.ini", "lib/x/y.c", "boards/b.json", "bin/idf5_libs.sh",
-              "examples/x.cpp", "arch/a.c", "docs/contract/OPERATIONS.md", ".github/workflows/sim-tests.yml", "ci/sim_plan.py"]:
+              "examples/x.cpp", "arch/a.c", ".github/workflows/sim-tests.yml", "ci/sim_plan.py"]:
         assert sim_plan.plan([c], TESTS, SHARED) == "full", c
 
 
@@ -58,7 +58,8 @@ def test_the_script_on_this_repository(tmp_path):
         return subprocess.run([sys.executable, script, str(f)], capture_output=True, text=True, check=True).stdout.strip()
     assert run([]) == "full"   # no list of changes: every test
     assert run(["src/main.cpp"]) == "full"
-    assert run(["sim/tests/test_sim_plan.py"]) == "files sim/tests/test_sim_plan.py"
+    assert run(["sim/tests/test_sim_plan.py"]) == "files 1 sim/tests/test_sim_plan.py"
+    assert run(["examples/simple_repeater/MyMesh.cpp"]).split()[2] == "role=repeater"
 
 
 def test_a_module_the_harness_imports_through_another_runs_everything():
@@ -107,12 +108,39 @@ def test_the_estimate_sums_each_files_measured_tests():
     assert sim_plan.estimate(["sim/tests/test_new.py"], times, unknown=60.0) == 60.0
 
 
-def test_a_files_set_longer_than_one_shard_runs_full_on_the_shards():
-    # a set above one shard's time would run serially in one job, past the six shards and the job's limit
+def test_a_list_gets_the_shards_its_time_needs_up_to_a_full_runs():
     times = {"test_slow.py::t": 1000.0, "test_fast.py::t": 10.0}
-    assert sim_plan.capped(["sim/tests/test_slow.py", "sim/tests/test_fast.py"], times, limit=1000.0) == "full"
-    assert sim_plan.capped(["sim/tests/test_slow.py"], times, limit=1000.0) == ["sim/tests/test_slow.py"]
-    assert sim_plan.capped("none", times) == "none" and sim_plan.capped("full", times) == "full"
+    assert sim_plan.shards(["sim/tests/test_slow.py"], times, limit=1000.0) == 1
+    assert sim_plan.shards(["sim/tests/test_slow.py", "sim/tests/test_fast.py"], times, limit=1000.0) == 2
+    assert sim_plan.shards(["sim/tests/test_slow.py"], times, limit=10.0) == sim_plan.MAX_SHARDS == 6
+    assert sim_plan.shards(["sim/tests/test_fast.py"], {"test_fast.py::t": 0.0}) == 1
+
+
+def test_a_contract_schema_runs_the_tests_that_load_it():
+    tests = {"sim/tests/test_n.py": 'mecon_schema.load("a.result.json")', "sim/tests/test_o.py": 'mecon_schema.load("b.result.json")',
+             "sim/tests/test_b.py": 'mecon_schema.load(op + ".result.json")', "sim/tests/test_c.py": 'mecon_schema.load("x" + op)',
+             "sim/tests/test_x.py": "none"}
+    got = ["sim/tests/test_b.py", "sim/tests/test_c.py"]
+    assert sim_plan.plan(["docs/contract/schema/a.result.json"], tests) == sorted(got + ["sim/tests/test_n.py"])
+    assert sim_plan.plan(["docs/contract/TELEMETRY.md"], tests) == "none"
+    assert sim_plan.plan(["docs/contract/OPERATIONS.md"], tests) == ["sim/tests/test_operations_matrix.py"]
+
+
+def test_a_mutant_topic_runs_the_tests_its_mutants_name():
+    tests = {"sim/tests/test_n.py": "", "sim/tests/test_o.py": "", "sim/tests/test_m.py": "sim/mutate.sh"}
+    targets = lambda: {"sim/mutants/1_a.sh": {"sim/tests/test_n.py", "sim/tests/test_gone.py"}, "sim/mutants/2_b.sh": {"sim/tests/test_o.py"}}
+    assert sim_plan.plan(["sim/mutants/1_a.sh"], tests, targets=targets) == ["sim/tests/test_m.py", "sim/tests/test_n.py"]
+    assert sim_plan.plan(["sim/mutants/3_deleted.sh"], tests, targets=targets) == ["sim/tests/test_m.py"]
+    # the real list: a topic file's own targets, and no other topic's
+    real = sim_plan.mutant_targets()
+    assert real["sim/mutants/315_sensor.sh"] == {"sim/tests/test_sensor.py"}
+
+
+def test_the_plan_says_which_rule_placed_each_path():
+    why = []
+    sim_plan.plan(["examples/simple_sensor/SensorMesh.cpp", "README.md", "src/Mesh.cpp"], TESTS, SHARED, why)
+    assert [w.split(" -> ")[0] for w in why] == ["examples/simple_sensor/SensorMesh.cpp: role sensor",
+                                                 "README.md: the tests that name it", "src/Mesh.cpp: SHARED"]
 
 
 def test_a_firmware_change_runs_its_areas_tests_not_everything():
