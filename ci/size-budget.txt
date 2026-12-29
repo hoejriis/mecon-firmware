@@ -155,6 +155,8 @@
 # +1.2 to +6.1 KB. Each raised to the measured use rounded up to a whole KB.
 # The CAD wait follows the airtime of the longest packet (Issue #148): CI's memory job measured Heltec_v3_repeater
 # 1,643,524 B (+4) and WioTrackerL1_room_server 702,484 B (+20) over. Each raised to the measured use rounded up to a whole KB.
+# Upstream bounds checks on path and reply lengths (Issue #164): CI's memory job measured t1000e_companion_radio_usb
+# 659,644 B (+188) over. Raised to the measured use rounded up to a whole KB.
 Heltec_v3_companion_radio_ble           1477632     128000
 Heltec_v3_companion_radio_standalone    1887232     150528
 Heltec_v3_companion_radio_usb            731136      41984
@@ -168,7 +170,7 @@ heltec_v4_companion_radio_wifi          1453056     124928
 heltec_v4_repeater                      1632256      94208
 heltec_v4_room_server                   1611776      98304
 t1000e_companion_radio_ble               666624     172032
-t1000e_companion_radio_usb               659456     166912
+t1000e_companion_radio_usb               660480     166912
 t1000e_repeater                          603136      50176
 t1000e_room_server                       575488      53248
 WioTrackerL1_companion_radio_ble         701440      100352
