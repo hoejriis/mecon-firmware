@@ -72,7 +72,7 @@ __attribute__((noinline)) void put(Debug::Ev ev, bool own, const Say& s, uint32_
   if (s.dir) r.str("dir", s.dir);
   if (ms) r.num("ms", ms);
   if (s.fwd) r.boolean("fwd", true);
-  if (b.skipped) r.num("skipped", b.skipped);
+  if (b.skipped) r.code((int32_t)b.skipped);
   if (s.rssi < 0) r.num("rssi", s.rssi);
   if (s.rssi > 0) r.null("rssi");
   if (ev == Debug::E_MSG_RX) r.num("snr", s.snr);

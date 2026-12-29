@@ -156,13 +156,13 @@ bool List::add(const char* item) {
 
 int format(char* out, size_t cap, const Entry& e, bool history) {
   const EvDef& d = evDef(e.ev);
-  char ts[12], code[24];   // ,"code":-2147483648 is 19 characters
+  char ts[12], code[24];   // ,"skipped":2147483647 is 21 characters
   if (e.ts >= 1704067200) snprintf(ts, sizeof(ts), "%lu", (unsigned long)e.ts); else snprintf(ts, sizeof(ts), "null");
   code[0] = 0;
   if (d.has_code) {
     if (e.flags & F_CODE) snprintf(code, sizeof(code), ",\"code\":%ld", (long)e.code);
     else snprintf(code, sizeof(code), ",\"code\":null");
-  }
+  } else if (e.flags & F_CODE) snprintf(code, sizeof(code), ",\"skipped\":%ld", (long)e.code);
   const int n = snprintf(out, cap, "{\"seq\":%lu,\"up_ms\":%lu,\"ts\":%s,\"sub\":\"%s\",\"ev\":\"%s\"%s%s%s%s%s}",
                          (unsigned long)e.seq, (unsigned long)e.up_ms, ts, d.sub, d.ev, code, e.f[0] ? "," : "", e.f,
                          (e.flags & F_CUT) ? ",\"cut\":true" : "", history ? ",\"history\":true" : "");

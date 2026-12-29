@@ -37,7 +37,7 @@ std::vector<std::string> ring() {
     const Debug::Entry* e = Debug::at(q);
     if (!e) { ADD_FAILURE() << "entry " << q << " does not hold"; continue; }
     EXPECT_STREQ(Debug::evDef(e->ev).sub, "msg");
-    out.push_back(std::string(Debug::evDef(e->ev).ev) + " " + e->f + ((e->flags & Debug::F_CUT) ? " CUT" : ""));
+    out.push_back(std::string(Debug::evDef(e->ev).ev) + " " + e->f + ((e->flags & Debug::F_CODE) ? ",\"skipped\":" + std::to_string(e->code) : "") + ((e->flags & Debug::F_CUT) ? " CUT" : ""));
   }
   return out;
 }
@@ -179,8 +179,15 @@ TEST_F(MsgEventsTest, TheLongestEntriesFit) {
   hear(p, Iface::OUTCOME_FORWARDED, false, -140);
   hear(p, 0, true, -140);
   hear(p, Iface::OUTCOME_NOT_NEXT_HOP, false, -140);
+  for (int i = 0; i < 1000; i++) hear(p, Iface::OUTCOME_NOT_NEXT_HOP, false, -140);
+  g_mock_millis += 10 * PASSING.every_ms;
+  hear(p, Iface::OUTCOME_FORWARDED, false, -140);
+  EXPECT_NE(ring().back().find("\"snr\":-32,\"skipped\":99"), std::string::npos) << ring().back();
+  char out[Debug::FORMAT_MAX];
+  ASSERT_GT(Debug::format(out, sizeof(out), *Debug::at(Debug::written() - 1), true), 0);
+  EXPECT_NE(strstr(out, "\"ev\":\"rx\",\"skipped\":99"), nullptr) << out;
   for (const std::string& s : ring()) EXPECT_EQ(s.find("CUT"), std::string::npos) << s;
-  EXPECT_EQ(ring().size(), 3u);
+  EXPECT_EQ(ring().size(), 6u);
 }
 
 int main(int argc, char** argv) {

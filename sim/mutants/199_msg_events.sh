@@ -25,7 +25,7 @@ mutate msg_unopened_called_received $MSG_EV "  put(s.why ? Debug::E_MSG_DROP : D
 mutate msg_no_rate $MSG_EV "  if (b.used >= burst) { b.skipped++; return false; }" "" unit:test_msg_events
 mutate msg_one_allowance_for_all $MSG_EV "  Bucket& b = g.bucket[own];" "  Bucket& b = g.bucket[0];" unit:test_msg_events
 mutate msg_repeats_use_every_place $MSG_EV "ev == Debug::E_MSG_DROP && !own ? a.burst / 2 : a.burst" "a.burst" unit:test_msg_events
-mutate msg_skipped_not_said $MSG_EV "  if (b.skipped) r.num(\"skipped\", b.skipped);" "" unit:test_msg_events
+mutate msg_skipped_not_said $MSG_EV "  if (b.skipped) r.code((int32_t)b.skipped);" "" unit:test_msg_events
 # only message packets leave an entry
 mutate msg_every_packet_told $MSG_EV "  if (t != PAYLOAD_TYPE_TXT_MSG) return P_NONE;" "" unit:test_msg_events
 # an acknowledgement counts once

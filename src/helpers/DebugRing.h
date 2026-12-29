@@ -106,7 +106,7 @@ struct Entry {                  // 96 bytes
   uint32_t seq;                 // counts per boot from 0
   uint32_t up_ms;
   uint32_t ts;                  // Unix seconds; 0 while the clock was not set
-  int32_t code;
+  int32_t code;                 // the platform's code; on an event without one, how many were left out before it
   uint8_t ev;
   uint8_t flags;
   uint16_t check;
@@ -166,6 +166,8 @@ class Rec {
 public:
   explicit Rec(Ev e);
   ~Rec();
+  // On an event that carries no code (EvDef::has_code), the number is written as `skipped`: outside the fields, which a
+  // message entry fills.
   Rec& code(int32_t c) { _e->code = c; _e->flags |= F_CODE; return *this; }
   Rec& num(const char* k, int32_t v) { char b[12]; snprintf(b, sizeof(b), "%ld", (long)v); return member(k, b); }
   Rec& unum(const char* k, uint32_t v) { char b[12]; snprintf(b, sizeof(b), "%lu", (unsigned long)v); return member(k, b); }
