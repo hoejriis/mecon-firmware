@@ -1,7 +1,8 @@
 name: All boards
 
 # Compiles every PlatformIO environment in the repository (the full upstream
-# board set plus this project's additions), split into shards of at most 14 envs.
+# board set plus this project's additions), split into shards packed by family and estimated minutes
+# (ci/nightly_plan.py: about 35 minutes and at most 14 envs a shard).
 # Pull requests run the smaller upstream PR build check; this workflow is the full
 # software verification. A run by hand and a pull request build every env. A
 # nightly builds the release variants (ci/release-variants.json) and one seventh of
@@ -13,9 +14,9 @@ name: All boards
 on:
   schedule:
     # Starts inside the nightly window (22:30-02:00 UTC), in a slot no other nightly of the forge starts in. With the cap
-    # on parallel shards below it builds about 110 envs in 8 shards of at most 14 envs (about 30-45 minutes each on the
-    # 1-CPU runner, three at a time), so it ends in the early morning and leaves the rest of the pool to pull requests
-    # and main.
+    # on parallel shards below it builds about 110 envs in shards of about 35 estimated minutes each on the 1-CPU runner
+    # (ci/nightly_plan.py keeps each toolchain and IDF library set in as few shards as fit; the round-robin split of
+    # 2026-12-28 ran 40-79 minutes a shard), three at a time, and leaves the rest of the pool to pull requests and main.
     - cron: '30 23 * * *'
   workflow_dispatch:
     inputs:

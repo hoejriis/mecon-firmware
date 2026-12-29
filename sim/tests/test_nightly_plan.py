@@ -73,6 +73,57 @@ def test_the_release_variants_file_is_read_and_all_its_variants_are_named():
     assert names and len(set(names)) == len(names)
 
 
+def _cfg(families):
+    """A pio config for families: {platform: (envs, hybrid)}."""
+    cfg = []
+    for platform, (envs, hybrid) in families.items():
+        for e in envs:
+            items = [["platform", platform]] + ([["custom_sdkconfig", "CONFIG_X=y"]] if hybrid else [])
+            cfg.append(["env:" + e, items])
+    return cfg
+
+
+def _estimate(cfg, envs):
+    keys = {np.family(cfg, e) for e in envs}
+    return sum(np.setup_min(k) for k in keys) + np.ENV_MIN * len(envs)
+
+
+FAMILIES = {"nrf": (["nrf_%02d" % i for i in range(23)], False), "rp": (["rp_%02d" % i for i in range(9)], False),
+            "esp-hybrid": (["hy_%02d" % i for i in range(7)], True), "stm": (["stm_%02d" % i for i in range(4)], False)}
+
+
+def test_a_family_that_fits_one_shard_is_never_split_across_shards():
+    cfg = _cfg(FAMILIES)
+    envs = [e for f in FAMILIES.values() for e in f[0]]
+    out = np.shards(envs, True, config=cfg)
+    for fam in ("hy_", "stm_", "rp_"):
+        assert len([s for s in out if fam in s["envs"]]) == 1, fam
+
+
+def test_every_shard_is_within_the_budget_and_loses_no_env():
+    cfg = _cfg(FAMILIES)
+    envs = [e for f in FAMILIES.values() for e in f[0]]
+    out = np.shards(envs, False, config=cfg)
+    assert sorted(" ".join(s["envs"] for s in out).split()) == sorted(envs)
+    for s in out:
+        assert _estimate(cfg, s["envs"].split()) <= np.SHARD_BUDGET_MIN, s
+        assert len(s["envs"].split()) <= np.SHARD_MAX
+    assert [s["id"] for s in out] == list(range(len(out)))
+
+
+def test_a_family_too_large_for_one_shard_is_split_into_as_few_as_fit():
+    cfg = _cfg({"nrf": (["nrf_%02d" % i for i in range(23)], False)})
+    out = np.shards(["nrf_%02d" % i for i in range(23)], False, config=cfg)
+    per = (np.SHARD_BUDGET_MIN - np.SETUP_MIN) // np.ENV_MIN
+    assert len(out) == -(-23 // per)
+
+
+def test_a_hybrid_family_pays_the_library_rebuild_in_the_estimate():
+    cfg = _cfg(FAMILIES)
+    assert np.setup_min(np.family(cfg, "hy_00")) == np.HYBRID_SETUP_MIN
+    assert np.setup_min(np.family(cfg, "nrf_00")) == np.SETUP_MIN
+
+
 def test_the_cli_prints_the_shards(tmp_path, capsys):
     cfg = [["env:" + e, []] for e in ENVS] + [["env:native", []], ["env:idf5_x", []], ["platformio", []]]
     f = tmp_path / "c.json"
