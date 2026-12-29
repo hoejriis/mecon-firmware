@@ -2,7 +2,7 @@
 
 Every management action a device offers, on which board, role and transport, under which authority, and with which result. This page extends the [device interface](DEVICE_INTERFACE.md) rather than adding a second command model: an operation is a device-interface `op`, its authority is the CLI privilege table ([Command-line engine](../CLI.md)) plus Deployment authority, and its settings are the CLI's settings.
 
-> This page specifies every operation. Which of them a device offers depends on its build, board and role: `hello` lists the operation's own name (`channel.get`, with no prefix; only streams carry one, `stream.<name>`) for each one it can run, and any other answers `unknown-op`. *(Corrected 2026-11-11: this page said `op.<name>`, but the builds list bare names (checked against v0.3.0 to v0.3.2).)*
+> This page specifies every operation. Which of them a device offers depends on its build, board and role: `hello` lists the operation's own name (`channel.get`, with no prefix; only streams carry one, `stream.<name>`) for each one it can run, and any other answers `unknown-op`.
 
 ## 1. One operation, every transport
 
@@ -22,7 +22,7 @@ Every operation carries one class of the CLI table: `read`, `write`, `secret`, `
 
 ## 3. Jobs: results that outlive a request
 
-**What the reference firmware has today.**
+**What this firmware has today.**
 - The table of 3.2 and 3.3 is built on the Companion, Repeater and Room server. It is kept in `/mecon_jobs`, and saved again at every boot and every 30 running seconds while a job awaits confirmation, so neither the boot count nor the time left starts over.
 - `job.get`, `job.list`, `job.ack`, `job.cancel`, `job.confirm` and `status.get`'s `jobs` member answer it.
 - `config.apply` with `confirm` (3.4) is the operation that creates jobs. `job.cancel` and `job.confirm` need every CLI class the job's lines needed, so a `write` caller cannot confirm or revert a `posture` change such as `connectivity.mode`.
@@ -88,7 +88,7 @@ Rules:
 
 The bound on any pending change is therefore `within_s` plus at most one reboot. A narrow change keeps every other setting and the node identity.
 
-**How the reference firmware does it.**
+**How this firmware does it.**
 - **Which keys.** `config.schema` marks them `"confirm": true`:
   - `radio`, `tx` and `radio.rxgain` on every role;
   - on the Companion, also `connectivity.mode`; on every build with those links, `wifi.enabled`, `mqtt.enabled` and every `wifi.profile.*` and `mqtt.profile.*` key.

@@ -14,7 +14,7 @@ mecon-firmware is an upstream-derived MeshCore firmware project with a public ba
 - Prefer changes in the shared MECON runtime over role-specific duplication.
 - Keep Companion/Repeater and hardware adapters thin.
 - A new behaviour change needs a test that fails on stock MeshCore and passes here, and the mutation check (`sim/mutate.sh`) should show the test can fail. A new mutant goes in its topic's file under `sim/mutants/`, or a new numbered file for a new topic ([mutation check](docs/SIMULATION.md#mutation-check)).
-- Do not introduce MeshContinuum-specific hosts, credentials, database concepts or private deployment names into firmware.
+- Do not introduce mecon-backend-specific hosts, credentials, database concepts or private deployment names into firmware.
 - Treat `docs/contract/` as the public device API.
 
 ## Build and test
@@ -40,7 +40,7 @@ A contract change must:
 2. remain implementable by a third-party backend/Reader;
 3. define compatibility behavior;
 4. update contract tests and documentation;
-5. coordinate with the MeshContinuum reference implementation without making it normative.
+5. coordinate with the mecon-backend reference implementation without making it normative.
 
 Legacy compatibility belongs in migration adapters, not in the target contract.
 

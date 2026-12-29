@@ -1,6 +1,6 @@
 # Integrating a manager
 
-A manager is any application that manages mecon-firmware devices through the public contracts: a Backend, a desktop tool, a script. None is required, and MeshContinuum is one implementation among any others. The normative pages are listed in the [contract index](contract/README.md).
+A manager is any application that manages mecon-firmware devices through the public contracts: a backend, a desktop tool, a script. None is required, and [mecon-backend](https://github.com/hoejriis/mecon-backend) is one implementation among any others (see [how the device interface relates to the backend contracts](#how-the-device-interface-relates-to-the-backend-contracts)). The normative pages are listed in the [contract index](contract/README.md).
 
 ## Start with capabilities
 
@@ -82,6 +82,19 @@ Settings are the device's CLI settings, read and written with `config.schema`, `
 
 Subscribe to streams with `sub.start` and renew them before their lifetime runs out ([telemetry](contract/TELEMETRY.md)). Install firmware with a release manifest signed by a release key and an offer signed by a manager ([signed updates](contract/UPDATES.md)).
 
+## How the device interface relates to the backend contracts
+
+The device interface (version 1.0, [DEVICE_INTERFACE](contract/DEVICE_INTERFACE.md)) is this firmware's contract with any manager, and it is versioned here. [mecon-backend](https://github.com/hoejriis/mecon-backend) keeps its own contracts under `contracts/<name>/v1`, which describe the backend's side: what it offers its users and its other components. They do not change what a device accepts. A device is gated by the interface version and the capabilities in `hello`, and by the Deployment's authority.
+
+Which backend component consumes the interface:
+
+- The **core** is the component that manages devices. It issues the interface's operations to a device, through the backend's device-management and device-dispatch contracts, and ingests what a device reports.
+- The **connector** bridges a locally attached device's USB serial line to the backend, through an MQTT broker or a direct WebSocket hold. In both cases it carries the interface's envelopes unchanged and does not interpret them.
+- The **reader** bridges a device's USB or BLE link to the backend the same way and adds no authority; the device's signatures survive it.
+- **capture** and **processing** take the received-message and observation streams the device publishes ([received messages](#received-messages-packet-observations-and-coverage)).
+
+This firmware and the native app are external components of the backend: the firmware is not part of its repository, and the backend must not require anything of a device beyond the interface.
+
 ## Compatibility
 
-Gate on the interface version and the capabilities in `hello`, never on firmware version numbers. The `upstream` field identifies the MeshCore base. An unknown capability never implies authority. Extension rules belong to each object: in a request envelope or a result, unknown fields are ignored and an unknown operation is refused. Signed objects are verified over their exact bytes, so an added field is either signed or rejected, and a version 1 release manifest refuses any key it does not list. Follow the page that owns the object ([contract principles](contract/README.md#principles)). A Backend moving from the private reference firmware has a [migration guide](migration/BACKEND_MIGRATION.md).
+Gate on the interface version and the capabilities in `hello`, never on firmware version numbers. The `upstream` field identifies the MeshCore base. An unknown capability never implies authority. Extension rules belong to each object: in a request envelope or a result, unknown fields are ignored and an unknown operation is refused. Signed objects are verified over their exact bytes, so an added field is either signed or rejected, and a version 1 release manifest refuses any key it does not list. Follow the page that owns the object ([contract principles](contract/README.md#principles)). 

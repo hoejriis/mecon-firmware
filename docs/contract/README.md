@@ -21,6 +21,8 @@ The [schemas](schema) and [fixtures](fixtures) belong to the device interface. `
 
 What a given device supports is never inferred from these pages: `hello` lists every operation and stream its build, board and role can run. What each release contains is in its release notes.
 
+The device interface relates to the backend's own contracts, and to the backend components that consume it, as described in [integrating a manager](../INTEGRATION.md#how-the-device-interface-relates-to-the-backend-contracts).
+
 ## Principles
 
 1. MeshCore native behaviour (1.19.0) is reused where suitable. The contract marks the boundary rather than inventing duplicates.

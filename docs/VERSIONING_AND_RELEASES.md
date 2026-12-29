@@ -53,6 +53,6 @@ The node key, the device id and the Deployment record are not touched, because t
 
 A release is published as a pre-release first. It is promoted, or advertises a board and role, only after that board and role pass their hardware checks with realistic stored state ([hardware evidence](HARDWARE_VERIFIED.md)).
 
-## Separate version lines
+## One version line
 
-A private reference firmware for MeshContinuum's hosted beta uses its own 0.9x numbers. They do not order against this repository's: neither is an upgrade or a downgrade of the other, and tooling must not compare them. A device compares versions only within the line it runs.
+The versions in this repository order only against each other. A device compares versions only within the line it runs, and tooling must not compare them with the numbers of any other firmware.

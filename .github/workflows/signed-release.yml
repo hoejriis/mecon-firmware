@@ -1,8 +1,11 @@
-# A signed release (docs/contract/UPDATES.md section 3.1, docs/RELEASE_KEYS.md). A version tag builds every variant on GitHub's
-# runners, signs on the F1 runner that holds release key 1, and leaves a draft pre-release with the update set attached. Each
-# ESP32 (app) variant gets two manifests: the plain one every running image stages, and one naming its deflate transfer for
-# LoRa (docs/contract/LORA_UPDATES.md section 6), published with the transfer. A variant above the nRF52 apply loader gets
-# its USB package of the loader and main joined, and two more: main alone as a kind app stage image, plain and deflate.
+# A signed release (docs/contract/UPDATES.md section 3.1, docs/RELEASE_KEYS.md). On the forge, a version tag builds every variant
+# and `stage-for-hand-signing` leaves a draft pre-release with the unsigned images; a person then signs the set on the signing
+# host with tools/sign_release_by_hand.sh and publishes it. Assets exist only on forge releases.
+# The `sign` and `publish` jobs run only when github.server_url is github.com (a GitHub-hosted repository): there the build runs on
+# hosted runners, `sign` runs on the runner that holds release key 1, and the draft carries the signed update set. Each ESP32 (app)
+# variant gets two manifests: the plain one every running image stages, and one naming its deflate transfer for LoRa
+# (docs/contract/LORA_UPDATES.md section 6), published with the transfer. A variant above the nRF52 apply loader gets its USB
+# package of the loader and main joined, and two more: main alone as a kind app stage image, plain and deflate.
 name: Signed release
 
 on:

@@ -17,7 +17,7 @@ A device that belongs to no Deployment follows the Normal and Hardened postures 
 - No management transport grants an unrestricted shell, arbitrary execution surface or raw secret-store access merely because it is authenticated.
 - Security posture controls local exposure; it does not redefine who has Deployment authority.
 
-The Deployment authority layer is the public [Management authority contract](contract/AUTHORITY.md) in this repository. Firmware and managers implement that contract rather than inventing transport-specific trust rules. *(Corrected 2026-10-25: this paragraph earlier named a Backend-side contract maintained by MeshContinuum. By design decision the generic contract is public here, and conformance with any Backend's own contract is checked in the conformance work.)*
+The Deployment authority layer is the public [Management authority contract](contract/AUTHORITY.md) in this repository. Firmware and managers implement that contract rather than inventing transport-specific trust rules.
 
 ## Normal and Hardened posture
 

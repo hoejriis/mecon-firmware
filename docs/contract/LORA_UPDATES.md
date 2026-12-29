@@ -1,6 +1,6 @@
 # Signed firmware updates over LoRa
 
-> **Status: version 0 (2026-11-23), in the ESP32 builds since v0.3.21 and in the simulator; not run on real radios, so nothing here is bench-verified.** Built: the bulk frame and answer codec (`LoraBulk`), the target's transfer state (`LoraTransfer`), the target side of the transfer (`update.manifest.part`, an `update.offer` with `source.lora`, the `paused` state and its resume, the writing of the slot with durable `next`, and the verify, activate and confirm a push has), the target's radio side (a point-to-point bulk frame goes to the transfer, a bulk frame on the management channel is dropped and counted, block answers go back to the peer the frames came from through the duty window), and the gateway's `rf.bulk` and `rf.status` with the 80% bulk ceiling, the carrying of `update.manifest`, `update.manifest.part`, `update.offer` and `update.status` over the radio, point to point only, in builds with the path, and the reference manager with its fixtures and simulator tests (section 11); the manager's control requests use the radio (`LoraControl`) by default, with `--target-port` as an option. Since v0.4.0: a deflate transfer (sections 6 and 7), which a manifest names with `image.encoding` and `image.transfer_size`, inflated by the target as it writes, in the firmware, the reference manager, the fixtures and the simulator; the release workflow publishes a deflate manifest and transfer for each ESP32 variant (section 6, "In a release"). Not built: the fast preset (an offer naming a preset is `unsupported`), and nRF52. It extends the [signed update](UPDATES.md)
+> **Status: version 0, in the ESP32 builds since v0.3.21 and in the simulator; not run on real radios, so nothing here is bench-verified.** Built: the bulk frame and answer codec (`LoraBulk`), the target's transfer state (`LoraTransfer`), the target side of the transfer (`update.manifest.part`, an `update.offer` with `source.lora`, the `paused` state and its resume, the writing of the slot with durable `next`, and the verify, activate and confirm a push has), the target's radio side (a point-to-point bulk frame goes to the transfer, a bulk frame on the management channel is dropped and counted, block answers go back to the peer the frames came from through the duty window), and the gateway's `rf.bulk` and `rf.status` with the 80% bulk ceiling, the carrying of `update.manifest`, `update.manifest.part`, `update.offer` and `update.status` over the radio, point to point only, in builds with the path, and the reference manager with its fixtures and simulator tests (section 11); the manager's control requests use the radio (`LoraControl`) by default, with `--target-port` as an option. Since v0.4.0: a deflate transfer (sections 6 and 7), which a manifest names with `image.encoding` and `image.transfer_size`, inflated by the target as it writes, in the firmware, the reference manager, the fixtures and the simulator; the release workflow publishes a deflate manifest and transfer for each ESP32 variant (section 6, "In a release"). Not built: the fast preset (an offer naming a preset is `unsupported`), and nRF52. It extends the [signed update](UPDATES.md)
 > lifecycle to a LoRa delivery path and [management over LoRa](LORA_MANAGEMENT.md) to carry image bytes. It is written to
 > be agreed between this firmware and a public manager (the reference Backend), before either implements it. Section 12
 > lists what is still open. Over LoRa the target carries `update.manifest`, `update.manifest.part`, `update.offer` and `update.status`, point to point only and in builds that have the path (section 8).
@@ -13,7 +13,7 @@
 - **Does not add:** a new authority, a new signing key, any automatic rollout, any relaying of images by repeaters to
   each other, or any change to who may offer an update (UPDATES section 5: a member's signature). A device never starts
   an update by itself.
-- **Decided by the project owner (2026-11-23):** the path is enabled on every board that can hold an image, like other
+- **Decided by the project owner:** the path is enabled on every board that can hold an image, like other
   capabilities, and claimed as hardware-verified only where the bench has shown it (section 8). A transfer may use one
   fixed fast preset, named in the signed offer, with an automatic revert (section 9).
 
@@ -192,7 +192,7 @@ The image travels as raw bytes, never as base64 or JSON, because on LoRa every b
   for 30 minutes). `job.get` on an open or paused LoRa transfer reports `next`, `frames_total`, `window_end` and, when
   paused, `reason`.
 - **What a pause keeps.** On ESP32 the slot as written so far and `next`, in the job's entry, so a pause survives a
-  reboot of the target. This is a change from the private 0.9x line, which kept a partial download in RAM only. The job's entry
+  reboot of the target. The job's entry
   also keeps the token and the manifest's hash (in the private bytes of the job table's entry, never in a read). A transfer that
   is open when the target reboots comes back `paused`, reason `manager`, with the `next` last kept, which is saved every 64
   frames and at a pause; frames after it are sent again, and writing them again rewrites the same bytes. The slot is reopened
@@ -268,9 +268,8 @@ resume after a reboot are as on any board (section 7). The reference manager ret
 - **What it costs.** A full bulk frame is a packet of about 152 bytes. At EU Narrow (869.618 MHz, SF8, 62.5 kHz,
   CR 4/8, 32-symbol preamble) that is about 1.46 s of airtime (computed, not measured). A deflated ESP32 release image is
   about 9,200 frames (section 6): about 3.7 hours of airtime, so about 37 hours of wall time at a 10% duty limit, over several
-  nights. The private 0.9x line measured about 40 hours on its normal preset. To be measured on the bench (section 10).
-- **The fast preset (project owner's decision, 2026-11-23).** The private 0.9x line moved its image in 6.6 hours on a
-  temporary fast preset. Here one preset, named `fast`, is fixed in the firmware: it is never a setting and cannot be
+  nights. To be measured on the bench (section 10).
+- **The fast preset (project owner's decision).** One preset, named `fast`, is fixed in the firmware: it is never a setting and cannot be
   changed over the air. `source.lora.preset: "fast"` in the signed offer moves the target and the gateway to it for the
   transfer only. Both return to their own setting after 5 minutes without a bulk frame, at the window's end, and at any
   reboot, so a target never stays on a preset it cannot hear its manager on. Any other name is `invalid`, `bad-args`.
@@ -342,11 +341,11 @@ A Backend implements the manager side of sections 3 to 7 against the same fixtur
 
 ## 12. Open for review
 
-**Decided by the project owner (2026-11-23):**
+**Decided by the project owner:**
 1. Enabled on every board that can hold an image, hardware-verified only where the bench has shown it (section 8).
 2. One fixed fast preset, named in the signed offer, with an automatic revert (section 9).
 
-**Settled with the reference Backend's coder (review of 2026-11-23):**
+**Settled with the reference Backend's coder:**
 3. The offer's fields as section 4 gives them, `size`, `transfer_size` and `frames_total` explicit; `base` in the block
    answer; `paused` a non-final state, its progress in `job.get`.
 4. `window_end` required, and bounded by the target's monotonic clock (section 4).
@@ -354,7 +353,7 @@ A Backend implements the manager side of sections 3 to 7 against the same fixtur
    Pacing figures on `rf.bulk` and `rf.status` (section 6).
 
 **Engineering, to settle before building:**
-6. ~~`frame_bytes` and the bulk header; whether a block answer fits one reply frame.~~ Settled 2026-11-24 (section 6):
+6. ~~`frame_bytes` and the bulk header; whether a block answer fits one reply frame.~~ Settled (section 6):
    115 bytes of image per frame in the request datagram's 132; a 22-byte binary block answer in one reply frame.
 7. ~~Durable progress on ESP32 (the slot plus `next`) against its flash wear~~ Settled: `next` is kept every 64 frames and at a pause, and a resume rewrites identical bytes. The nRF52 apply step is designed below ("The nRF52 apply loader").
 8. Page-level deltas against the full deflated image: benchmark on real release pairs before choosing. Deltas tie a
@@ -379,7 +378,7 @@ A Backend implements the manager side of sections 3 to 7 against the same fixtur
 > the stage image (UPDATES section 3.1). On a Wio test board, bench builds applied, confirmed and reverted an image (below,
 > "On a board"); a power cut during an apply has not been run on one.**
 
-**Decided by the maintainer (2026-12-03):**
+**Decided by the maintainer:**
 - **The SenseCAP T1000-E** has no LoRa updates, in any role: it has no external flash, and too little internal room for a
   second image.
 - **The Wio Tracker L1 Companion** has no LoRa updates: its QSPI flash holds the Companion's data.

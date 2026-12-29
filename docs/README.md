@@ -39,10 +39,11 @@ mecon-firmware is MeshCore 1.19.0 with secure management, diagnostics and signed
 - [Runtime platform](PLATFORM.md): framework, ESP-IDF and BLE stack per target
 - [Upstream delta register](UPSTREAM_DELTA.md) and [upstream and porting](UPSTREAM_AND_PORTING.md)
 - [Versioning and releases](VERSIONING_AND_RELEASES.md)
+- [CI and release](CI_AND_RELEASE.md): the workflows, the `ci/` scripts, and how a release is built and signed
 
-## Historical notes
+## Design notes
 
-The migration notes for a Backend moving from an older, private protocol ([backend migration](migration/BACKEND_MIGRATION.md), [contract adjustments](migration/CONTRACT_MIGRATION_NOTES.md), [legacy contract audit](migration/LEGACY_CONTRACT_AUDIT.md)) were written in October 2026 against MeshCore 1.18.0. They are kept as dated history, not as current instructions. [Design notes](design/oled-ascii.md) describe a design that is not the shipped behaviour.
+[Design notes](design/oled-ascii.md) describe a design that is not the shipped behaviour.
 
 ## Upstream MeshCore documents
 

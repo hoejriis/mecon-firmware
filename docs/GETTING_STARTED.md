@@ -2,7 +2,7 @@
 
 From choosing a board to one useful result. This page is for operators. Contributor checks, such as the simulator and unit tests, are in [contributing](../CONTRIBUTING.md#build-and-test), and you do not need them to use the firmware.
 
-> **Availability.** Releases are signed, with images attached (v0.4.10 was the first not marked pre-release) ([releases page](https://git.deimos.dk/hoejriis/mecon-firmware/releases); [availability](AVAILABILITY.md) gives the as-of date). Section 3 installs from a release's own files, section 4 builds from source. Both are described only as far as they have been run: each step says where it has not. Some features on these pages have run on few boards: see [availability](AVAILABILITY.md).
+> **Availability.** Releases are signed, with images attached ([releases page](https://git.deimos.dk/hoejriis/mecon-firmware/releases); [availability](AVAILABILITY.md) says what has run where). Section 3 installs from a release's own files, section 4 builds from source. Both are described only as far as they have been run: each step says where it has not. Some features on these pages have run on few boards: see [availability](AVAILABILITY.md).
 
 ## 1. Choose a board and role
 
@@ -26,7 +26,7 @@ Some things hold on every board:
 - **The private key.** `get prv.key` works on the USB console in Normal, before enrolment. On a Companion, use the app's export: its command line has no such command. Keep the key safe: it is the device's identity. Hardened refuses the export.
 - **A change of role is not a clean swap.** A Companion and a Repeater share a settings file, so going from one to the other and back can change the radio and other settings. Compare with `get` afterwards.
 - **A stock contact file** migrates at the first boot ([contacts](CONTACTS.md)), except on the T1000-E Companion, which keeps the stock table.
-- **A board from the private reference firmware** reads that firmware's Deployment record as corrupt, and refuses changes until it is cleared ([steps](migration/BACKEND_MIGRATION.md#moving-a-board-from-the-legacy-090x-line)).
+- **A board that ran an earlier, unrelated firmware** may read that firmware's Deployment record as corrupt, and refuse changes until it is cleared ([recovery boundary](contract/SECURITY_AND_AUTHORITY.md#restricted-posture-recovery-boundary)).
 
 These are results from particular runs, not a guarantee for your device. If you cannot lose it, back it up first and compare afterwards. A factory reset erases everything, the node key included.
 
@@ -135,7 +135,7 @@ python3 tools/bench/serial_cli.py --port <port> iface '{"v":1,"id":"r-1","op":"s
 
 Add `--dtr` on the nRF52 boards. To reach the device over the network, [connect it to Wi-Fi and MQTT](CONNECTING.md) (Companion, Repeater and Room server on the Heltec boards). To see what else it reports, read [monitor a device](MONITORING.md).
 
-**With a manager.** Managed workflows need an application that implements the [public contracts](contract/README.md). [MeshContinuum](https://github.com/hoejriis/MeshContinuum) is one, and its Reader needs its Backend, which is not published ([availability](AVAILABILITY.md#what-only-a-manager-brings)). Enrol the device once, over the USB cable, as that manager describes, then check one result from the manager:
+**With a manager.** Managed workflows need an application that implements the [public contracts](contract/README.md). The backend is [mecon-backend](https://github.com/hoejriis/mecon-backend), whose Reader is the browser and USB/BLE bridge to it ([availability](AVAILABILITY.md#what-only-a-manager-brings)). Enrol the device once, over the USB cable, as that manager describes, then check one result from the manager:
 
 1. `hello` reports the `device_id` and node key you recorded.
 2. A read such as `status.get`, or a stream such as `health`, arrives with the device's signature.
