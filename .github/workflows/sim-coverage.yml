@@ -9,8 +9,9 @@ name: Sim coverage
 
 on:
   schedule:
-    # 02:20 UTC: inside the nightly window, in a slot no other nightly starts in
-    - cron: '20 2 * * *'
+    # 22:20 UTC: an hour before the All boards nightly (23:30), so the build and three rounds of shards finish inside the
+    # night lane
+    - cron: '20 22 * * *'
   workflow_dispatch:
 
 concurrency:
