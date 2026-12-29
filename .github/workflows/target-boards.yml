@@ -38,6 +38,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
+          ref: ${{ github.event.review && github.event.pull_request.head.sha || '' }}
           fetch-depth: 0   # the pull request's changes against its base
       - id: plan
         env:
@@ -51,7 +52,7 @@ jobs:
           # Called by CI: decide here whether there is work (the caller's needs outputs never reach us; Issue #86)
           case "$EVENT" in pull_request|push)
             python3 ci/called_plan.py "$EVENT" "${{ github.server_url }}" "${{ github.repository }}" \
-              "${{ github.sha }}" "$BASE_SHA" > called.txt
+              "${HEAD_SHA:-${{ github.sha }}}" "$BASE_SHA" > called.txt
             if grep -qx skip=true called.txt; then SKIP=true; fi ;;
           esac
           if [ "$SKIP" = true ]; then echo 'envs=[]' >> "$GITHUB_OUTPUT"; echo 'groups=[]' >> "$GITHUB_OUTPUT"; echo 'full=false' >> "$GITHUB_OUTPUT"; echo 'no work for this run (ci/called_plan.py)'; exit 0; fi
@@ -87,7 +88,7 @@ jobs:
     # The repository variable SELF_HOSTED_OVERFLOW set to off keeps every env on GitHub's runners.
     # on the forge every build runs in the CI image (the self-hosted labels there map to a bare image with no tools);
     # on github.com the nRF52 builds may overflow to the self-hosted runners as before
-    runs-on: ${{ github.server_url != 'https://github.com' && 'mecon-fw-ci' || (matrix.group.name == 'nrf52' && vars.SELF_HOSTED_OVERFLOW != 'off' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted", "mecon-public", "X64"]') || 'ubuntu-latest') }}
+    runs-on: ${{ github.server_url != 'https://github.com' && (matrix.group.name == 'none' && 'short' || 'mecon-fw-ci') || (matrix.group.name == 'nrf52' && vars.SELF_HOSTED_OVERFLOW != 'off' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted", "mecon-public", "X64"]') || 'ubuntu-latest') }}
     strategy:
       fail-fast: false
       matrix:
@@ -97,6 +98,8 @@ jobs:
       ENVS: ${{ join(matrix.group.envs, ' ') }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.review && github.event.pull_request.head.sha || '' }}
       - uses: actions/setup-python@v6
         if: github.server_url == 'https://github.com'
         with:
@@ -235,8 +238,10 @@ jobs:
           image = next((p for p in ('.pio/build/%s/firmware.bin' % env, '.pio/build/%s/firmware.hex' % env)
                         if os.path.exists(p)), None)
           sha = hashlib.sha256(open(image, 'rb').read()).hexdigest() if image else None
+          # The PlatformIO platform from the build banner ("PLATFORM: Nordic nRF52 (x) > board"); the size step's nRF52 floor reads it
+          pm = re.search(r'PLATFORM:\s*([^(>\n]+?)\s*(?:\(|>|$)', log, re.M)
           json.dump({'env': env, 'ram': used('RAM'), 'flash': used('Flash'), 'image': image and os.path.basename(image),
-                     'sha256': sha}, open(sys.argv[2], 'w'))
+                     'sha256': sha, 'platform': pm.group(1) if pm else None}, open(sys.argv[2], 'w'))
           PY
             cat "out/memory/$env/memory.json"; echo
           done
@@ -292,40 +297,10 @@ jobs:
           PY
       - uses: actions/checkout@v4
         with:
+          ref: ${{ github.event.review && github.event.pull_request.head.sha || '' }}
           path: src
           sparse-checkout: ci
       - name: Size budget
         run: |
           set -o pipefail   # an over-budget exit must fail the step, not be hidden by tee
-          python3 - <<'PY' | tee -a "$GITHUB_STEP_SUMMARY"
-          import glob, json, sys
-          budget = {}
-          for line in open('src/ci/size-budget.txt'):
-              f = line.split('#', 1)[0].split()
-              if f: budget[f[0]] = (int(f[1]), int(f[2]))
-          now = {}
-          for p in glob.glob('now/**/memory.json', recursive=True):
-              d = json.load(open(p)); now[d['env']] = d
-          bad = []
-          for env in sorted(now):
-              d = now[env]
-              if env not in budget:
-                  bad.append(f'{env}: no budget in ci/size-budget.txt'); continue
-              for i, k in enumerate(('flash', 'ram')):
-                  if not d.get(k):
-                      bad.append(f'{env}: {k} not reported by the build'); continue
-                  if d[k][0] > budget[env][i]:
-                      bad.append(f'{env}: {k} {d[k][0]:,} B is over its budget of {budget[env][i]:,} B '
-                                 f'(+{d[k][0] - budget[env][i]:,} B)')
-          # a pull request builds a subset (the plan job); every budgeted env must be built only on a full run
-          if '${{ needs.plan.outputs.full }}' == 'true':
-              for env in sorted(set(budget) - set(now)):
-                  bad.append(f'{env}: in ci/size-budget.txt but not built by this workflow')
-          print()
-          if bad:
-              print('**Size budget: over** (raise the budget in this PR if the growth is intended)')
-              for b in bad: print('- ' + b)
-              for b in bad: print('::error::' + b, file=sys.stderr)
-              sys.exit(1)
-          print(f'Size budget: all {len(now)} targets within ci/size-budget.txt.')
-          PY
+          python3 src/ci/size_check.py src/ci/size-budget.txt now '${{ needs.plan.outputs.full }}' | tee -a "$GITHUB_STEP_SUMMARY"

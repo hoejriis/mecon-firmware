@@ -16,13 +16,21 @@ Release assets (images, manifests, `update-set.json`) exist only on the forge's 
 
 | Job | What it does |
 |---|---|
-| `changes` | Decides from the changed paths which workflows have work (`ci/ci_paths.py`), whether a push to `main` inherits its pull request's full run (`ci/main_inherit.py`), and checks the documentation links (`ci/doc_links.py`). |
+| `changes` | Decides whether the heavy jobs may run (`ci/heavy_gate.py`, see below). Decides from the changed paths which workflows have work (`ci/ci_paths.py`), whether a push to `main` inherits its pull request's full run (`ci/main_inherit.py`), and checks the documentation links (`ci/doc_links.py`). |
 | `unit` | `run-unit-tests.yml`: the native unit tests, the generated-file checks and the release-key tool tests. |
 | `floor` | `floor-layout.yml`: every nRF52 build with a security floor page ends its image below it (`ci/floor_layout.py`). |
 | `sim` | `sim-tests.yml`: the simulated-board suite (`docs/SIMULATION.md`), planned by `ci/sim_plan.py` from the source areas in `ci/sim_areas.py`. |
 | `boards` | `target-boards.yml`: compiles the boards the project intends to verify on hardware, planned by `ci/board_plan.py`. |
 | `mutation` | `mutation.yml`: breaks one piece of code at a time (`sim/mutate.sh`) and requires the tests that guard it to fail. A pull request runs the mutants its change touches; the full set runs weekly on `main`. |
 | `gate` | The one verdict. |
+
+### Heavy jobs run on an approved head
+
+- On a pull request, `sim`, `boards` and `mutation` run only once a review approves the current head. Until then `gate` is red and says "heavy jobs wait for an approval of this head", which is expected. The documentation links, `unit` and `floor` run on every push.
+- So push freely and ask for review; the heavy jobs follow the approval. The approval starts a run by itself. A push makes the approval stale, and the new head needs its own.
+- An approval counts when it names the head commit, is official (from somebody who may approve a merge), is not dismissed, and is that reviewer's newest approval or change request on that commit.
+- To run them on a head without an approval, set the `full-ci` label on a ready pull request. It runs the full sets, and it takes effect on the next run: a push, or a re-run from the run's page.
+- A second approval of a head whose gate is green starts nothing. When the reviews cannot be read, the heavy jobs run. Pushes to `main` and runs by hand do not look at reviews.
 
 A documentation-only change starts no build or test job, only `changes` and `gate`.
 
