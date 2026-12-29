@@ -259,6 +259,8 @@ sh sim/build.sh                                      # back to the normal build
 - With `SIM_COVERAGE_DIR` set, the harness gives every node `GCOV_PREFIX=<dir>/<test file>`, taken from the test pytest is running, so each test file's counts stay apart, also across parallel shards.
 - `ci/sim_coverage_map.py` pairs each count file with its notes file from the build and reads them with `gcov --json-format`. A source, header included, counts for a test file when at least one of its lines ran. Files outside the repository (the toolchain, the PlatformIO libraries) are left out. The output lists every test file that started a node, those whose nodes ran nothing, and `{source: [test files]}`.
 - A node killed with SIGKILL writes no counts, so a test that only cuts power that way under-reports. The map is therefore used alongside the hand-written areas (`ci/sim_areas.py`), never instead of them.
+- A node started by a fixture shared across test files counts for the test file that first started it.
+- Every night `sim-coverage.yml` builds with the counts, runs the whole suite in six shards and commits the map as the only file of the branch `ci/sim-coverage-map`, replaced each night (the forge keeps no artefacts a later run could fetch). `ci/sim_coverage_fetch.py` reads it back for a pull request's plan. No branch, no file, an error or a map more than seven days old means no map, and the plan then runs as it did without one. The map stops with an error rather than writing a map where no count file found its notes file, which is what a build at another path would give.
 
 ## Unit tests (`pio test -e native`)
 

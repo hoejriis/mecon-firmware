@@ -1,0 +1,111 @@
+name: Sim coverage
+
+# Every night, the measured coverage map (docs/SIMULATION.md, "Coverage map"; Issue #191): the simulated boards built with
+# gcov counts (sim/build.sh SIM_COVERAGE=1), the whole suite run in six shards with one count directory per test file,
+# and ci/sim_coverage_map.py turning the counts into {source: [test files]}. The map is committed as the only file on the
+# branch ci/sim-coverage-map, replaced each night (this forge keeps no artefacts a later run could fetch), and a pull
+# request's simulator plan reads it back (ci/sim_coverage_fetch.py). A map older than seven days is not used.
+# A test that fails here does not stop the map; the shard's log names it. The run fails when the map could not be made.
+
+on:
+  schedule:
+    # 02:20 UTC: inside the nightly window, in a slot no other nightly starts in
+    - cron: '20 2 * * *'
+  workflow_dispatch:
+
+concurrency:
+  group: sim-coverage
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  PIO_JOBS: '2'
+
+jobs:
+  build:
+    runs-on: mecon-fw-ci
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - name: Every sim_* environment, with gcov counts
+        env:
+          PLATFORMIO_BUILD_FLAGS: -D SIM_COVERAGE -fprofile-arcs -ftest-coverage -lgcov
+        run: |
+          envs=$(pio project config --json-output | python3 -c "import json,sys; print(' '.join('-e '+s[0][4:] for s in json.load(sys.stdin) if s[0].startswith('env:sim_')))")
+          echo "$envs"
+          pio run ${PIO_JOBS:+-j $PIO_JOBS} $envs
+          # the programs, and the notes files the map pairs with each test's counts, at the path they were built at
+          { ls .pio/build/sim_*/program; find .pio/build -path '.pio/build/sim_*' -name '*.gcno'; } > files.txt
+          tar -cf sim-coverage-build.tar -T files.txt
+          echo "$(grep -c '\.gcno$' files.txt) notes files, built at $(pwd)"
+          pwd > built-at.txt
+      - uses: forgejo/upload-artifact@v4
+        with:
+          name: sim-coverage-build
+          path: |
+            sim-coverage-build.tar
+            built-at.txt
+          retention-days: 2
+
+  sim:
+    needs: build
+    runs-on: mecon-fw-ci
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        shard: [0, 1, 2, 3, 4, 5]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: forgejo/download-artifact@v4
+        with:
+          name: sim-coverage-build
+      - run: tar -xf sim-coverage-build.tar && ls .pio/build/*/program | wc -l
+      - name: Shard ${{ matrix.shard }} of the suite, counting per test file
+        run: |
+          echo "host at start: $(nproc) CPUs, load $(cut -d' ' -f1-3 /proc/loadavg 2>/dev/null || echo unknown)"
+          SIM_COVERAGE_DIR=cov python3 -m pytest sim/tests --shard ${{ matrix.shard }}/6 -q -p no:cacheprovider \
+            || echo "::warning::tests failed in shard ${{ matrix.shard }} (exit $?): the map still counts what ran"
+          echo "$(ls cov 2>/dev/null | wc -l) test files with counts"
+          tar -cf cov-${{ matrix.shard }}.tar cov
+      - uses: forgejo/upload-artifact@v4
+        with:
+          name: cov-${{ matrix.shard }}
+          path: cov-${{ matrix.shard }}.tar
+          retention-days: 2
+
+  map:
+    needs: sim
+    runs-on: mecon-fw-ci
+    timeout-minutes: 30
+    permissions:
+      contents: write   # the map's own branch
+    steps:
+      - uses: actions/checkout@v4
+      - uses: forgejo/download-artifact@v4
+        with:
+          name: sim-coverage-build
+      - uses: forgejo/download-artifact@v4
+        with:
+          pattern: cov-*
+          merge-multiple: true
+      - name: The map
+        run: |
+          [ "$(cat built-at.txt)" = "$(pwd)" ] || { echo "::error::built at $(cat built-at.txt), mapped at $(pwd): the counts name the build's path"; exit 1; }
+          tar -xf sim-coverage-build.tar
+          for t in cov-*.tar; do tar -xf "$t"; done
+          python3 ci/sim_coverage_map.py cov --sha "$GITHUB_SHA" --made-at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > sim-coverage-map.json
+          python3 -c "import json; d=json.load(open('sim-coverage-map.json')); print('%d sources, %d test files, %d without data' % (len(d['map']), len(d['tests']), len(d['without_data'])))" \
+            | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Commit it as the only file of its branch
+        run: |
+          git config user.name "sim-coverage nightly"
+          git config user.email "sim-coverage@noreply.invalid"
+          blob=$(git hash-object -w sim-coverage-map.json)
+          tree=$(printf '100644 blob %s\tsim-coverage-map.json\n' "$blob" | git mktree)
+          commit=$(git commit-tree "$tree" -m "Sim coverage map of $GITHUB_SHA")
+          git push --force origin "$commit:refs/heads/ci/sim-coverage-map"
+          echo "ci/sim-coverage-map is $commit"

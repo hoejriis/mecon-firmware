@@ -78,12 +78,26 @@ def test_collect_reads_one_directory_per_test_file_and_pairs_each_count_with_its
     assert len(seen) == 2
 
 
-def test_counts_without_their_notes_are_skipped(tmp_path):
-    cov = tmp_path / "cov" / "test_a.py" / "nowhere"
-    cov.mkdir(parents=True)
-    (cov / "Gone.cpp.gcda").write_bytes(b"counts")
-    assert M.collect(str(tmp_path / "cov"), gcov=lambda files: [doc(("src/X.cpp", [1]), cwd=M.ROOT)] if files else []) == \
-        {"sim/tests/test_a.py": set()}
+def test_counts_without_their_notes_are_skipped_but_none_paired_at_all_stops(tmp_path):
+    build = tmp_path / "repo" / "src"
+    build.mkdir(parents=True)
+    (build / "Here.cpp.gcno").write_bytes(b"notes")
+    mirror = tmp_path / "cov" / "test_a.py" / str(build).lstrip("/")
+    mirror.mkdir(parents=True)
+    (mirror / "Here.cpp.gcda").write_bytes(b"counts")
+    (mirror / "Gone.cpp.gcda").write_bytes(b"counts")
+    seen = []
+    M.collect(str(tmp_path / "cov"), gcov=lambda files: seen.extend(files) or [])
+    assert [os.path.basename(f) for f in seen] == ["Here.cpp.gcda"]   # the one without notes is skipped
+    lost = tmp_path / "cov2" / "test_b.py" / "elsewhere"
+    lost.mkdir(parents=True)
+    (lost / "Gone.cpp.gcda").write_bytes(b"counts")
+    try:
+        M.collect(str(tmp_path / "cov2"), gcov=lambda files: [])
+    except RuntimeError as e:
+        assert "no notes file" in str(e)
+    else:
+        raise AssertionError("a test whose counts all lack notes must stop the map, not read as running nothing")
 
 
 def test_a_node_writes_its_counts_under_its_test_files_directory(tmp_path):

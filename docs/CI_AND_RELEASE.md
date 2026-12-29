@@ -31,6 +31,7 @@ A documentation-only change starts no build or test job, only `changes` and `gat
 | Workflow | Trigger | What it does |
 |---|---|---|
 | `all-boards.yml` | Nightly, by hand | Compiles every PlatformIO environment in the repository, in shards, against `ci/known-upstream-failures.txt`. `ci/nightly_plan.py` packs the shards by family (platform and IDF library set) and estimated minutes, so a toolchain or library rebuild is paid in as few shards as fit and each shard stays under about 35 minutes. `ci/drift_envs.py` picks the environments for a rebuild of an unchanged commit, and `ci/core_dir.py` gives each shard its PlatformIO core directory. Compiling is not a hardware-support claim. |
+| `sim-coverage.yml` | Nightly, by hand | Builds the simulated boards with gcov counts, runs the whole suite in six shards and commits the measured coverage map to the branch `ci/sim-coverage-map` ([coverage map](SIMULATION.md#coverage-map)). A failing test does not stop the map. |
 | `pr-build-check.yml` | Push to `main` | The upstream pull-request build check. |
 | `forge-watch.yml` | Every two hours | Runs `ci/forge_alarm.py watch`: raises one tracking Issue for a release left as a draft too long (`tools/draft_releases.py` decides which) or a nightly that did not start. |
 | `all-green.yml` | After the workflows above finish | Writes the `all-green` check run on a pull request's head commit (`ci/all_green_gate.py`). |
