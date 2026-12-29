@@ -349,6 +349,13 @@ class Node:
                 self.proc.wait()
         return self.proc.returncode if self.proc else None
 
+    def cpu_s(self):
+        """Processor seconds this node's process has used. A busy host makes a node late, not busier: use it, not elapsed
+        time, to bound how much work something is."""
+        with open("/proc/%d/stat" % self.proc.pid) as f:
+            fields = f.read().rpartition(")")[2].split()   # the name before ")" may hold spaces
+        return (int(fields[11]) + int(fields[12])) / os.sysconf("SC_CLK_TCK")   # utime + stime
+
     def wait_exit(self, timeout=10):
         return self.proc.wait(timeout)
 
