@@ -19,7 +19,7 @@
     "nonce": {"type": "string", "description": "The caller's nonce, echoed when the request carried one."},
     "device_id_sig_nonce": {"type": "string", "description": "The device id and the caller's nonce, signed with the node key. Present only with nonce."},
     "channel_nonce": {"type": "string", "description": "This link's channel nonce, for the sensitive and private-stream requests that must carry it (AUTHORITY.md)."},
-    "capabilities": {"type": "array", "items": {"type": "string"}, "contains": {"const": "hello"}},
+    "capabilities": {"type": "array", "items": {"type": "string"}, "description": "One page of the capability list. The first page (a hello without args.cursor) lists hello itself; a later page carries only the rest of the list, so this schema puts no rule on which names a page holds and every page passes it."},
     "next": {"type": "integer", "minimum": 1, "description": "Present only when the capability list continues: send hello again with this as args.cursor. A hello that fits in one page, which is nearly every one, has no next."},
     "update": {
       "description": "Present only while the image of an update job runs unconfirmed: that job, and the version and SHA-256 of the running image (UPDATES.md section 7, step 3), with unconfirmed:true when its job is already over.",

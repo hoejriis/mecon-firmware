@@ -31,12 +31,10 @@ def all_capabilities(i):
     """hello's capability list, every page (DEVICE_INTERFACE.md: cursor in, next out)."""
     caps, cursor = [], None
     for _ in range(8):
-        if cursor is None:   # the first page is a whole hello answer; a later one carries the rest of the list
-            r = ok(i.request("hello"), "hello.result.json")
-        else:
-            a = i.request("hello", {"cursor": cursor})
-            assert a["status"] == "ok", a
-            r = a["result"]
+        # every page, the first and each later one, passes the published hello schema
+        r = ok(i.request("hello") if cursor is None else i.request("hello", {"cursor": cursor}), "hello.result.json")
+        if cursor is None:
+            assert "hello" in r["capabilities"], r["capabilities"]   # the first page lists hello itself
         caps += r["capabilities"]
         cursor = r.get("next")
         if cursor is None:
