@@ -49,6 +49,7 @@ enum Ev : uint8_t {
   E_MSG_RX,
   E_MSG_ACK,
   E_MSG_DROP,
+  E_MSG_HOLD,
   E_COUNT
 };
 struct EvDef {
@@ -85,6 +86,7 @@ inline const EvDef& evDef(uint8_t e) {
     {"msg", "rx", false},
     {"msg", "ack", false},
     {"msg", "drop", false},
+    {"msg", "hold", false},
   };
   return T[e < E_COUNT ? e : 0];
 }

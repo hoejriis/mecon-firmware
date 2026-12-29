@@ -18,14 +18,14 @@ mutate msg_ack_in_a_path_not_told src/helpers/BaseChatMesh.cpp "    MsgEvents::a
 mutate msg_ack_by_itself_not_told src/helpers/BaseChatMesh.cpp "  MsgEvents::acked(ack_crc);
   if" "  if" $DM_TEST
 # a forward is told from this node's own message
-mutate msg_forward_not_marked $MSG_EV "  for (uint32_t f : g.fwd) s.fwd |= f == s.id;" "" $FWD_TEST
+mutate msg_forward_not_marked src/Dispatcher.cpp "    MsgEvents::passing(pkt);" "" $FWD_TEST
 # what no key opens is a drop, not a reception
 mutate msg_unopened_called_received $MSG_EV "  put(s.why ? Debug::E_MSG_DROP : Debug::E_MSG_RX, g_here, s);" "  put(Debug::E_MSG_RX, g_here, s);" $KEY_TEST
 # radio traffic must not push the ring's history out, nor strangers' traffic this node's own
 mutate msg_no_rate $MSG_EV "  if (b.used >= burst) { b.skipped++; return false; }" "" unit:test_msg_events
 mutate msg_one_allowance_for_all $MSG_EV "  Bucket& b = g.bucket[own];" "  Bucket& b = g.bucket[0];" unit:test_msg_events
-mutate msg_repeats_use_every_place $MSG_EV "ev == Debug::E_MSG_DROP && !own ? a.burst / 2 : a.burst" "a.burst" unit:test_msg_events
 mutate msg_skipped_not_said $MSG_EV "  if (b.skipped) r.code((int32_t)b.skipped);" "" unit:test_msg_events
+mutate msg_repeats_use_every_place $MSG_EV "(ev == Debug::E_MSG_DROP || ev == Debug::E_MSG_HOLD) && !own ? a.burst / 2 : a.burst" "a.burst" unit:test_msg_events
 # only message packets leave an entry
 mutate msg_every_packet_told $MSG_EV "  if (t != PAYLOAD_TYPE_TXT_MSG) return P_NONE;" "" unit:test_msg_events
 # an acknowledgement counts once
@@ -33,3 +33,14 @@ mutate msg_ack_counted_twice $MSG_EV "    w.ack = 0;   // the same acknowledgeme
 # a neighbour that empties the packet pool must not spend this node's own allowance
 mutate msg_full_pool_charged_to_own src/Dispatcher.cpp "        MsgEvents::full(false);" "        MsgEvents::full(true);" $MSG_SIM::test_a_flood_that_empties_the_pool_leaves_room_for_what_the_node_builds_itself
 mutate msg_full_pool_on_build_not_told src/Dispatcher.cpp "    MsgEvents::full(true);" "" $MSG_SIM::test_a_flood_that_empties_the_pool_leaves_room_for_what_the_node_builds_itself
+# --- a packet that waits for airtime (Issue #216)
+HOLD_TEST=$MSG_SIM::test_a_login_and_a_message_held_for_airtime_say_so_once_and_then_go_out
+mutate msg_hold_not_told src/Dispatcher.cpp "        MsgEvents::held(outbound, wait);" "" $HOLD_TEST
+mutate msg_wait_behind_a_hold_not_told src/Dispatcher.cpp "    MsgEvents::queued(packet, delay_millis);" "" $HOLD_TEST
+mutate msg_hold_told_at_every_retry $MSG_EV "  pkt->_marks |= HELD;" "" unit:test_msg_events
+mutate msg_hold_of_others_told $MSG_EV "  if (!pathOf(pkt) && (pkt->_marks & PASSES)) return;" "" unit:test_msg_events
+mutate msg_hold_outlives_the_send $MSG_EV "  if (!why) g.hold_ms = 0;" "" unit:test_msg_events
+mutate msg_hold_outlives_its_wait $MSG_EV "  if (since >= g.hold_ms) g.hold_ms = 0;" "" unit:test_msg_events
+mutate msg_held_forwards_use_every_place $MSG_EV "(ev == Debug::E_MSG_DROP || ev == Debug::E_MSG_HOLD)" "ev == Debug::E_MSG_DROP" unit:test_msg_events
+mutate msg_marks_kept_by_a_reused_packet src/Dispatcher.cpp "    pkt->_marks = 0;
+  }" "  }" $MSG_SIM::test_a_packet_reused_after_a_forward_is_the_nodes_own_again

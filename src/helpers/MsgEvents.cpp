@@ -17,13 +17,13 @@ enum Path : uint8_t { P_NONE, P_DIRECT, P_FLOOD, P_CHANNEL };
 
 struct Bucket { uint32_t used, last_ms, skipped; };
 struct Sent { uint32_t ack, id, ms; };
-const uint8_t FORWARDS = 8, WAITING = 4;
+const uint8_t WAITING = 4;
 
 struct State {
   Bucket bucket[2];             // [0] PASSING, [1] OWN
-  uint32_t fwd[FORWARDS];       // the last packets sent on, to know them again when they go on the air
   Sent waiting[WAITING];        // the last messages sent that expect an acknowledgement
-  uint8_t fwd_at, waiting_at;
+  uint8_t waiting_at;
+  uint32_t hold_at, hold_ms;    // the transmitter waits for airtime: since when and how long; 0 ms: it does not
 } g;
 
 // What an entry says. One writer for every event keeps this small: the nRF52 Companions have little flash left.
@@ -34,6 +34,7 @@ struct Say {
   int rssi, snr;                // rssi: 0 not heard by radio, above 0 no longer known
   const char* why;
   const char* dir;
+  uint8_t other;                // 0: a message packet; else 1 + the payload type
 };
 
 uint8_t pathOf(const mesh::Packet* p) {
@@ -61,13 +62,14 @@ bool allow(Bucket& b, const Allowance& a, uint32_t burst) {
 __attribute__((noinline)) void put(Debug::Ev ev, bool own, const Say& s, uint32_t ms = 0) {
   Bucket& b = g.bucket[own];
   const Allowance& a = own ? OWN : PASSING;
-  if (!allow(b, a, ev == Debug::E_MSG_DROP && !own ? a.burst / 2 : a.burst)) return;
+  if (!allow(b, a, (ev == Debug::E_MSG_DROP || ev == Debug::E_MSG_HOLD) && !own ? a.burst / 2 : a.burst)) return;
   static const char* const PATH[] = {nullptr, "direct", "flood", "channel"};
   char hex[9];
   snprintf(hex, sizeof(hex), "%08lx", (unsigned long)s.id);
   Debug::Rec r(ev);
   r.str("id", s.id ? hex : nullptr);
   if (s.path) r.str("path", PATH[s.path]).num("hops", s.hops);
+  if (s.other) r.num("type", s.other - 1);
   if (s.why) r.str("why", s.why);
   if (s.dir) r.str("dir", s.dir);
   if (ms) r.num("ms", ms);
@@ -77,6 +79,19 @@ __attribute__((noinline)) void put(Debug::Ev ev, bool own, const Say& s, uint32_
   if (s.rssi > 0) r.null("rssi");
   if (ev == Debug::E_MSG_RX) r.num("snr", s.snr);
   b.skipped = 0;
+}
+
+// What this node does with a packet it has to send.
+void tell(Debug::Ev ev, const mesh::Packet* pkt, const char* why, uint32_t ms) {
+  uint8_t path = pathOf(pkt), other = 0;
+  if (!path) {
+    if (!(pkt->_marks & HELD)) return;
+    path = pkt->isRouteFlood() ? P_FLOOD : P_DIRECT;
+    other = 1 + pkt->getPayloadType();
+  }
+  const bool fwd = pkt->_marks & PASSES;
+  const Say s = {idOf(pkt), path, pkt->getPathHashCount(), fwd, 0, 0, why, nullptr, other};
+  put(ev, !fwd, s, ms);
 }
 }  // namespace
 
@@ -94,7 +109,6 @@ void Heard::done(uint8_t outcome, float rssi) {
   static_assert(Iface::OUTCOME_FORWARDED == 1 && Iface::OUTCOME_DUPLICATE == 2 && Iface::OUTCOME_NOT_NEXT_HOP == 3 &&
                 Iface::OUTCOME_FILTERED == 4 && Iface::OUTCOME_NO_ROUTE == 5, "WHY counts on Outcome's order");
   const bool on = outcome == Iface::OUTCOME_FORWARDED;
-  if (on) g.fwd[g.fwd_at++ % FORWARDS] = _id;
   Say s = {_id, _path, _hops, on, rssi < 0 ? (int)rssi : 1, _snr, g_here || on ? nullptr : WHY[outcome <= Iface::OUTCOME_NO_ROUTE ? outcome : 0], nullptr};
   put(s.why ? Debug::E_MSG_DROP : Debug::E_MSG_RX, g_here, s);
   if (!g_ack_sent) return;
@@ -103,11 +117,23 @@ void Heard::done(uint8_t outcome, float rssi) {
 }
 
 void sent(const mesh::Packet* pkt, const char* why) {
-  const uint8_t path = pathOf(pkt);
-  if (!path) return;
-  Say s = {idOf(pkt), path, pkt->getPathHashCount(), false, 0, 0, why, nullptr};
-  for (uint32_t f : g.fwd) s.fwd |= f == s.id;
-  put(why ? Debug::E_MSG_DROP : Debug::E_MSG_TX, !s.fwd, s);
+  if (!why) g.hold_ms = 0;
+  tell(why ? Debug::E_MSG_DROP : Debug::E_MSG_TX, pkt, why, 0);
+}
+
+void queued(mesh::Packet* pkt, uint32_t delay_ms) {
+  const uint32_t since = Debug::upMs() - g.hold_at;
+  if (since >= g.hold_ms) g.hold_ms = 0;
+  if (!g.hold_ms || g.hold_ms - since <= delay_ms || (pkt->_marks & HELD)) return;
+  if (!pathOf(pkt) && (pkt->_marks & PASSES)) return;
+  pkt->_marks |= HELD;
+  tell(Debug::E_MSG_HOLD, pkt, nullptr, g.hold_ms - since);
+}
+
+void held(mesh::Packet* pkt, uint32_t wait_ms) {
+  g.hold_at = Debug::upMs();
+  g.hold_ms = wait_ms;
+  queued(pkt, 0);
 }
 
 void full(bool own) {

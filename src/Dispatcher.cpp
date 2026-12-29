@@ -302,6 +302,7 @@ void Dispatcher::checkRecv() {
       } else {
         if (tryParsePacket(pkt, raw, len)) {
           pkt->_snr = _radio->getLastSNR() * 4.0f;
+          pkt->_marks = 0;
           score = _radio->packetScore(_radio->getLastSNR(), len);
           air_time = _radio->getEstAirtimeFor(len);
           rx_air_time += air_time;
@@ -433,6 +434,7 @@ void Dispatcher::processRecvPacket(Packet* pkt, float rssi) {
     uint8_t priority = (action >> 24) - 1;
     uint32_t _delay = action & 0xFFFFFF;
 
+    MsgEvents::passing(pkt);
     _mgr->queueOutbound(pkt, priority, futureMillis(_delay));
   }
 #ifdef ENABLE_MECON_IFACE
@@ -502,6 +504,7 @@ void Dispatcher::checkSend() {
       if (duty.sum() + est > limit_ms) {
         uint32_t wait = duty.waitMs(now, duty.sum() + est - limit_ms);
         n_duty_holds++;
+        MsgEvents::held(outbound, wait);
         onDutyHold(outbound, wait);
         _mgr->queueOutbound(outbound, 0, futureMillis(wait));
         outbound = NULL;
@@ -550,6 +553,7 @@ Packet* Dispatcher::obtainNewPacket() {
   } else {
     pkt->payload_len = pkt->path_len = 0;
     pkt->_snr = 0;
+    pkt->_marks = 0;
   }
   return pkt;
 }
@@ -563,6 +567,7 @@ void Dispatcher::sendPacket(Packet* packet, uint8_t priority, uint32_t delay_mil
     MESH_DEBUG_PRINTLN("%s Dispatcher::sendPacket(): ERROR: invalid packet... path_len=%d, payload_len=%d", getLogDateTime(), (uint32_t) packet->path_len, (uint32_t) packet->payload_len);
     _mgr->free(packet);
   } else {
+    MsgEvents::queued(packet, delay_millis);
     _mgr->queueOutbound(packet, priority, futureMillis(delay_millis));
   }
 }
