@@ -49,6 +49,7 @@ public:
   uint8_t path[MAX_PATH_SIZE];
   uint8_t payload[MAX_PACKET_PAYLOAD];
   int8_t _snr;
+  uint8_t _marks;   // helpers/MsgEvents.h: sent on for others, held for airtime. Not on the air; fills a padding byte
 
   /**
    * \brief calculate the hash of payload + type

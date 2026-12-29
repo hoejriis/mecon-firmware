@@ -312,6 +312,8 @@ TEST_F(DebugRingTest, TheNumbersOfTheEventsBeforeAreKept) {
   EXPECT_STREQ(evDef(E_MSG_TX).ev, "tx");
   EXPECT_STREQ(evDef(E_MSG_DROP).sub, "msg");
   EXPECT_STREQ(evDef(E_MSG_DROP).ev, "drop");
+  EXPECT_EQ((int)E_MSG_HOLD, 27);
+  EXPECT_STREQ(evDef(E_MSG_HOLD).ev, "hold");
   EXPECT_STREQ(evDef(E_MQTT_DROP).ev, "drop");
   EXPECT_STREQ(evDef(E_CONFIG_WRITE).sub, "config");
 }

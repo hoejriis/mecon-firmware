@@ -9,7 +9,7 @@ import time
 
 import pytest
 
-from sim.harness import CliClient, CompanionClient
+from sim.harness import CMD_SEND_LOGIN, RESP_SENT, CliClient, CompanionClient
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "..", "tools"))
 sys.path.insert(0, os.path.dirname(__file__))
@@ -136,6 +136,55 @@ def test_a_flood_that_empties_the_pool_leaves_room_for_what_the_node_builds_itse
     cli.command("advert.zerohop")
     drop = wait_for(lambda: having(ir, "drop", why="queue-full"), "the packet that could not be built")
     assert {k: v for k, v in drop.items() if k != "skipped"} == {"id": None, "why": "queue-full"}, drop
+
+
+def test_a_login_and_a_message_held_for_airtime_say_so_once_and_then_go_out(nodes, ether):
+    """The duty window keeps a node quiet just after boot, as a spent budget does later. The app is told "sent" for both at
+    once. The first waits for airtime itself, the second behind it: each has one `hold`, then its `tx`."""
+    ca, ia = companion(nodes, ether, "ha", 71)
+    cb, _ = companion(nodes, ether, "hb", 72)
+    assert ether.wait_for_nodes(["ha", "hb"])
+    assert ca.add_contact(cb.pub_key, "bob")[0] == 0
+    f = ca.request(bytes([CMD_SEND_LOGIN]) + cb.pub_key + b"password-not-to-be-seen"[:15])
+    assert f[0] == RESP_SENT, f
+    time.sleep(0.3)   # 3 s of node time: the login's turn came
+    r = ia.request("message.send", {"to": cb.pub_key.hex(), "text": "held-text-not-to-be-seen"})
+    assert r["status"] == "ok", r
+    mid = r["result"]["hash"][:8]
+
+    login = wait_for(lambda: having(ia, "hold", type=7), "the login held")
+    dm = wait_for(lambda: having(ia, "hold", id=mid), "the message held")
+    assert login["ms"] > 0 and dm["ms"] > 0 and "type" not in dm, (login, dm)
+    wait_for(lambda: having(ia, "tx", id=login["id"], type=7), "the login on the air", 90)
+    wait_for(lambda: having(ia, "tx", id=mid), "the message on the air", 90)
+    seen = [(n, m["id"]) for n, m in msgs(ia)]
+    assert seen.count(("msg/hold", login["id"])) == seen.count(("msg/hold", mid)) == 1, seen
+    assert "not-to-be-seen" not in json.dumps(ring(ia.request)), seen
+
+
+def test_a_packet_reused_after_a_forward_is_the_nodes_own_again(nodes, ether):
+    """More forwards than the Repeater's pool has packets (32), so that its next own packet is one that carried a forward.
+    They are short and fast; then a slow preset makes the advert wait for airtime, and it is told as the node's own."""
+    n = nodes("repeater", "ru", ether_path=ether.path, seed=73, rtc=RTC).start()
+    cli = CliClient(n)
+    ir = mecon_iface.ConsoleClient(cli.sock.sendall, mecon_iface.socket_lines(cli.sock))
+    assert ether.wait_for_nodes(["ru"])
+    assert cli.command("tempradio 869.525,250,5,5,120").startswith("OK")
+    k, end = 0, time.time() + 60   # the first ones wait out the quiet time after a boot
+    while len(ether.tx_of("ru")) < 40:
+        assert time.time() < end, "%d forwards of %d" % (len(ether.tx_of("ru")), k)
+        ether.inject("ru", bytes([0x02 << 2 | 0x01, 0]) + k.to_bytes(2, "little") + b"\x5A" * 14)
+        k += 1
+        time.sleep(0.1)
+    ether.wait_quiet(10.0)
+    assert cli.command("tempradio 869.525,62.5,12,8,120").startswith("OK")
+    time.sleep(0.3)
+
+    def adverts_held():
+        return sum(name == "msg/hold" and m.get("type") == 4 for name, m in msgs(ir))
+    before = adverts_held()
+    cli.command("advert.zerohop")
+    wait_for(lambda: adverts_held() > before, "the advert held")
 
 
 def test_the_bench_dm_ack_check_finds_its_message_in_the_ring(nodes, ether):

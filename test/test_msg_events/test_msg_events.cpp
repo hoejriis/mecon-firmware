@@ -93,6 +93,7 @@ TEST_F(MsgEventsTest, AForwardIsMarkedWhenHeardAndWhenItGoesOut) {
   mesh::Packet p = packet(PAYLOAD_TYPE_TXT_MSG, ROUTE_TYPE_DIRECT, 2);
   hear(p, Iface::OUTCOME_FORWARDED);
   p.path_len = 1;
+  passing(&p);   // as the Dispatcher does before it queues the packet
   sent(&p);
   EXPECT_EQ(ring(), (Lines{"rx \"id\":\"" + idHex(p) + "\",\"path\":\"direct\",\"hops\":2,\"fwd\":true,\"rssi\":-80,\"snr\":-5",
                            "tx \"id\":\"" + idHex(p) + "\",\"path\":\"direct\",\"hops\":1,\"fwd\":true"}));
@@ -173,7 +174,68 @@ TEST_F(MsgEventsTest, AnAllowanceComesBackAtItsRateAndAQuietHourIsOneBurst) {
   EXPECT_EQ(Debug::written(), 2u * OWN.burst + 1);
 }
 
+TEST_F(MsgEventsTest, AMessageHeldForAirtimeIsToldOnceWithItsWaitThenSent) {
+  mesh::Packet p = dm();
+  held(&p, 42000);
+  g_mock_millis += 42000;
+  held(&p, 900);   // its wait ended with no room yet
+  g_mock_millis += 900;
+  sent(&p);
+  const std::string id = "\"id\":\"" + idHex(p) + "\",\"path\":\"flood\",\"hops\":0";
+  EXPECT_EQ(ring(), (Lines{"hold " + id + ",\"ms\":42000", "tx " + id}));
+}
+
+TEST_F(MsgEventsTest, APacketQueuedBehindAHeldOneSaysWhatIsLeftOfTheWait) {
+  mesh::Packet p = dm(), q = dm(0, 2), late = dm(0, 3), after = dm(0, 4);
+  held(&p, 30000);
+  g_mock_millis += 10000;
+  queued(&q, 500);
+  queued(&late, 20000);   // not due before the wait ends
+  ASSERT_EQ(ring().size(), 2u);
+  EXPECT_NE(ring()[1].find("hold \"id\":\"" + idHex(q)), std::string::npos) << ring()[1];
+  EXPECT_NE(ring()[1].find("\"ms\":20000"), std::string::npos) << ring()[1];
+  held(&q, 5000);         // its turn, and no room: told already
+  EXPECT_EQ(ring().size(), 2u);
+  g_mock_millis += 6000;
+  queued(&after, 0);      // the wait is over
+  EXPECT_EQ(ring().size(), 2u);
+}
+
+TEST_F(MsgEventsTest, NothingIsHeldWhenNothingWaitsOrOnceSomethingWentOut) {
+  mesh::Packet p = dm(), q = dm(0, 2);
+  g_mock_millis = 0x90000000u;   // 28 days up: a wait of 0 must not look like one that has not ended
+  queued(&q, 0);
+  EXPECT_TRUE(ring().empty());
+  held(&p, 30000);
+  sent(&p);
+  queued(&q, 0);
+  EXPECT_EQ(ring().size(), 2u);
+}
+
+TEST_F(MsgEventsTest, OfTheOtherTypesOnlyThisNodesOwnHeldPacketsAreTold) {
+  mesh::Packet login = packet(PAYLOAD_TYPE_ANON_REQ, ROUTE_TYPE_DIRECT, 1), req = packet(PAYLOAD_TYPE_REQ, ROUTE_TYPE_FLOOD, 0, 2),
+               other = packet(PAYLOAD_TYPE_ANON_REQ, ROUTE_TYPE_DIRECT, 1, 3);
+  passing(&other);
+  held(&other, 1000);
+  sent(&other);
+  EXPECT_TRUE(ring().empty());
+  held(&login, 1000);
+  queued(&req, 0);
+  sent(&login);
+  const std::string id = "\"id\":\"" + idHex(login) + "\",\"path\":\"direct\",\"hops\":1,\"type\":7";
+  EXPECT_EQ(ring(), (Lines{"hold " + id + ",\"ms\":1000",
+                           "hold \"id\":\"" + idHex(req) + "\",\"path\":\"flood\",\"hops\":0,\"type\":0,\"ms\":1000", "tx " + id}));
+}
+
+TEST_F(MsgEventsTest, HeldForwardsLeaveRoomForWhatIsSentOnNext) {
+  for (int i = 0; i < 100; i++) { mesh::Packet p = dm(1, i); passing(&p); held(&p, 1000); }
+  EXPECT_EQ(Debug::written(), PASSING.burst / 2u);
+}
+
 TEST_F(MsgEventsTest, TheLongestEntriesFit) {
+  mesh::Packet h = packet(PAYLOAD_TYPE_ANON_REQ, ROUTE_TYPE_DIRECT, 63);
+  held(&h, 3600000);
+
   mesh::Packet p = packet(PAYLOAD_TYPE_GRP_TXT, ROUTE_TYPE_FLOOD, 63);
   p._snr = -128;
   hear(p, Iface::OUTCOME_FORWARDED, false, -140);
@@ -187,7 +249,7 @@ TEST_F(MsgEventsTest, TheLongestEntriesFit) {
   ASSERT_GT(Debug::format(out, sizeof(out), *Debug::at(Debug::written() - 1), true), 0);
   EXPECT_NE(strstr(out, "\"ev\":\"rx\",\"skipped\":99"), nullptr) << out;
   for (const std::string& s : ring()) EXPECT_EQ(s.find("CUT"), std::string::npos) << s;
-  EXPECT_EQ(ring().size(), 6u);
+  EXPECT_EQ(ring().size(), 7u);
 }
 
 int main(int argc, char** argv) {
