@@ -8,6 +8,7 @@
 #include <helpers/CryptoRNG.h>
 #include <helpers/Uptime.h>
 #include "DevIdHello.h"
+#include "HelloBuild.h"
 #include <new>
 #include <stdio.h>
 #include <stdlib.h>
@@ -168,6 +169,10 @@ Status opHello(OpContext& c) {
   for (const char* gcap : GPS_CAPABILITIES) add(gcap);
 #endif
   w.endArray();
+  if (!lora && next < 0) {   // the build and the board, on the last page; not over LoRa: airtime on every hello
+    if (helloBuildNeedsPage(w, room, !m->onBroker()) && idx > (unsigned)from) next = (int)idx;
+    else writeHelloBuild(w, m->updates(), !m->onBroker());
+  }
   if (next >= 0) { w.key("next"); w.num(next); }
   // The console's longest request line (DEVICE_INTERFACE section 7). After the list, so it does not take the list's room: a
   // plain hello stays one page, and its 29 bytes fit the 36 the plain budget leaves under the 1,536-byte result.

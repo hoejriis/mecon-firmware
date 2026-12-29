@@ -4,6 +4,7 @@
 #include <helpers/BatterySleepRun.h>
 #include <helpers/BootTrace.h>
 #include <helpers/iface/DevIdHello.h>
+#include <helpers/iface/HelloBuild.h>
 #include <helpers/iface/Wipe.h>
 #ifdef ENABLE_MECON_IFACE
 #include "MyMesh.h"
@@ -523,6 +524,10 @@ Status opHello(OpContext& c) {
 #endif
   if (Upd::slotIsLoaderBoard()) add(UPD_STAGE_APPLY_CAPABILITY, true);   // applies a stage image (UPDATES.md section 3.1)
   w.endArray();
+  if (!lora && next < 0) {   // the build and the board, on the last page; not over LoRa: airtime on every hello
+    if (helloBuildNeedsPage(w, room, m->curLinkIsCable()) && idx > (unsigned)from) next = (int)idx;
+    else writeHelloBuild(w, m->updates(), m->curLinkIsCable());
+  }
   if (next >= 0) { w.key("next"); w.num(next); }
   return ST_OK;
 }

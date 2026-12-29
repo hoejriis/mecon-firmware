@@ -14,6 +14,7 @@ import re
 import time
 
 import pytest
+from sim import harness
 from test_deployment_authority import boot as dep_boot, wrap
 from test_device_interface import ble_boot
 from test_updates import Dev, RTC
@@ -22,7 +23,8 @@ import mecon_iface  # noqa: E402  (tools/, on the path once test_updates is impo
 
 OLD = "v1.18.0-mecon.0.50.0"
 NEW = "v1.18.0-mecon.99.0.0"
-FACTORY_SHA = hashlib.sha256(b"mecon-sim-factory-image").hexdigest()
+with open(harness.BIN["companion_standalone"], "rb") as _f:
+    FACTORY_SHA = hashlib.sha256(_f.read()).hexdigest()   # the node's own program: the image it runs until one is installed
 CHUNK = 2304
 
 

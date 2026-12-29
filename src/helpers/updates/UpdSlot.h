@@ -63,6 +63,11 @@ bool slotSetBoot(uint32_t id);     // the next boot runs that slot's image, on t
 // at boot (about 1.7 MB read); false where the platform cannot say.
 bool runningHash(uint8_t out[32]);
 
+// SHA-256 of the application in flash, for hello's image_sha256, where runningHash() cannot say: an nRF52 whose bootloader
+// installs it (slotIsDfuBoard). It is the self-described image, trailer included: the package's firmware.bin. The manifest there
+// names the whole package, so this is never compared with one and never attests an install. False elsewhere.
+bool applicationHash(uint8_t out[32]);
+
 // The running image's version, as preflight orders it and attestation reports it: the compiled version
 // (mecon::versionFull()). The simulated board's image may declare another in "<dir>.version" (one line), read once a
 // boot, because a build container without git tags compiles "unknown", which orders below every min_from.

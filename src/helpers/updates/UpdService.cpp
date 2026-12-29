@@ -100,6 +100,9 @@ void UpdateService::begin(const char* hardware, const char* role, const char* ha
   _role = role ? role : "";
   slotBoot();
   _running_known = runningHash(_running_sha);
+  _app_known = _running_known;
+  if (_running_known) memcpy(_app_sha, _running_sha, 32);
+  else _app_known = applicationHash(_app_sha);
 }
 
 Device UpdateService::device() const {
@@ -1591,6 +1594,10 @@ bool UpdateService::jobConfirm(Job& j) {
   if (t && n) t->setResult(&j, m, n);
   _attested = false;
   return true;
+}
+
+void UpdateService::writeImageHash(JsonWriter& w) const {
+  if (_app_known) { w.key("image_sha256"); hex(w, _app_sha, 32); }
 }
 
 void UpdateService::writeAttestation(JsonWriter& w) const {

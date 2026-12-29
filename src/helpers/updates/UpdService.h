@@ -170,6 +170,8 @@ public:
   // step 3), into hello and the status snapshot, with "unconfirmed": true once its job is over without a confirmation
   // and the previous image kept failing its trial (step 6); nothing otherwise.
   void writeAttestation(Iface::JsonWriter& w) const;
+  // hello's image_sha256: the application in flash, also where the attestation says null (UpdSlot.h, applicationHash()).
+  void writeImageHash(Iface::JsonWriter& w) const;
 
   // The staged manifest with this hash, or nullptr (manifest-not-staged).
   const Slot* staged(const uint8_t sha256[32]) const;
@@ -203,6 +205,8 @@ private:
   // The running image, hashed at boot.
   uint8_t _running_sha[32] = {};
   bool _running_known = false;
+  uint8_t _app_sha[32] = {};
+  bool _app_known = false;
 #ifdef MECON_BOOT_TRACE
   const char* _recon = "nothing";
 #endif

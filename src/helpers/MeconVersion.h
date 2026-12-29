@@ -34,6 +34,10 @@
 #define MECON_VARIANT "unknown"  // the build environment; bin/mecon_version.py passes it
 #endif
 
+#ifndef MECON_COMMIT
+#define MECON_COMMIT "unknown"   // the commit built, 12 hex characters; bin/mecon_version.py passes it
+#endif
+
 #define MECON_VERSION_SHORT_MAX 19
 
 namespace mecon {

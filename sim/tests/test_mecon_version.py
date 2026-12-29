@@ -113,6 +113,9 @@ def test_build_script_defines_the_describe_string_for_tag_dev_dirty_and_no_git(t
     env = _FakeEnv(d)
     m.apply(env)
     assert env.defs[0][0] == "MECON_VERSION" and env.defs[0][1].startswith('"v0.1.2-1-g'), env.defs
+    # hello's commit: a fixed 12 characters, since git's own short form grows with the clone's history
+    head = subprocess.run(["git", "rev-parse", "HEAD"], cwd=d, capture_output=True, text=True).stdout.strip()
+    assert ("MECON_COMMIT", '"%s"' % head[:12]) in env.defs and len(head) == 40, env.defs
     # #220: the compiler's clock is the commit's, so __DATE__/__TIME__ are the same in every build of one commit
     when = subprocess.run(["git", "show", "-s", "--format=%ct", "HEAD"], cwd=d, capture_output=True, text=True).stdout.strip()
     assert env.environ["SOURCE_DATE_EPOCH"] == when and when.isdigit(), env.environ
@@ -122,3 +125,4 @@ def test_build_script_defines_the_describe_string_for_tag_dev_dirty_and_no_git(t
     nogit = _FakeEnv(str(tmp_path))
     m.apply(nogit)
     assert "SOURCE_DATE_EPOCH" not in nogit.environ, "without git nothing is pinned"
+    assert ("MECON_COMMIT", '"unknown"') in nogit.defs, nogit.defs

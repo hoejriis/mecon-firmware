@@ -4,7 +4,7 @@ mecon-firmware is built on upstream MeshCore 1.19.0 (commit `a292187`, tagged `c
 
 ## What a device reports
 
-Clients gate on the interface version and capabilities, never on firmware release numbers. `hello` reports `interface` (the interface version), `upstream` (the MeshCore base), `firmware`, `hardware` and `role`, next to `device_id`, `node_key`, `epoch` and `capabilities` ([device interface](contract/DEVICE_INTERFACE.md)).
+Clients gate on the interface version and capabilities, never on firmware release numbers. `hello` reports `interface` (the interface version), `upstream` (the MeshCore base), `firmware`, `hardware` and `role`, and which build it is (`variant`, `commit`, `image_sha256`), next to `device_id`, `node_key`, `epoch` and `capabilities` ([device interface](contract/DEVICE_INTERFACE.md)).
 
 ## The version string a build reports
 

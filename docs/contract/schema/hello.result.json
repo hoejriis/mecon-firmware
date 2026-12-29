@@ -12,6 +12,9 @@
     "hardware": {"type": "string"},
     "firmware": {"type": "string", "description": "mecon-firmware version, for example v1.18.0-mecon.0.1.3."},
     "variant": {"type": "string", "description": "The build this image is, as a release's update set names it, for example Heltec_v3_companion_radio_standalone. Absent on v0.2.0 and earlier."},
+    "commit": {"type": "string", "pattern": "^[0-9a-f]{12}$", "description": "The commit the running image was built from, its first 12 characters. On the last page of the capability list, as image_sha256 and mac are. Absent over LoRa, on a build made without git and on a build from before the member existed."},
+    "image_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$", "description": "The SHA-256 of the running application image in flash, computed at boot. What it equals in a release depends on the board (DEVICE_INTERFACE.md section 4, hello). Absent over LoRa, where the device cannot tell and on a build from before the member existed."},
+    "mac": {"type": "string", "pattern": "^[0-9a-f]{2}(:[0-9a-f]{2}){5}$", "description": "The board's own hardware address: on an ESP32 the chip's base address, on an nRF52 its factory BLE address. Over the cable only."},
     "upstream": {"type": "string", "description": "The MeshCore release it is built on, for example v1.18.0."},
     "epoch": {"type": "integer", "minimum": 1},
     "limits": {"type": "object", "additionalProperties": false, "description": "Over the cable only, where the device knows its receive ring: what a request may take and still arrive whole however long the device is busy.", "properties": {"rx_bytes": {"type": "integer", "minimum": 180, "description": "Framed bytes on the wire, each frame counted with its 3-byte header: the receive ring less one frame of headroom."}, "line_bytes": {"type": "integer", "minimum": 1600, "description": "Console (Repeater, Room server) only: the longest request envelope a line may carry, counted after the `mecon> ` prefix and without the ending CR or LF. Absent before it was reported: such a console reads 1,600."}}},
@@ -20,7 +23,7 @@
     "device_id_sig_nonce": {"type": "string", "description": "The device id and the caller's nonce, signed with the node key. Present only with nonce."},
     "channel_nonce": {"type": "string", "description": "This link's channel nonce, for the sensitive and private-stream requests that must carry it (AUTHORITY.md)."},
     "capabilities": {"type": "array", "items": {"type": "string"}, "description": "One page of the capability list. The first page (a hello without args.cursor) lists hello itself; a later page carries only the rest of the list, so this schema puts no rule on which names a page holds and every page passes it."},
-    "next": {"type": "integer", "minimum": 1, "description": "Present only when the capability list continues: send hello again with this as args.cursor. A hello that fits in one page, which is nearly every one, has no next."},
+    "next": {"type": "integer", "minimum": 1, "description": "Present only when another page follows: send hello again with this as args.cursor. The last page has no next; its capabilities are empty when it carries only commit, image_sha256 and mac."},
     "update": {
       "description": "Present only while the image of an update job runs unconfirmed: that job, and the version and SHA-256 of the running image (UPDATES.md section 7, step 3), with unconfirmed:true when its job is already over.",
       "type": "object",

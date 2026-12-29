@@ -1,5 +1,5 @@
 """PlatformIO extra script: pass the build's identity to the compiler as -D MECON_VERSION="<git describe>" and
--D MECON_VARIANT="<environment name>", and pin the build's clock to the commit's.
+-D MECON_VARIANT="<environment name>" and -D MECON_COMMIT="<12 hex characters of the commit>", and pin the build's clock to the commit's.
 
 The describe string is `git describe --tags --match 'v[0-9]*' --dirty` (a clean tag build is exactly the tag;
 a development build is v0.1.2-5-gabc1234, with -dirty when tracked files differ). Without git, or without a
@@ -25,6 +25,18 @@ def describe(project_dir):
     return s
 
 
+def commit(project_dir):
+    """The first 12 characters of the commit's hash, or "unknown" without git. A fixed length, not git's own short form,
+    whose length depends on how much history the clone has: two builds of one commit must stay byte-identical."""
+    try:
+        out = subprocess.run(["git", "-c", "safe.directory=*", "rev-parse", "--verify", "HEAD"],
+                             cwd=project_dir, capture_output=True, text=True, timeout=20)
+    except (OSError, subprocess.SubprocessError):
+        return "unknown"
+    s = out.stdout.strip()
+    return s[:12] if out.returncode == 0 and s else "unknown"
+
+
 def commit_time(project_dir):
     try:
         out = subprocess.run(["git", "-c", "safe.directory=*", "show", "-s", "--format=%ct", "HEAD"],
@@ -42,6 +54,7 @@ def apply(env):
     env.Append(CPPDEFINES=[("MECON_VERSION", env.StringifyMacro(describe(env.subst("$PROJECT_DIR"))))])
     # The build environment's name: a release manifest names the variant it was built for (UPDATES.md section 4).
     env.Append(CPPDEFINES=[("MECON_VARIANT", env.StringifyMacro(env.subst("$PIOENV")))])
+    env.Append(CPPDEFINES=[("MECON_COMMIT", env.StringifyMacro(commit(env.subst("$PROJECT_DIR"))))])
 
 
 try:

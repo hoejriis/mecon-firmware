@@ -292,27 +292,30 @@ void slotEnterDfu() {
   exit(76);   // the test plays the bootloader: it installs the image (declares its version) and starts the node again
 }
 
-bool runningHash(uint8_t out[32]) {
-  if (slotIsDfuBoard()) return false;   // as the nRF52: the image the bootloader wrote is not hashed here
+bool applicationHash(uint8_t out[32]) {
   if (SimLoader* l = loader()) {
     if (l->board.runningHash(out)) return true;   // main's self-described image
   }
   Dep::Sha256Ctx c;
   Dep::sha256Init(&c);
-  FILE* f = loader() ? nullptr : fopen(slotPath(readOta().run).c_str(), "rb");   // a loader board's main is not described yet
   size_t total = 0;
-  if (f) {
-    uint8_t buf[1024];
+  const std::string slot = loader() ? std::string() : slotPath(readOta().run);   // a loader board's main is not described yet
+  const char* files[] = {slot.c_str(), "/proc/self/exe"};   // no slot file: the node's own program is the image it runs
+  for (size_t i = 0; i < 2 && !total; i++) {
+    FILE* f = *files[i] ? fopen(files[i], "rb") : nullptr;
+    if (!f) continue;
+    uint8_t buf[4096];
     size_t n;
     while ((n = fread(buf, 1, sizeof(buf), f)) > 0) { Dep::sha256Update(&c, buf, n); total += n; }
     fclose(f);
   }
-  if (!total) {   // the image the node was started with: no file stands for it
-    static const char FACTORY[] = "mecon-sim-factory-image";
-    Dep::sha256Update(&c, reinterpret_cast<const uint8_t*>(FACTORY), sizeof(FACTORY) - 1);
-  }
   Dep::sha256Finish(&c, out);
-  return true;
+  return total > 0;
+}
+
+bool runningHash(uint8_t out[32]) {
+  if (slotIsDfuBoard()) return false;   // as the nRF52: what the manifest names is the package, not the image it holds
+  return applicationHash(out);
 }
 
 RunState runningState() {
@@ -522,6 +525,8 @@ bool runningHash(uint8_t out[32]) {
   return ok;
 }
 
+bool applicationHash(uint8_t*) { return false; }   // runningHash() is the application's
+
 RunState runningState() {
   esp_ota_img_states_t st;
   const esp_partition_t* run = esp_ota_get_running_partition();
@@ -544,9 +549,47 @@ const char* runningVersion() { return mecon::versionFull(); }
 // installs through its bootloader (kind bootloader-dfu), which slotEnterDfu() resets into.
 #if defined(NRF52_PLATFORM)
 #include <Arduino.h>
+#include "UpdLoaderBoard.h"
+extern "C" const uint32_t mecon_img_desc[2];   // src/helpers/MeconImageDesc.cpp, at image start + 0x200
 #endif
 
 namespace Upd {
+#if defined(NRF52_PLATFORM) && !defined(UPD_LOADER)
+namespace {
+// The application as it lies in the mapped flash, from its first byte. Read only.
+class AppRegion : public Ldr::Region {
+public:
+  static const uint8_t* base() {
+    uint32_t a = reinterpret_cast<uint32_t>(mecon_img_desc);
+    __asm__("" : "+r"(a));   // a plain address from here on: the compiler must not hold the reads to the descriptor's 8 bytes
+    return reinterpret_cast<const uint8_t*>(a - Ldr::IMG_DESC_OFF);
+  }
+  size_t size() const override {
+    return NRF_FICR->CODEPAGESIZE * NRF_FICR->CODESIZE - reinterpret_cast<uint32_t>(base());
+  }
+  size_t pageSize() const override { return 4096; }
+  bool read(uint32_t off, void* buf, size_t n) override {
+    if (off > size() || n > size() - off) return false;
+    memcpy(buf, base() + off, n);
+    return true;
+  }
+  bool erasePage(uint32_t) override { return false; }
+  bool programPage(uint32_t, const void*) override { return false; }
+};
+}  // namespace
+bool applicationHash(uint8_t out[32]) {
+  AppRegion app;
+  uint32_t total = 0;
+  if (!describedLength(app, &total) || total > app.size()) return false;
+  Dep::Sha256Ctx c;
+  Dep::sha256Init(&c);
+  Dep::sha256Update(&c, AppRegion::base(), total);
+  Dep::sha256Finish(&c, out);
+  return true;
+}
+#else
+bool applicationHash(uint8_t*) { return false; }
+#endif
 #if !(defined(NRF52_PLATFORM) && defined(UPD_STAGE_QSPI) && defined(UPD_LOADER))
 void slotBoot() {}
 #endif
