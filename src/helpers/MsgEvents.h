@@ -36,7 +36,7 @@ extern bool g_here, g_ack_sent;
 inline void here() { g_here = true; }                              // the packet in hand opened with a key of this node
 inline void ackSent() { g_ack_sent = true; }                       // and this node answers it with an acknowledgement
 void sent(const mesh::Packet* pkt, const char* why = nullptr);     // on the air, or why it was not
-                                                                   // null: there was no free packet to hold one
+void full(bool own);                                               // no free packet: own, to build one; else for one heard
 void expect(const mesh::Packet* pkt, uint32_t ack);                // a message this node sends, and the code that confirms it
 void acked(uint32_t ack);                                          // a code that arrived
 void resetForTests();
@@ -49,6 +49,7 @@ public:
 inline void here() {}
 inline void ackSent() {}
 inline void sent(const mesh::Packet*, const char* = nullptr) {}
+inline void full(bool) {}
 inline void expect(const mesh::Packet*, uint32_t) {}
 inline void acked(uint32_t) {}
 #endif

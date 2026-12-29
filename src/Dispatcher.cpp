@@ -295,7 +295,7 @@ void Dispatcher::checkRecv() {
       pkt = _mgr->allocNew();
       if (pkt == NULL) {
         n_queue_full++;
-        MsgEvents::sent(NULL, "queue-full");
+        MsgEvents::full(false);
         MESH_DEBUG_PRINTLN("%s Dispatcher::checkRecv(): WARNING: received data, no unused packets available!", getLogDateTime());
       } else {
         if (tryParsePacket(pkt, raw, len)) {
@@ -544,7 +544,7 @@ Packet* Dispatcher::obtainNewPacket() {
   if (pkt == NULL) {
     n_queue_full++;
     _err_flags |= ERR_EVENT_FULL;
-    MsgEvents::sent(NULL, "queue-full");
+    MsgEvents::full(true);
   } else {
     pkt->payload_len = pkt->path_len = 0;
     pkt->_snr = 0;

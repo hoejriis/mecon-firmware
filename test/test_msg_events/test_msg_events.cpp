@@ -111,7 +111,7 @@ TEST_F(MsgEventsTest, EveryDropSaysWhy) {
   }
   sent(&p, "airtime");
   want.push_back("drop \"id\":\"" + idHex(p) + "\",\"path\":\"channel\",\"hops\":1,\"why\":\"airtime\"");
-  sent(nullptr, "queue-full");
+  full(true);
   want.push_back("drop \"id\":null,\"why\":\"queue-full\"");
   EXPECT_EQ(ring(), want);
 }
@@ -142,6 +142,13 @@ TEST_F(MsgEventsTest, PassingTrafficNeverTakesTheRoomOfThisNodesOwn) {
   EXPECT_EQ(Debug::written(), PASSING.burst);
   for (int i = 0; i < 100; i++) hear(dm(0, i), 0, true);
   EXPECT_EQ(Debug::written(), (uint32_t)PASSING.burst + OWN.burst);
+}
+
+TEST_F(MsgEventsTest, FramesHeardWithNoFreePacketNeverTakeTheRoomOfThisNodesOwn) {
+  for (int i = 0; i < 100; i++) full(false);
+  EXPECT_EQ(Debug::written(), PASSING.burst / 2u);
+  for (int i = 0; i < 100; i++) full(true);
+  EXPECT_EQ(Debug::written(), PASSING.burst / 2u + OWN.burst);
 }
 
 TEST_F(MsgEventsTest, RepeatsHeardLeaveRoomForWhatIsSentOnNext) {

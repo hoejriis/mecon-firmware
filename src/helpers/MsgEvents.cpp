@@ -103,15 +103,16 @@ void Heard::done(uint8_t outcome, float rssi) {
 }
 
 void sent(const mesh::Packet* pkt, const char* why) {
-  Say s = {0, 0, 0, false, 0, 0, why, nullptr};
-  if (pkt) {
-    s.path = pathOf(pkt);
-    if (!s.path) return;
-    s.id = idOf(pkt);
-    s.hops = pkt->getPathHashCount();
-    for (uint32_t f : g.fwd) s.fwd |= f == s.id;
-  }
+  const uint8_t path = pathOf(pkt);
+  if (!path) return;
+  Say s = {idOf(pkt), path, pkt->getPathHashCount(), false, 0, 0, why, nullptr};
+  for (uint32_t f : g.fwd) s.fwd |= f == s.id;
   put(why ? Debug::E_MSG_DROP : Debug::E_MSG_TX, !s.fwd, s);
+}
+
+void full(bool own) {
+  const Say s = {0, 0, 0, false, 0, 0, "queue-full", nullptr};
+  put(Debug::E_MSG_DROP, own, s);
 }
 
 void expect(const mesh::Packet* pkt, uint32_t ack) {

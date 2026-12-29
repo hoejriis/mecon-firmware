@@ -5,6 +5,7 @@ debug.list over each node's cable. No entry holds a text, a name or a key."""
 import json
 import os
 import sys
+import time
 
 import pytest
 
@@ -116,6 +117,25 @@ def test_a_message_no_key_here_opens_is_a_drop_that_says_so(nodes, ether):
     drop = wait_for(lambda: having(ib, "drop"), "the drop", 60)
     assert drop == {"id": having(ia, "tx")["id"], "path": "channel", "hops": 0, "why": "filtered", "rssi": -101}, msgs(ib)
     assert having(ib, "rx") is None, msgs(ib)
+
+
+def test_a_flood_that_empties_the_pool_leaves_room_for_what_the_node_builds_itself(nodes, ether):
+    """The Repeater's forwards wait for airtime and fill its packet pool. The forwards have spent the allowance for passing
+    traffic, so the frames then heard with no free packet leave no entry; the packet it builds itself still does."""
+    n = nodes("repeater", "pr", ether_path=ether.path, seed=70, rtc=RTC).start()
+    cli = CliClient(n)
+    cli.command("ver")
+    ir = mecon_iface.ConsoleClient(cli.sock.sendall, mecon_iface.socket_lines(cli.sock))
+    assert ether.wait_for_nodes(["pr"])
+    for k in range(70):
+        ether.inject("pr", bytes([0x02 << 2 | 0x01, 0]) + k.to_bytes(2, "little") + b"\x5A" * 38)
+        time.sleep(0.02)
+    wait_for(lambda: having(ir, "rx", fwd=True), "a forward")
+    time.sleep(1.0)
+    assert having(ir, "drop", why="queue-full") is None, msgs(ir)
+    cli.command("advert.zerohop")
+    drop = wait_for(lambda: having(ir, "drop", why="queue-full"), "the packet that could not be built")
+    assert {k: v for k, v in drop.items() if k != "skipped"} == {"id": None, "why": "queue-full"}, drop
 
 
 def test_the_bench_dm_ack_check_finds_its_message_in_the_ring(nodes, ether):

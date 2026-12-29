@@ -18,7 +18,7 @@ mutate msg_ack_in_a_path_not_told src/helpers/BaseChatMesh.cpp "    MsgEvents::a
 mutate msg_ack_by_itself_not_told src/helpers/BaseChatMesh.cpp "  MsgEvents::acked(ack_crc);
   if" "  if" $DM_TEST
 # a forward is told from this node's own message
-mutate msg_forward_not_marked $MSG_EV "    for (uint32_t f : g.fwd) s.fwd |= f == s.id;" "" $FWD_TEST
+mutate msg_forward_not_marked $MSG_EV "  for (uint32_t f : g.fwd) s.fwd |= f == s.id;" "" $FWD_TEST
 # what no key opens is a drop, not a reception
 mutate msg_unopened_called_received $MSG_EV "  put(s.why ? Debug::E_MSG_DROP : Debug::E_MSG_RX, g_here, s);" "  put(Debug::E_MSG_RX, g_here, s);" $KEY_TEST
 # radio traffic must not push the ring's history out, nor strangers' traffic this node's own
@@ -30,3 +30,6 @@ mutate msg_skipped_not_said $MSG_EV "  if (b.skipped) r.num(\"skipped\", b.skipp
 mutate msg_every_packet_told $MSG_EV "  if (t != PAYLOAD_TYPE_TXT_MSG) return P_NONE;" "" unit:test_msg_events
 # an acknowledgement counts once
 mutate msg_ack_counted_twice $MSG_EV "    w.ack = 0;   // the same acknowledgement can arrive more than once" "" unit:test_msg_events
+# a neighbour that empties the packet pool must not spend this node's own allowance
+mutate msg_full_pool_charged_to_own src/Dispatcher.cpp "        MsgEvents::full(false);" "        MsgEvents::full(true);" $MSG_SIM::test_a_flood_that_empties_the_pool_leaves_room_for_what_the_node_builds_itself
+mutate msg_full_pool_on_build_not_told src/Dispatcher.cpp "    MsgEvents::full(true);" "" $MSG_SIM::test_a_flood_that_empties_the_pool_leaves_room_for_what_the_node_builds_itself
