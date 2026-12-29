@@ -45,6 +45,25 @@ def test_a_unit_run_not_finished_or_not_found_does_not_stop_it():
         assert D("pull_request", CODE, False, state) == {"skip": False, "mutation": True}
 
 
+def test_heavy_work_withheld_for_want_of_an_approval_plans_none():
+    assert D("pull_request", CODE, False, "success", False) == {"skip": True, "mutation": False}
+
+
+def test_a_called_workflow_obeys_the_record_of_its_own_run(monkeypatch, capsys):
+    import heavy_gate
+    monkeypatch.setenv("GITHUB_RUN_ID", "7")
+
+    def row(i, run, text):
+        return {"id": i, "context": heavy_gate.RECORD, "status": "success", "description": "run %s: %s" % (run, text)}
+    src = ["src/helpers/mqtt/MqttCore.cpp"]
+    withheld, go = row(1, 7, heavy_gate.WAITS), row(2, 7, heavy_gate.RUN)
+    none, all_ = {"skip": "true", "mutation": "false"}, {"skip": "false", "mutation": "true"}
+    assert _main(monkeypatch, capsys, "pull_request", src, [withheld]) == none
+    assert _main(monkeypatch, capsys, "pull_request", src, [row(1, 7, "nothing to do")]) == none
+    assert _main(monkeypatch, capsys, "pull_request", src, [go, withheld]) == all_   # a re-run's newer answer
+    assert _main(monkeypatch, capsys, "pull_request", src, [row(9, 77, heavy_gate.WAITS)]) == all_   # another run's
+
+
 def test_a_run_by_hand_or_a_schedule_runs_everything():
     for event in ("workflow_dispatch", "schedule"):
         assert D(event, DOCS, True, "failure") == {"skip": False, "mutation": True}
@@ -132,6 +151,17 @@ def test_the_called_plan_jobs_decide_their_own_work():
         assert run["env"].get("FORGE_TOKEN") == "${{ github.token }}", name
 
 
+def test_every_checkout_of_a_run_that_a_review_started_takes_the_pull_requests_head():
+    n = 0
+    for name in ("ci.yml", "sim-tests.yml", "target-boards.yml", "mutation.yml", "run-unit-tests.yml", "floor-layout.yml"):
+        for job in _wf(name)["jobs"].values():
+            for step in job.get("steps", []):
+                if step.get("uses", "").startswith("actions/checkout@"):
+                    n += 1
+                    assert step["with"]["ref"] == "${{ github.event.review && github.event.pull_request.head.sha || '' }}", name
+    assert n > 10
+
+
 def test_no_called_workflow_takes_a_skip_input():
     for name in ("sim-tests.yml", "target-boards.yml"):
         call = _wf(name)[True]["workflow_call"] or {}
@@ -207,7 +237,7 @@ def test_the_context_prints_only_safe_shell_assignments(tmp_path, monkeypatch, c
     monkeypatch.setenv("GITHUB_BASE_REF", "no-such-branch-for-this-test")
     called_plan.main(["x", "context"])
     out = capsys.readouterr().out.splitlines()
-    assert out == ["EVENT=pull_request", "BASE_SHA=", "FULL_CI=false"]
+    assert out == ["EVENT=pull_request", "BASE_SHA=", "HEAD_SHA=", "FULL_CI=false"]
 
 
 def test_the_called_plan_steps_use_the_derived_event_not_the_expression():
