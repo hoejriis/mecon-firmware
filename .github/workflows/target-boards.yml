@@ -70,7 +70,10 @@ jobs:
     if: needs.plan.outputs.envs != '[]'
     # One job per group of the plan (ci/board_plan.py group): the nRF52 envs (t1000e_*, WioTrackerL1_*, the loader) build one
     # after the other in one job, because each takes 1 to 4 minutes and a job that short costs more in runner starts and
-    # queueing than it builds; every other env has a job of its own. Every step below does its work for each env of the group.
+    # queueing than it builds. The Heltec envs build two of one board to a job (Heltec_v3-1, heltec_v4-1, ...): the first
+    # rebuilds the board's IDF library set (about 15 minutes) and the second finds it in place. A V3 and a V4 env never share
+    # a job, so a job's core directory holds one set. Every other env has a job of its own. Every step below does its work
+    # for each env of the group.
     # The worst-case static stack depth of the nRF52 builds that run the device interface (#158). The Adafruit core runs
     # loop() on a fixed 4 KB stack; a first deployment.provision overflowed it on hardware. Interface requests now run on an
     # 8 KB worker (src/helpers/NrfWorker.h), and so does the handling of every received packet (#162: a remote CLI `set`

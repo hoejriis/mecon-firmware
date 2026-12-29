@@ -122,23 +122,44 @@ def plan(changed, full_flag, all_envs, pr_set, variant_envs, extra_scripts=froze
 
 
 # The envs built one after the other in one job: each takes 1 to 4 minutes, and no job under 2 minutes is worth its own
-# runner start (every other env, about 18 minutes for an ESP32 one, keeps its own job).
+# runner start.
 GROUP_PREFIXES = ("t1000e_", "WioTrackerL1_")
 GROUP_NAME = "nrf52"
+# The Heltec envs of one board share a rebuilt IDF library set (custom_sdkconfig, bin/idf5_libs.sh). The first build of
+# the set in a job rebuilds it, about 15 minutes; a later one finds it in place, and its own build takes 4 to 9 minutes.
+# So up to PAIR_SIZE envs of one set share a job (about 25 to 35 minutes, under the 45-minute job limit). The V3 and V4
+# sets never share a job: a different custom_sdkconfig is a different library set in the same core directory.
+PAIR_PREFIXES = ("Heltec_v3_", "heltec_v4_")
+PAIR_SIZE = 2
 
 
 def group(envs):
-    """The matrix entries for envs: [{"name", "envs"}]. Every env that starts with a GROUP_PREFIXES prefix goes into one entry
-    (named GROUP_NAME, at the place of its first member); each other env is an entry of its own, named after it."""
-    out, grouped = [], None
+    """The matrix entries for envs: [{"name", "envs"}], each at the place of its first member. Every env that starts with
+    a GROUP_PREFIXES prefix goes into one entry named GROUP_NAME. The envs of one PAIR_PREFIXES prefix go in entries of
+    up to PAIR_SIZE, in order; an entry of two or more is named after its prefix and its number (Heltec_v3-1), one of a
+    single env after that env. Each other env is an entry of its own, named after it."""
+    out, grouped, open_pairs, pair_count = [], None, {}, {}
     for e in envs:
         if e.startswith(GROUP_PREFIXES):
             if grouped is None:
                 grouped = {"name": GROUP_NAME, "envs": []}
                 out.append(grouped)
             grouped["envs"].append(e)
-        else:
+            continue
+        prefix = next((p for p in PAIR_PREFIXES if e.startswith(p)), None)
+        if prefix is None:
             out.append({"name": e, "envs": [e]})
+            continue
+        entry = open_pairs.get(prefix)
+        if entry is None or len(entry["envs"]) >= PAIR_SIZE:
+            pair_count[prefix] = pair_count.get(prefix, 0) + 1
+            entry = {"name": "%s-%d" % (prefix.rstrip("_"), pair_count[prefix]), "envs": []}
+            open_pairs[prefix] = entry
+            out.append(entry)
+        entry["envs"].append(e)
+    for x in out:
+        if x["name"] != GROUP_NAME and len(x["envs"]) == 1:
+            x["name"] = x["envs"][0]
     return out
 
 

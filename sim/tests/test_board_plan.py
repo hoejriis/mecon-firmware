@@ -171,12 +171,37 @@ def test_group_of_nothing_is_nothing_and_without_nrf52_has_no_group():
     assert [g["name"] for g in bp.group(["a_usb", "b_usb"])] == ["a_usb", "b_usb"]
 
 
-def test_the_pr_set_is_the_stack_envs_in_one_group_and_the_esp32_envs_alone():
+def test_the_pr_set_is_the_stack_envs_in_one_group_and_each_heltec_board_in_one_pair():
     stack = json.loads(re.search(r"^  STACK_ENVS: '([^']*)'", open(os.path.join(ROOT, ".github/workflows/target-boards.yml")).read(), re.M).group(1))
     g = bp.group(stack + bp.PR_EXTRA)
     nrf = [x for x in g if x["name"] == "nrf52"]
     assert len(nrf) == 1 and set(nrf[0]["envs"]) == set(e for e in stack + bp.PR_EXTRA if e.startswith(bp.GROUP_PREFIXES))
-    assert all(len(x["envs"]) == 1 for x in g if x["name"] != "nrf52")
+    # the released Companion and Repeater of each Heltec board build in one job: three build jobs on a pull request
+    assert [x for x in g if x["name"] != "nrf52"] == [
+        {"name": "Heltec_v3-1", "envs": ["Heltec_v3_companion_radio_standalone", "Heltec_v3_repeater"]},
+        {"name": "heltec_v4-1", "envs": ["heltec_v4_companion_radio_standalone", "heltec_v4_repeater"]}]
+
+
+def test_heltec_envs_pair_by_board_in_order_and_a_left_over_env_keeps_its_name():
+    envs = ["Heltec_v3_a", "heltec_v4_a", "Heltec_v3_b", "LilyGo_x", "Heltec_v3_c", "heltec_v4_b"]
+    assert bp.group(envs) == [
+        {"name": "Heltec_v3-1", "envs": ["Heltec_v3_a", "Heltec_v3_b"]},
+        {"name": "heltec_v4-1", "envs": ["heltec_v4_a", "heltec_v4_b"]},
+        {"name": "LilyGo_x", "envs": ["LilyGo_x"]},
+        {"name": "Heltec_v3_c", "envs": ["Heltec_v3_c"]}]
+
+
+def test_the_full_set_has_every_env_once_no_entry_over_the_pair_size_and_no_v3_beside_a_v4():
+    g = bp.group(bp.ALL)
+    assert sorted(e for x in g for e in x["envs"]) == sorted(bp.ALL)
+    assert len({x["name"] for x in g}) == len(g)
+    for x in g:
+        if x["name"] == bp.GROUP_NAME:
+            continue
+        assert len(x["envs"]) <= bp.PAIR_SIZE
+        assert len({next((p for p in bp.PAIR_PREFIXES if e.startswith(p)), e) for e in x["envs"]}) == 1
+    # 6 V3 and 6 V4 envs in pairs, the nRF52 group and the LilyGo env: 8 build jobs where there were 14
+    assert len(g) == 8
 
 
 def test_every_repo_path_the_workflow_runs_is_a_build_input():
