@@ -2,185 +2,197 @@
 
 This page lays [hardware evidence](HARDWARE_VERIFIED.md) out by board and role, so you can see at a glance what has run on which of the four test boards and what has not. HARDWARE_VERIFIED is the record: where this page and that one disagree, that one wins, and this page is the bug. The roles and transports come from [supported hardware](SUPPORTED_HARDWARE.md), [availability](AVAILABILITY.md), [operations](contract/OPERATIONS.md) and the [device interface](contract/DEVICE_INTERFACE.md).
 
+Checked against **v0.4.23** (2026-12-28). The simulator cells and the Test column come from a full run of the suite on `main` after that release. The newest hardware row in HARDWARE_VERIFIED is from v0.4.21 (2026-12-25).
+
 ## How to read a cell
 
 | Cell | Meaning |
 |---|---|
 | `✓ 2026-11-08 a32` | Run on this board, in this role, on real hardware. The date is the row's date in HARDWARE_VERIFIED. The code points to the row in the evidence key at the end. A `*` after the code means the row's build was a test build, not a release. |
-| `sim` | Passes in the simulated-board suite only, as HARDWARE_VERIFIED's "Not yet verified on hardware" list says. Not hardware evidence. A cell is `sim` only where that list names the capability. Any other capability with no hardware row is `—`. |
+| `sim` | No hardware row on this board, its family or in HARDWARE_VERIFIED for this role; the row's test passes in the simulated-board suite. Not hardware evidence. |
 | `fam` | Covered by the chip family, not a pass on this board: the other board of the same family (ESP32: Heltec V3 and V4; nRF52: Wio Tracker L1 and T1000-E) has a `✓` in this role, and the two run the same code path. Conformance counts a capability once per chip family and role. Rows for board-specific hardware (BLE, the screen, the battery, serial DFU) never take this mark: each board that has the hardware needs its own row. |
 | `n/a` | The board or role does not have it. The reason is under the tables. |
-| `—` | Nothing recorded on this board and role. This is not a pass. |
+| `—` | Nothing recorded on this board and role, and no simulator test. This is not a pass. |
 
 A `✓` is never taken from a simulator, from another board or from another role. Where a row names two boards or roles, each gets its own mark only if the row names it. A `✓` shows that the named check ran; the row in HARDWARE_VERIFIED says what it covered and what it left out. A build pass proves compilation only.
+
+The **Test** column names what proves the row without a board in the hand: a simulator test (`file::test`, in `sim/tests/`), a bench script (under `tools/`), or `none` with the reason. `ci/matrix_check.py` fails CI when a named test does not exist or a cell does not follow from its row, and prints the count of `none`. After a full simulator run it also checks that each named test passed on a node of the row's role, and that each operation a device offers in `hello` was answered `ok`. After a change to a row or a release, `python3 ci/matrix_check.py --write --checked <tag>` sets the cells no hardware row decides, and the line at the top.
 
 Rows are grouped by capability. Boards are the Heltec V3, Heltec V4, Seeed Wio Tracker L1 and SenseCAP T1000-E. Roles are Companion, Repeater and Room server, each in its own table. Companion cells mean the standalone build on the Heltec boards and the USB or BLE build on the nRF52 boards.
 
 ## Companion
 
-| Capability | Heltec V3 | Heltec V4 | Wio L1 | T1000-E |
-|---|---|---|---|---|
-| **Identity and enrolment** | | | | |
-| First provisioning | ✓ 2026-11-08 a32 | ✓ 2026-10-28 b20 | ✓ 2026-11-05 m7 | ✓ 2026-11-06 d1 |
-| Signed request accepted | ✓ 2026-11-06 a46 | ✓ 2026-10-28 b20 | ✓ 2026-11-05 m7 | ✓ 2026-11-06 d1 |
-| Unsigned request refused, enrolled | ✓ 2026-11-12 a55 | ✓ 2026-10-28 b20 | ✓ 2026-11-05 m7 | ✓ 2026-11-06 d1 |
-| Replay refused, stored result returned | ✓ 2026-12-24 a66 | ✓ 2026-10-28 b20 | fam | ✓ 2026-11-23 d24 |
-| Signed `deployment.reset` | fam | ✓ 2026-10-28 b20 | ✓ 2026-11-05 m7 | ✓ 2026-11-06 d1 |
-| Signed `identity.rotate` | ✓ 2026-11-06 a46 | ✓ 2026-11-06 b28 | fam | ✓ 2026-11-23 d25 |
-| Management-channel slot bind, rotate, unbind | fam | ✓ 2026-11-23 b52 | fam | ✓ 2026-11-06 d1 |
-| Recovery from a cut bootloader DFU by the release's application as a UF2 (hand-made UF2) | n/a | n/a | ✓ 2026-11-27 c18 | — |
-| Channel `favourite` field reported by `channel.list` | ✓ 2026-11-27 a64 | fam | — | — |
-| Hardened posture, locked reads | ✓ 2026-10-23 a10 | ✓ 2026-11-07 b39 | fam | ✓ 2026-11-24 d29 |
-| Corrupt Deployment record refused | fam | ✓ 2026-10-28 b21 | fam | ✓ 2026-10-31 d5 |
-| **Device interface by transport** | | | | |
-| USB cable, request fixtures | ✓ 2026-10-24 a23 | ✓ 2026-10-24 b17 | ✓ 2026-11-06 c5 | ✓ 2026-11-06 d6 |
-| BLE, request fixtures | ✓ 2026-10-24 a23 | ✓ 2026-10-24 b17 | — | ✓ 2026-11-08 d4 |
-| MQTT over TLS broker | ✓ 2026-11-05 m8 | ✓ 2026-10-24 b17 | n/a | n/a |
-| LoRa point to point, Companion as target | ✓ 2026-12-24 a66 | — | fam | ✓ 2026-11-24 d27 |
-| LoRa management channel, Companion as target | — | — | fam | ✓ 2026-11-24 d28 |
-| BLE PIN pairing, default-PIN refusals | ✓ 2026-10-24 a18 | ✓ 2026-10-21 b6 | — | ✓ 2026-11-08 d4 |
-| Wi-Fi join, profile priority, failover | ✓ 2026-10-24 a19 | ✓ 2026-10-23 b9 | n/a | n/a |
-| Connectivity mode (BLE or Wi-Fi) | ✓ 2026-10-24 a11 | ✓ 2026-10-21 b7 | n/a | n/a |
-| **Telemetry streams** | | | | |
-| Paged inventory stream over USB | ✓ 2026-10-28 a38 | fam | fam | ✓ 2026-11-23 d20 |
-| Signed `logs` stream over MQTT | ✓ 2026-11-04 a24 | fam | n/a | n/a |
-| Screen stream (frames, PIN withheld) | ✓ 2026-11-06 a41 | ✓ 2026-11-12 a42 | — | n/a |
-| Battery, LoRa counters in `status.get` | — | ✓ 2026-11-23 b51 | — | ✓ 2026-11-08 d4 |
-| **Compact reports and standing instructions over LoRa** | | | | |
-| Compact report over LoRa, Companion as target | — | — | ✓ 2026-11-15 m25 | fam |
-| Standing instruction over LoRa, Companion as target | ✓ 2026-12-24 a66 | — | ✓ 2026-11-15 m25 | fam |
-| **Signed updates, by transport** | | | | |
-| USB serial or DFU, signed | ✓ 2026-11-11 a53 | ✓ 2026-11-08 b37 | ✓ 2026-11-08 c8 | ✓ 2026-11-11 d13 |
-| Bad key and bad signature refused | ✓ 2026-11-11 a53 | ✓ 2026-11-08 b37 | fam | ✓ 2026-11-11 d13 |
-| BLE, signed | ✓ 2026-11-08 a32 | ✓ 2026-11-06 b30 | n/a | n/a |
-| Broker push, signed | ✓ 2026-11-06 a39 | fam | n/a | n/a |
-| HTTPS download, signed | fam | ✓ 2026-11-05 m10 | n/a | n/a |
-| **Native messaging operations** | | | | |
-| `message.send` | ✓ 2026-11-04 a25 | fam | fam | ✓ 2026-11-23 d23 |
-| `inbox.list`, `inbox.ack` | ✓ 2026-11-05 a26 | fam | fam | ✓ 2026-11-24 d26 |
-| `message.deliver` | ✓ 2026-11-05 m2 | ✓ 2026-11-14 m20 | — | — |
-| Contacts: capacity and storage | ✓ 2026-10-22 a2 | fam | ✓ 2026-10-21 c1 | ✓ 2026-10-31 d2 |
-| Contact reads: `contact.capacity`, `audit.list` | ✓ 2026-11-12 a55 | fam | ✓ 2026-11-12 c10 | ✓ 2026-11-12 d14 |
-| DM over LoRa, ACK confirmed | ✓ 2026-10-23 a14 | ✓ 2026-11-14 m19 | fam | ✓ 2026-11-14 m19 |
-| `rf.request` | — | — | ✓ 2026-11-09 c9 | fam |
-| **Server-role settings and actions, `packet.transmit`** | | | | |
-| Neighbour, `packet.transmit`, `room.post`, server actions | n/a | n/a | n/a | n/a |
-| **Continuity package, recovery, measurements** | | | | |
-| `deployment.continuity.export` | fam | ✓ 2026-11-23 b53 | fam | ✓ 2026-11-18 d17 |
-| `device.reset` scopes | fam | ✓ 2026-11-23 b54 | fam | ✓ 2026-11-23 d22 |
-| `ble.bonds`, `ble.pin.get`, key export, `device.reset` bonds | sim | sim | sim | sim |
-| Signed `posture.set` over a broker or LoRa | sim | sim | sim | sim |
-| Factory reset by rescue-console `erase` | ✓ 2026-10-24 a13 | fam | — | — |
-| Upgrade keeps identity and contacts | ✓ 2026-10-24 a15 | ✓ 2026-10-24 b10 | ✓ 2026-11-06 c6 | ✓ 2026-11-06 m14 |
-| Clock unset until a real source sets it | ✓ 2026-11-05 m3 | fam | ✓ 2026-11-05 m4 | fam |
-| `clock.back` (cable) | ✓ 2026-11-05 a27 | fam | fam | ✓ 2026-11-23 d19 |
-| Heap and loop stack measured | ✓ 2026-10-24 a22 | ✓ 2026-10-24 b16 | ✓ 2026-11-09 c9 | ✓ 2026-11-01 d3 |
-| Cable host that stops reading | fam | ✓ 2026-11-14 m21 | ✓ 2026-11-14 c14 | ✓ 2026-11-14 d15 |
-| Large requests over the cable | ✓ 2026-11-13 a59 | fam | fam | ✓ 2026-11-23 d21 |
-| Duty-cycle floor by band | ✓ 2026-11-05 m1 | fam | fam | ✓ 2026-11-23 d18 |
+| Capability | Heltec V3 | Heltec V4 | Wio L1 | T1000-E | Test |
+|---|---|---|---|---|---|
+| **Identity and enrolment** | | | | | |
+| First provisioning | ✓ 2026-11-08 a32 | ✓ 2026-10-28 b20 | ✓ 2026-11-05 m7 | ✓ 2026-11-06 d1 | `test_deployment_authority.py::test_first_provisioning_over_usb_and_the_read_back` |
+| Signed request accepted | ✓ 2026-11-06 a46 | ✓ 2026-10-28 b20 | ✓ 2026-11-05 m7 | ✓ 2026-11-06 d1 | `test_deployment_authority.py::test_a_signed_config_apply_runs_and_a_resend_runs_nothing` |
+| Unsigned request refused, enrolled | ✓ 2026-11-12 a55 | ✓ 2026-10-28 b20 | ✓ 2026-11-05 m7 | ✓ 2026-11-06 d1 | `test_deployment_authority.py::test_unsigned_writes_are_refused_once_enrolled_but_reads_work` |
+| Replay refused, stored result returned | ✓ 2026-12-24 a66 | ✓ 2026-10-28 b20 | fam | ✓ 2026-11-23 d24 | `test_deployment_authority.py::test_an_older_job_id_is_a_replay_and_a_newer_one_runs`<br>`test_deployment_authority.py::test_a_resend_at_the_mark_is_answered_and_not_run_again` |
+| Signed `deployment.reset` | fam | ✓ 2026-10-28 b20 | ✓ 2026-11-05 m7 | ✓ 2026-11-06 d1 | `test_deployment_authority.py::test_a_signed_reset_over_usb_unenrols_and_keeps_the_rest` |
+| Signed `identity.rotate` | ✓ 2026-11-06 a46 | ✓ 2026-11-06 b28 | fam | ✓ 2026-11-23 d25 | `test_identity_rotate.py::test_rotation_changes_the_key_and_keeps_everything_else` |
+| Management-channel slot bind, rotate, unbind | fam | ✓ 2026-11-23 b52 | fam | ✓ 2026-11-06 d1 | `test_mgmt_channel.py::test_the_cable_binds_a_channel_it_survives_a_reboot_and_a_native_change_makes_it_stale`<br>`test_mgmt_channel.py::test_a_confirmed_rotation_stays_and_a_reboot_while_pending_reverts_it` |
+| Recovery from a cut bootloader DFU by the release's application as a UF2 (hand-made UF2) | n/a | n/a | ✓ 2026-11-27 c18 | — | none: the simulator has no bootloader drive; the board run was by hand |
+| Channel `favourite` field reported by `channel.list` | ✓ 2026-11-27 a64 | fam | sim | sim | `test_channel_favourite.py::test_the_flag_is_set_by_channel_put_read_back_and_survives_a_reboot` |
+| Hardened posture, locked reads | ✓ 2026-10-23 a10 | ✓ 2026-11-07 b39 | fam | ✓ 2026-11-24 d29 | `test_posture_set.py::test_a_locked_cable_in_hardened_reads_only_what_identifies_the_device` |
+| Corrupt Deployment record refused | fam | ✓ 2026-10-28 b21 | fam | ✓ 2026-10-31 d5 | `test_deployment_authority.py::test_a_corrupt_record_is_never_absent` |
+| **Device interface by transport** | | | | | |
+| USB cable, request fixtures | ✓ 2026-10-24 a23 | ✓ 2026-10-24 b17 | ✓ 2026-11-06 c5 | ✓ 2026-11-06 d6 | `test_device_interface.py::test_every_request_fixture_against_the_device` |
+| BLE, request fixtures | ✓ 2026-10-24 a23 | ✓ 2026-10-24 b17 | sim | ✓ 2026-11-08 d4 | `test_device_interface.py::test_a_paired_ble_phone_gets_hello`<br>`test_device_interface.py::test_settings_over_ble_follow_the_cli_table` |
+| MQTT over TLS broker | ✓ 2026-11-05 m8 | ✓ 2026-10-24 b17 | n/a | n/a | `test_device_interface.py::test_hello_and_config_over_a_verified_broker`<br>`test_device_interface.py::test_an_unverified_broker_is_refused` |
+| LoRa point to point, Companion as target | ✓ 2026-12-24 a66 | sim | fam | ✓ 2026-11-24 d27 | `test_lora_management.py::test_a_signed_request_runs_once_and_its_signed_result_comes_back` |
+| LoRa management channel, Companion as target | sim | sim | fam | ✓ 2026-11-24 d28 | `test_lora_management.py::test_a_signed_request_runs_over_the_channel_with_the_same_result` |
+| BLE PIN pairing, default-PIN refusals | ✓ 2026-10-24 a18 | ✓ 2026-10-21 b6 | sim | ✓ 2026-11-08 d4 | `test_companion_ble.py::test_a_wrong_pin_is_disconnected_and_nothing_is_carried`<br>`test_companion_ble.py::test_with_the_default_pin_management_is_refused_and_messaging_works` |
+| Wi-Fi join, profile priority, failover | ✓ 2026-10-24 a19 | ✓ 2026-10-23 b9 | n/a | n/a | `test_companion_wifi.py::test_joins_the_highest_priority_visible_profile`<br>`test_companion_wifi.py::test_fails_over_when_the_network_disappears` |
+| Connectivity mode (BLE or Wi-Fi) | ✓ 2026-10-24 a11 | ✓ 2026-10-21 b7 | n/a | n/a | `test_connectivity_mode.py::test_switching_back_and_forth_never_brings_up_both_stacks` |
+| **Telemetry streams** | | | | | |
+| Paged inventory stream over USB | ✓ 2026-10-28 a38 | fam | fam | ✓ 2026-11-23 d20 | `test_private_streams.py::test_inventory_snapshot_carries_every_contact_and_channel_once_and_no_secret` |
+| Signed `logs` stream over MQTT | ✓ 2026-11-04 a24 | fam | n/a | n/a | `test_private_streams.py::test_a_signed_subscriber_takes_the_logs_over_a_verified_broker` |
+| Screen stream (frames, PIN withheld) | ✓ 2026-11-06 a41 | ✓ 2026-11-12 a42 | sim | n/a | `test_telemetry_streams.py::test_a_screen_frame_arrives_in_parts_and_is_what_the_display_shows`<br>`test_telemetry_streams.py::test_a_frame_that_shows_the_pairing_pin_is_withheld` |
+| Battery, LoRa counters in `status.get` | sim | ✓ 2026-11-23 b51 | sim | ✓ 2026-11-08 d4 | `test_device_interface.py::test_status_snapshot` |
+| **Compact reports and standing instructions over LoRa** | | | | | |
+| Compact report over LoRa, Companion as target | sim | sim | ✓ 2026-11-15 m25 | fam | `test_lora_management.py::test_a_companion_reports_only_on_its_bound_channel` |
+| Standing instruction over LoRa, Companion as target | ✓ 2026-12-24 a66 | sim | ✓ 2026-11-15 m25 | fam | `test_lora_management.py::test_a_standing_instruction_runs_keeps_across_a_reboot_and_can_be_removed` |
+| **Signed updates, by transport** | | | | | |
+| USB serial or DFU, signed | ✓ 2026-11-11 a53 | ✓ 2026-11-08 b37 | ✓ 2026-11-08 c8 | ✓ 2026-11-11 d13 | `test_update_install.py::test_an_enrolled_device_installs_only_on_a_signed_offer`<br>`test_update_dfu.py::test_a_dfu_offer_resets_into_the_bootloader_and_the_new_image_attests` |
+| Bad key and bad signature refused | ✓ 2026-11-11 a53 | ✓ 2026-11-08 b37 | fam | ✓ 2026-11-11 d13 | `test_updates.py::test_staging_refuses_a_wrong_signature_an_unknown_key_and_a_wrong_target` |
+| BLE, signed | ✓ 2026-11-08 a32 | ✓ 2026-11-06 b30 | n/a | n/a | `test_update_install.py::test_a_signed_offer_over_ble_installs` |
+| Broker push, signed | ✓ 2026-11-06 a39 | fam | n/a | n/a | `test_update_broker_push.py::test_a_whole_image_goes_over_a_companions_session_and_installs` |
+| HTTPS download, signed | fam | ✓ 2026-11-05 m10 | n/a | n/a | `test_update_download.py::test_an_https_download_is_encrypted_and_the_digest_decides` |
+| **Native messaging operations** | | | | | |
+| `message.send` | ✓ 2026-11-04 a25 | fam | fam | ✓ 2026-11-23 d23 | `test_message_ops.py::test_a_direct_message_reaches_a_stock_receiver_and_its_ack_is_correlated`<br>`test_message_ops.py::test_a_channel_message_reaches_a_stock_receiver_and_ends_transmitted` |
+| `inbox.list`, `inbox.ack` | ✓ 2026-11-05 a26 | fam | fam | ✓ 2026-11-24 d26 | `test_inbox.py::test_a_direct_message_is_read_and_the_stock_app_still_has_it`<br>`test_inbox.py::test_a_message_acknowledged_by_the_manager_is_still_the_stock_apps` |
+| `message.deliver` | ✓ 2026-11-05 m2 | ✓ 2026-11-14 m20 | sim | sim | `test_message_deliver.py::test_a_supplied_message_reaches_the_stock_app_marked_and_nothing_goes_on_the_air` |
+| Contacts: capacity and storage | ✓ 2026-10-22 a2 | fam | ✓ 2026-10-21 c1 | ✓ 2026-10-31 d2 | `test_contacts.py::test_capacity_and_cache_follow_the_heap_the_board_reports`<br>`test_contacts.py::test_app_sync_returns_every_stored_contact_beyond_the_cache` |
+| Contact reads: `contact.capacity`, `audit.list` | ✓ 2026-11-12 a55 | fam | ✓ 2026-11-12 c10 | ✓ 2026-11-12 d14 | `test_companion_settings_ops.py::test_contact_capacity_gives_the_cli_figures`<br>`test_audit_list.py::test_the_history_newest_first_as_the_cli_has_it` |
+| DM over LoRa, ACK confirmed | ✓ 2026-10-23 a14 | ✓ 2026-11-14 m19 | fam | ✓ 2026-11-14 m19 | `test_mesh_protocol.py::test_direct_message_is_acknowledged_flood_and_direct` |
+| `rf.request` | ✓ 2026-12-12 a68 | fam | ✓ 2026-11-09 c9 | fam | `test_lora_management.py::test_a_signed_request_runs_once_and_its_signed_result_comes_back` |
+| **Server-role settings and actions, `packet.transmit`** | | | | | |
+| Neighbour, `packet.transmit`, `room.post`, server actions | n/a | n/a | n/a | n/a | n/a |
+| **Continuity package, recovery, measurements** | | | | | |
+| `deployment.continuity.export` | fam | ✓ 2026-11-23 b53 | fam | ✓ 2026-11-18 d17 | `test_continuity.py::test_a_member_stores_the_package_and_the_cable_exports_it_unchanged_across_a_reboot` |
+| `device.reset` scopes | fam | ✓ 2026-11-23 b54 | fam | ✓ 2026-11-23 d22 | `test_device_reset.py::test_radio_goes_back_to_the_builds_default_and_nothing_else`<br>`test_device_reset.py::test_network_removes_every_stored_profile_and_keeps_the_rest`<br>`test_device_reset.py::test_contacts_removes_the_table_and_keeps_the_channels`<br>`test_device_reset.py::test_channels_keeps_only_the_public_one_and_the_contacts`<br>`test_device_reset.py::test_factory_is_the_native_reset` |
+| `ble.bonds`, `ble.pin.get`, key export, `device.reset` bonds | sim | sim | sim | sim | `test_device_reset.py::test_bonds_are_counted_and_cleared_from_the_cable_only_at_the_next_ble_start`<br>`test_ble_pin.py::test_the_cable_reads_the_pin_before_and_after_enrolment_and_a_paired_phone_never`<br>`test_key_export.py::test_clear_with_no_record_wrapped_for_the_signing_member_once_enrolled` |
+| Signed `posture.set` over a broker or LoRa | sim | sim | sim | sim | `test_deployment_authority.py::test_a_signed_posture_change_over_a_broker_lowers_and_raises`<br>`test_lora_management.py::test_a_signature_changes_the_posture_over_lora` |
+| Factory reset by rescue-console `erase` | ✓ 2026-10-24 a13 | fam | sim | sim | `test_deployment_authority.py::test_the_rescue_erase_is_a_cable_recovery_and_clears_the_marker` |
+| Upgrade keeps identity and contacts | ✓ 2026-10-24 a15 | ✓ 2026-10-24 b10 | ✓ 2026-11-06 c6 | ✓ 2026-11-06 m14 | none: the simulator runs one build, so no test upgrades from an older release |
+| Clock unset until a real source sets it | ✓ 2026-11-05 m3 | fam | ✓ 2026-11-05 m4 | fam | `test_clock_known.py::test_a_message_has_no_received_time_until_the_clock_is_set`<br>`test_clock_known.py::test_a_contacts_time_runs_the_clock_on_but_does_not_set_it` |
+| `clock.back` (cable) | ✓ 2026-11-05 a27 | fam | fam | ✓ 2026-11-23 d19 | `test_companion_settings_ops.py::test_clock_back_from_the_cable_goes_back_says_how_far_and_is_audited` |
+| Heap and loop stack measured | ✓ 2026-10-24 a22 | ✓ 2026-10-24 b16 | ✓ 2026-11-09 c9 | ✓ 2026-11-01 d3 | none: a simulated node has no board heap or loop stack; CI bounds the stack from the call graph |
+| Cable host that stops reading | fam | ✓ 2026-11-14 m21 | ✓ 2026-11-14 c14 | ✓ 2026-11-14 d15 | `test_lora_management.py::test_an_rf_reply_waits_for_room_behind_observations` |
+| Large requests over the cable | ✓ 2026-11-13 a59 | fam | fam | ✓ 2026-11-23 d21 | `test_device_interface.py::test_a_request_split_over_several_frames`<br>`test_provenance.py::test_the_largest_config_apply_answers_signed_well_under_the_limit` |
+| Duty-cycle floor by band | ✓ 2026-11-05 m1 | fam | fam | ✓ 2026-11-23 d18 | `test_duty_cycle.py::test_sustained_load_stays_within_the_regulatory_limit`<br>`test_duty_cycle.py::test_get_dutycycle_reports_band_limit_floor_and_use` |
 
 ## Repeater
 
-| Capability | Heltec V3 | Heltec V4 | Wio L1 | T1000-E |
-|---|---|---|---|---|
-| **Identity and enrolment** | | | | |
-| First provisioning | fam | ✓ 2026-11-08 m16 | ✓ 2026-11-14 c15 | ✓ 2026-11-06 d10 |
-| Signed request accepted | ✓ 2026-11-05 m11 | ✓ 2026-11-05 m11 | ✓ 2026-11-14 c15 | ✓ 2026-11-14 d16 |
-| Unsigned request refused | ✓ 2026-11-05 m12 | ✓ 2026-11-12 b44 | ✓ 2026-11-14 c15 | ✓ 2026-11-14 d16 |
-| Signed `deployment.reset` | fam | ✓ 2026-11-23 b57 | ✓ 2026-10-29 c2* | ✓ 2026-11-06 d10 |
-| Management-channel slot, `identity.rotate` | ✓ 2026-11-05 m11 | ✓ 2026-11-05 m11 | — | — |
-| **Device interface by transport** | | | | |
-| USB console, request fixtures | ✓ 2026-10-25 a29 | ✓ 2026-10-25 b18 | ✓ 2026-11-06 c5 | ✓ 2026-11-06 d6 |
-| BLE | n/a | n/a | n/a | n/a |
-| MQTT over TLS broker | ✓ 2026-11-05 m12 | ✓ 2026-11-05 m12 | n/a | n/a |
-| LoRa point to point | ✓ 2026-12-24 a67 | ✓ 2026-11-08 m16 | ✓ 2026-11-14 c15 | ✓ 2026-11-14 d16 |
-| LoRa management channel | fam | ✓ 2026-11-08 m16 | — | — |
-| Stock remote-admin CLI over LoRa | ✓ 2026-10-22 a7 | fam | — | — |
-| Long console lines (to 1,600 B, the limit before v0.3.21) | fam | ✓ 2026-11-04 b27 | — | — |
-| Console request line of 4,096 B (`limits.line_bytes`) | fam | ✓ 2026-11-26 b60 | — | — |
-| nRF52 hardware watchdog | n/a | n/a | — | ✓ 2026-11-25 d33 |
-| Reports kept for later (`keep`, `report.list`, `report.ack`), ESP32 flash path | fam | ✓ 2026-11-26 b62 | — | — |
-| **Telemetry streams** | | | | |
-| Signed `logs` stream over broker | ✓ 2026-11-05 m12 | ✓ 2026-11-05 m12 | n/a | n/a |
-| `runtime` stream, heap floor flag | fam | ✓ 2026-11-11 b42 | — | — |
-| `radio` stream counters over MQTT | fam | ✓ 2026-11-12 b47 | n/a | n/a |
-| Screen stream | ✓ 2026-11-06 a41 | — | — | n/a |
-| **Compact reports and standing instructions over LoRa** | | | | |
-| Signed compact report over LoRa | fam | ✓ 2026-11-08 m16 | ✓ 2026-11-14 c15 | ✓ 2026-11-14 d16 |
-| `standing.put`, `standing.remove` over LoRa | ✓ 2026-12-24 a67 | ✓ 2026-11-08 m16 | fam | ✓ 2026-11-14 d16 |
-| Scheduled report runs, survives reboot | fam | ✓ 2026-11-08 m15 | — | — |
-| **Signed updates, by transport** | | | | |
-| USB console, signed | fam | ✓ 2026-11-11 b41 | — | — |
-| BLE | n/a | n/a | n/a | n/a |
-| Broker push, signed | — | — | n/a | n/a |
-| HTTPS download, signed (offer over broker) | fam | ✓ 2026-11-12 b45 | n/a | n/a |
-| Serial DFU by the bootloader, signed | n/a | n/a | — | — |
-| **Native messaging operations** | | | | |
-| `message.send`, inbox, `message.deliver`, contacts | n/a | n/a | n/a | n/a |
-| **Server-role settings and actions, `packet.transmit`** | | | | |
-| `packet.transmit` | fam | ✓ 2026-11-14 b48 | ✓ 2026-11-14 m18 | ✓ 2026-11-14 m18 |
-| Repeating beside a manager packet | — | — | ✓ 2026-11-14 m19 | fam |
-| `neighbour.list`, `discover.neighbors` | fam | ✓ 2026-11-12 b43 | ✓ 2026-11-06 c6 | fam |
-| Server reads: `board.get`, `sensor.list`, `gps.get`, `audit.list` | fam | ✓ 2026-11-12 b43 | fam | ✓ 2026-11-25 d32 |
-| Signed `config.apply` of flood limits | fam | ✓ 2026-11-12 b46 | fam | ✓ 2026-11-25 d32 |
-| Signed `stats.clear` over MQTT | fam | ✓ 2026-11-12 b47 | n/a | n/a |
-| Other v0.3.3 server settings and actions, signed | sim | sim | sim | sim |
-| Unsigned server writes refused (`log.*`, `clock.reset`, ...) | fam | ✓ 2026-11-12 b44 | fam | ✓ 2026-11-25 d32 |
-| Stale remote-admin login refused, audited | fam | ✓ 2026-11-08 m6 | — | — |
-| Duty-cycle floor | ✓ 2026-10-17 a8 | fam | fam | ✓ 2026-11-25 d32 |
-| **Continuity package, recovery, measurements** | | | | |
-| `deployment.continuity.export` | fam | ✓ 2026-11-23 b59 | fam | ✓ 2026-11-25 d31 |
-| `device.reset` scopes, factory reset | fam | ✓ 2026-11-23 b58 | fam | ✓ 2026-11-25 d30 |
-| Heap and loop stack with a verified session | ✓ 2026-11-05 m13 | ✓ 2026-11-05 m13 | fam | ✓ 2026-11-06 d10 |
-| Role installed by serial DFU over a Companion's store | n/a | n/a | — | ✓ 2026-11-07 d7 |
+| Capability | Heltec V3 | Heltec V4 | Wio L1 | T1000-E | Test |
+|---|---|---|---|---|---|
+| **Identity and enrolment** | | | | | |
+| First provisioning | fam | ✓ 2026-11-08 m16 | ✓ 2026-11-14 c15 | ✓ 2026-11-06 d10 | `test_deployment_authority_server.py::test_first_provisioning_over_the_console_and_the_read_back` |
+| Signed request accepted | ✓ 2026-11-05 m11 | ✓ 2026-11-05 m11 | ✓ 2026-11-14 c15 | ✓ 2026-11-14 d16 | `test_deployment_authority_server.py::test_a_signed_config_apply_runs_once_and_its_duplicate_and_replay_run_nothing` |
+| Unsigned request refused | ✓ 2026-11-05 m12 | ✓ 2026-11-12 b44 | ✓ 2026-11-14 c15 | ✓ 2026-11-14 d16 | `test_deployment_authority_server.py::test_unsigned_writes_are_refused_once_enrolled_over_the_console` |
+| Signed `deployment.reset` | fam | ✓ 2026-11-23 b57 | ✓ 2026-10-29 c2* | ✓ 2026-11-06 d10 | `test_deployment_authority_server.py::test_a_signed_reset_over_the_console_unenrols_and_keeps_the_rest` |
+| Management-channel slot, `identity.rotate` | ✓ 2026-11-05 m11 | ✓ 2026-11-05 m11 | sim | sim | `test_mgmt_channel_server.py::test_the_cable_binds_the_one_slot_and_it_survives_a_reboot`<br>`test_identity_rotate.py::test_a_server_rotation_changes_the_key_drops_the_acl_and_keeps_the_rest` |
+| **Device interface by transport** | | | | | |
+| USB console, request fixtures | ✓ 2026-10-25 a29 | ✓ 2026-10-25 b18 | ✓ 2026-11-06 c5 | ✓ 2026-11-06 d6 | `test_device_interface_server.py::test_every_request_fixture_against_a_server` |
+| BLE | n/a | n/a | n/a | n/a | n/a |
+| MQTT over TLS broker | ✓ 2026-11-05 m12 | ✓ 2026-11-05 m12 | n/a | n/a | `test_server_mqtt.py::test_a_server_answers_the_device_interface_over_a_verified_broker` |
+| LoRa point to point | ✓ 2026-12-24 a67 | ✓ 2026-11-08 m16 | ✓ 2026-11-14 c15 | ✓ 2026-11-14 d16 | `test_lora_management.py::test_a_signed_request_runs_once_and_its_signed_result_comes_back` |
+| LoRa management channel | fam | ✓ 2026-11-08 m16 | sim | sim | `test_lora_management.py::test_a_signed_request_runs_over_the_channel_with_the_same_result` |
+| Stock remote-admin CLI over LoRa | ✓ 2026-10-22 a7 | fam | sim | sim | `test_postures_admin.py::test_hardened_remote_admin_is_read_only_plus_reboot` |
+| Long console lines (to 1,600 B, the limit before v0.3.21) | fam | ✓ 2026-11-04 b27 | sim | sim | `test_console_line.py::test_a_line_that_just_fits_still_runs` |
+| Console request line of 4,096 B (`limits.line_bytes`) | fam | ✓ 2026-11-26 b60 | sim | sim | `test_device_interface_server.py::test_the_line_bound_counts_the_envelope_after_the_prefix` |
+| nRF52 hardware watchdog | n/a | n/a | — | ✓ 2026-11-25 d33 | none: the simulator has no hardware watchdog |
+| Reports kept for later (`keep`, `report.list`, `report.ack`), ESP32 flash path | fam | ✓ 2026-11-26 b62 | sim | sim | `test_kept_reports.py::test_a_keeping_instruction_keeps_signed_reports_nobody_heard`<br>`test_kept_reports.py::test_report_ack_releases_what_was_listed_and_a_reboot_keeps_the_rest` |
+| **Telemetry streams** | | | | | |
+| Signed `logs` stream over broker | ✓ 2026-11-05 m12 | ✓ 2026-11-05 m12 | n/a | n/a | `test_server_mqtt.py::test_signed_logs_over_a_verified_broker_on_a_server` |
+| `runtime` stream, heap floor flag | fam | ✓ 2026-11-11 b42 | sim | sim | `test_heap_floor_server.py::test_the_runtime_stream_carries_heap_low_on_a_server` |
+| `radio` stream counters over MQTT | fam | ✓ 2026-11-12 b47 | n/a | n/a | `test_server_mqtt.py::test_the_radio_counters_move_over_the_broker_and_a_signed_clear_zeroes_them` |
+| Screen stream | ✓ 2026-11-06 a41 | sim | sim | n/a | `test_telemetry_streams.py::test_a_repeater_with_a_display_streams_it_over_the_console_and_one_without_has_no_stream` |
+| **Compact reports and standing instructions over LoRa** | | | | | |
+| Signed compact report over LoRa | fam | ✓ 2026-11-08 m16 | ✓ 2026-11-14 c15 | ✓ 2026-11-14 d16 | `test_lora_management.py::test_a_report_now_reaches_the_manager_signed_with_what_was_asked` |
+| `standing.put`, `standing.remove` over LoRa | ✓ 2026-12-24 a67 | ✓ 2026-11-08 m16 | fam | ✓ 2026-11-14 d16 | `test_lora_management.py::test_a_standing_instruction_runs_keeps_across_a_reboot_and_can_be_removed` |
+| Scheduled report runs, survives reboot | fam | ✓ 2026-11-08 m15 | sim | sim | `test_lora_management.py::test_a_standing_instruction_runs_keeps_across_a_reboot_and_can_be_removed` |
+| **Signed updates, by transport** | | | | | |
+| USB console, signed | fam | ✓ 2026-11-11 b41 | sim | sim | `test_update_server.py::test_a_signed_offer_over_the_console_installs` |
+| BLE | n/a | n/a | n/a | n/a | n/a |
+| Broker push, signed | sim | sim | n/a | n/a | `test_update_broker_push.py::test_a_whole_image_goes_over_the_session_and_installs` |
+| HTTPS download, signed (offer over broker) | fam | ✓ 2026-11-12 b45 | n/a | n/a | `test_update_server.py::test_a_signed_offer_over_the_broker_has_the_server_fetch_the_image` |
+| Serial DFU by the bootloader, signed | n/a | n/a | sim | sim | `test_update_dfu.py::test_a_dfu_offer_resets_into_the_bootloader_and_the_new_image_attests` |
+| **Native messaging operations** | | | | | |
+| `message.send`, inbox, `message.deliver`, contacts | n/a | n/a | n/a | n/a | n/a |
+| **Server-role settings and actions, `packet.transmit`** | | | | | |
+| `packet.transmit` | fam | ✓ 2026-11-14 b48 | ✓ 2026-11-14 m18 | ✓ 2026-11-14 m18 | `test_packet_transmit.py::test_a_repeater_transmits_a_captured_packet_once_and_a_stock_companion_receives_it` |
+| Repeating beside a manager packet | sim | sim | ✓ 2026-11-14 m19 | fam | `test_packet_transmit.py::test_a_repeater_goes_on_repeating_beside_a_managers_packet` |
+| `neighbour.list`, `discover.neighbors` | fam | ✓ 2026-11-12 b43 | ✓ 2026-11-06 c6 | fam | `test_server_actions_ops.py::test_the_repeater_lists_removes_and_discovers_neighbours` |
+| Server reads: `board.get`, `sensor.list`, `gps.get`, `audit.list` | fam | ✓ 2026-11-12 b43 | fam | ✓ 2026-11-25 d32 | `test_server_settings_ops.py::test_board_get_is_a_read_of_what_the_board_can_tell`<br>`test_server_gps_sensor_ops.py::test_sensor_settings_list_in_pages_get_and_set`<br>`test_audit_list.py::test_the_repeater_console_has_it_too` |
+| Signed `config.apply` of flood limits | fam | ✓ 2026-11-12 b46 | fam | ✓ 2026-11-25 d32 | `test_server_settings_ops.py::test_the_flood_limits_are_keys_of_the_cli_range` |
+| Signed `stats.clear` over MQTT | fam | ✓ 2026-11-12 b47 | n/a | n/a | `test_server_mqtt.py::test_the_radio_counters_move_over_the_broker_and_a_signed_clear_zeroes_them` |
+| Other v0.3.3 server settings and actions, signed | sim | sim | sim | sim | `test_server_actions_ops.py::test_stats_clear_temp_radio_and_clock_reset`<br>`test_server_actions_ops.py::test_the_packet_log_starts_stops_reads_in_pages_and_erases`<br>`test_server_settings_ops.py::test_the_board_writes_take_the_cli_answer` |
+| Unsigned server writes refused (`log.*`, `clock.reset`, ...) | fam | ✓ 2026-11-12 b44 | fam | ✓ 2026-11-25 d32 | `test_server_actions_ops.py::test_an_enrolled_server_refuses_each_unsigned_write` |
+| Stale remote-admin login refused, audited | fam | ✓ 2026-11-08 m6 | sim | sim | `test_stale_login.py::test_a_stale_login_is_refused_and_audited` |
+| Duty-cycle floor | ✓ 2026-10-17 a8 | fam | fam | ✓ 2026-11-25 d32 | `test_duty_cycle.py::test_sustained_load_stays_within_the_regulatory_limit` |
+| **Continuity package, recovery, measurements** | | | | | |
+| `deployment.continuity.export` | fam | ✓ 2026-11-23 b59 | fam | ✓ 2026-11-25 d31 | `test_continuity.py::test_a_server_holds_and_exports_one_too` |
+| `device.reset` scopes, factory reset | fam | ✓ 2026-11-23 b58 | fam | ✓ 2026-11-25 d30 | `test_device_reset.py::test_radio_goes_back_to_the_builds_default_and_nothing_else`<br>`test_device_reset.py::test_factory_is_the_native_reset` |
+| Heap and loop stack with a verified session | ✓ 2026-11-05 m13 | ✓ 2026-11-05 m13 | fam | ✓ 2026-11-06 d10 | none: a simulated node has no board heap or loop stack; CI bounds the stack from the call graph |
+| Role installed by serial DFU over a Companion's store | n/a | n/a | — | ✓ 2026-11-07 d7 | none: no simulator test starts one role on the store of another |
 
 ## Room server
 
-| Capability | Heltec V3 | Heltec V4 | Wio L1 | T1000-E |
-|---|---|---|---|---|
-| **Identity and enrolment** | | | | |
-| First provisioning | fam | ✓ 2026-11-08 m16 | fam | ✓ 2026-11-06 d8 |
-| Signed request accepted | ✓ 2026-11-05 m11 | ✓ 2026-11-05 m11 | ✓ 2026-11-15 m22 | ✓ 2026-11-06 d8 |
-| Unsigned request refused | ✓ 2026-11-05 m12 | ✓ 2026-11-12 b44 | fam | ✓ 2026-11-15 m23 |
-| Signed `deployment.reset` | fam | ✓ 2026-11-23 b57 | fam | ✓ 2026-11-06 d8 |
-| Management-channel slot, `identity.rotate` | ✓ 2026-11-05 m11 | ✓ 2026-11-05 m11 | — | — |
-| **Device interface by transport** | | | | |
-| USB console, request fixtures | fam | ✓ 2026-10-25 b19 | ✓ 2026-11-06 c5 | ✓ 2026-11-06 d8 |
-| BLE | n/a | n/a | n/a | n/a |
-| MQTT over TLS broker | ✓ 2026-11-05 m12 | ✓ 2026-11-05 m12 | n/a | n/a |
-| LoRa point to point | fam | ✓ 2026-11-08 m16 | — | — |
-| LoRa management channel | fam | ✓ 2026-11-08 m16 | — | — |
-| Stock remote-admin CLI over LoRa | — | — | — | — |
-| **Telemetry streams** | | | | |
-| Signed `logs` stream over broker | ✓ 2026-11-05 m12 | ✓ 2026-11-05 m12 | n/a | n/a |
-| Screen stream | — | — | — | n/a |
-| **Compact reports and standing instructions over LoRa** | | | | |
-| Signed compact report over LoRa | fam | ✓ 2026-11-08 m16 | — | — |
-| `standing.put`, `standing.remove` over LoRa | fam | ✓ 2026-11-08 m16 | — | — |
-| **Signed updates, by transport** | | | | |
-| USB console, signed | fam | ✓ 2026-11-23 b55 | — | — |
-| BLE | n/a | n/a | n/a | n/a |
-| Broker push, signed | — | — | n/a | n/a |
-| HTTPS download, signed | — | — | n/a | n/a |
-| Serial DFU by the bootloader, signed | n/a | n/a | — | — |
-| **Native messaging operations** | | | | |
-| `message.send`, inbox, `message.deliver`, contacts | n/a | n/a | n/a | n/a |
-| **Server-role settings and actions, `packet.transmit`** | | | | |
-| `packet.transmit` | n/a | n/a | n/a | n/a |
-| Server reads (`neighbour.list` answers not-on-this-device) | fam | ✓ 2026-11-12 b43 | fam | ✓ 2026-11-25 d32 |
-| Unsigned server writes refused (`room.post`, `log.*`, ...) | fam | ✓ 2026-11-12 b44 | fam | ✓ 2026-11-25 d32 |
-| `room.post`, signed | fam | ✓ 2026-11-23 b56 | ✓ 2026-11-15 m22 | ✓ 2026-11-15 m22 |
-| Other v0.3.3 server settings and actions, signed | sim | sim | sim | sim |
-| Stale remote-admin login refused, audited | fam | ✓ 2026-11-08 m6 | — | — |
-| **Continuity package, recovery, measurements** | | | | |
-| `deployment.continuity.export` | fam | ✓ 2026-11-23 b59 | fam | ✓ 2026-11-25 d31 |
-| `device.reset` scopes, factory reset | fam | ✓ 2026-11-23 b58 | fam | ✓ 2026-11-25 d30 |
-| Heap and loop stack with a verified session | ✓ 2026-11-05 m13 | ✓ 2026-11-05 m13 | fam | ✓ 2026-11-06 d8 |
-| Role installed by serial DFU over a Companion's store | n/a | n/a | — | ✓ 2026-11-07 d7 |
+| Capability | Heltec V3 | Heltec V4 | Wio L1 | T1000-E | Test |
+|---|---|---|---|---|---|
+| **Identity and enrolment** | | | | | |
+| First provisioning | fam | ✓ 2026-11-08 m16 | fam | ✓ 2026-11-06 d8 | `test_deployment_authority_server.py::test_first_provisioning_over_the_console_and_the_read_back` |
+| Signed request accepted | ✓ 2026-11-05 m11 | ✓ 2026-11-05 m11 | ✓ 2026-11-15 m22 | ✓ 2026-11-06 d8 | `test_deployment_authority_server.py::test_a_signed_config_apply_runs_once_and_its_duplicate_and_replay_run_nothing` |
+| Unsigned request refused | ✓ 2026-11-05 m12 | ✓ 2026-11-12 b44 | fam | ✓ 2026-11-15 m23 | `test_deployment_authority_server.py::test_unsigned_writes_are_refused_once_enrolled_over_the_console` |
+| Signed `deployment.reset` | fam | ✓ 2026-11-23 b57 | fam | ✓ 2026-11-06 d8 | `test_deployment_authority_server.py::test_a_signed_reset_over_the_console_unenrols_and_keeps_the_rest` |
+| Management-channel slot, `identity.rotate` | ✓ 2026-11-05 m11 | ✓ 2026-11-05 m11 | sim | sim | `test_mgmt_channel_server.py::test_the_cable_binds_the_one_slot_and_it_survives_a_reboot`<br>`test_identity_rotate.py::test_a_server_rotation_changes_the_key_drops_the_acl_and_keeps_the_rest` |
+| **Device interface by transport** | | | | | |
+| USB console, request fixtures | fam | ✓ 2026-10-25 b19 | ✓ 2026-11-06 c5 | ✓ 2026-11-06 d8 | `test_device_interface_server.py::test_every_request_fixture_against_a_server` |
+| BLE | n/a | n/a | n/a | n/a | n/a |
+| MQTT over TLS broker | ✓ 2026-11-05 m12 | ✓ 2026-11-05 m12 | n/a | n/a | `test_server_mqtt.py::test_a_server_answers_the_device_interface_over_a_verified_broker` |
+| LoRa point to point | fam | ✓ 2026-11-08 m16 | sim | sim | `test_lora_management.py::test_a_signed_request_runs_once_and_its_signed_result_comes_back` |
+| LoRa management channel | fam | ✓ 2026-11-08 m16 | sim | sim | `test_lora_management.py::test_a_signed_request_runs_over_the_channel_with_the_same_result` |
+| Stock remote-admin CLI over LoRa | sim | sim | sim | sim | `test_postures_admin.py::test_hardened_remote_admin_is_read_only_plus_reboot` |
+| **Telemetry streams** | | | | | |
+| Signed `logs` stream over broker | ✓ 2026-11-05 m12 | ✓ 2026-11-05 m12 | n/a | n/a | `test_server_mqtt.py::test_signed_logs_over_a_verified_broker_on_a_server` |
+| Screen stream | — | — | — | n/a | none: no simulated Room server has a screen |
+| **Compact reports and standing instructions over LoRa** | | | | | |
+| Signed compact report over LoRa | fam | ✓ 2026-11-08 m16 | sim | sim | `test_lora_management.py::test_a_report_now_reaches_the_manager_signed_with_what_was_asked` |
+| `standing.put`, `standing.remove` over LoRa | fam | ✓ 2026-11-08 m16 | sim | sim | `test_lora_management.py::test_a_standing_instruction_runs_keeps_across_a_reboot_and_can_be_removed` |
+| **Signed updates, by transport** | | | | | |
+| USB console, signed | fam | ✓ 2026-11-23 b55 | sim | sim | `test_update_server.py::test_a_signed_offer_over_the_console_installs` |
+| BLE | n/a | n/a | n/a | n/a | n/a |
+| Broker push, signed | sim | sim | n/a | n/a | `test_update_broker_push.py::test_a_whole_image_goes_over_the_session_and_installs` |
+| HTTPS download, signed | sim | sim | n/a | n/a | `test_update_server.py::test_a_signed_offer_over_the_broker_has_the_server_fetch_the_image` |
+| Serial DFU by the bootloader, signed | n/a | n/a | sim | sim | `test_update_dfu.py::test_a_dfu_offer_resets_into_the_bootloader_and_the_new_image_attests` |
+| **Native messaging operations** | | | | | |
+| `message.send`, inbox, `message.deliver`, contacts | n/a | n/a | n/a | n/a | n/a |
+| **Server-role settings and actions, `packet.transmit`** | | | | | |
+| `packet.transmit` | n/a | n/a | n/a | n/a | n/a |
+| Server reads (`neighbour.list` answers not-on-this-device) | fam | ✓ 2026-11-12 b43 | fam | ✓ 2026-11-25 d32 | `test_server_settings_ops.py::test_board_get_is_a_read_of_what_the_board_can_tell`<br>`test_server_gps_sensor_ops.py::test_sensor_settings_list_in_pages_get_and_set` |
+| Unsigned server writes refused (`room.post`, `log.*`, ...) | fam | ✓ 2026-11-12 b44 | fam | ✓ 2026-11-25 d32 | `test_server_actions_ops.py::test_an_enrolled_server_refuses_each_unsigned_write` |
+| `room.post`, signed | fam | ✓ 2026-11-23 b56 | ✓ 2026-11-15 m22 | ✓ 2026-11-15 m22 | `test_server_actions_ops.py::test_the_room_server_posts` |
+| Other v0.3.3 server settings and actions, signed | sim | sim | sim | sim | `test_server_actions_ops.py::test_stats_clear_temp_radio_and_clock_reset`<br>`test_server_actions_ops.py::test_the_packet_log_starts_stops_reads_in_pages_and_erases`<br>`test_server_settings_ops.py::test_the_board_writes_take_the_cli_answer` |
+| Stale remote-admin login refused, audited | fam | ✓ 2026-11-08 m6 | sim | sim | `test_stale_login.py::test_a_stale_login_is_refused_and_audited` |
+| **Continuity package, recovery, measurements** | | | | | |
+| `deployment.continuity.export` | fam | ✓ 2026-11-23 b59 | fam | ✓ 2026-11-25 d31 | `test_continuity.py::test_a_server_holds_and_exports_one_too` |
+| `device.reset` scopes, factory reset | fam | ✓ 2026-11-23 b58 | fam | ✓ 2026-11-25 d30 | `test_device_reset.py::test_radio_goes_back_to_the_builds_default_and_nothing_else`<br>`test_device_reset.py::test_factory_is_the_native_reset` |
+| Heap and loop stack with a verified session | ✓ 2026-11-05 m13 | ✓ 2026-11-05 m13 | fam | ✓ 2026-11-06 d8 | none: a simulated node has no board heap or loop stack; CI bounds the stack from the call graph |
+| Role installed by serial DFU over a Companion's store | n/a | n/a | — | ✓ 2026-11-07 d7 | none: no simulator test starts one role on the store of another |
+
+## Operations no simulator test sees answered
+
+An operation a role offers in `hello` is answered `ok` by that role in a simulator test, apart from these. `ci/matrix_check.py` fails a full run that finds another, or one of these answered after all.
+
+| Operation | Roles | Why |
+|---|---|---|
+| `board.adc.set` | Repeater, Room server | the simulated board has no adjustable battery divider, so its answer is `unsupported` |
 
 ## Since v0.4.0
 
-The cells above predate the v0.4.0 checks. Those are recorded in [hardware evidence](HARDWARE_VERIFIED.md#v040-release-meshcore-1190-base) and are not yet laid out by cell, so a cell here that reads `—` for one of them is not a statement that it has not run. What has run, by board and role, for v0.4.0:
+Almost every `✓` above is older than v0.4.0. The later checks are in [hardware evidence](HARDWARE_VERIFIED.md#v040-release-meshcore-1190-base), for v0.4.0 and for v0.4.1 to v0.4.21. Of the rows above that had no mark, they decide one: `rf.request` on a Heltec V3 Companion. The others repeat a row that has its `✓`, or check something no row names (discovery by mDNS, Wi-Fi back-off, the advert interval). What ran for v0.4.0 itself:
 
 - **The release's own files flashed and read:** Heltec V3 Companion (standalone), Heltec V4 Repeater, Wio Tracker L1 USB Companion, T1000-E BLE Companion. No other board or role.
 - **`cli.run` over USB:** Heltec V3, 30 of 30.
@@ -215,9 +227,9 @@ The cells above predate the v0.4.0 checks. Those are recorded in [hardware evide
 
 ## Known gaps
 
-Every `—` above is a gap; a `fam` cell is not. A `—` in a family whose other board also has none, or in a board-specific hardware row, is what conformance still needs. These are the larger ones.
+Every `sim` and every `—` above is a gap on hardware; a `fam` cell is not. One in a family whose other board also has no `✓`, or in a board-specific hardware row, is what conformance still needs. These are the larger ones.
 
-- **LoRa management with a Companion as the target, on a Heltec board.** The T1000-E Companion answered on both paths, one hop (the Wio cells take `fam` from it). The Heltec V3 Companion answered point to point and returned the stored result for a resend under the same `xid` (`a66`); on the management channel its change took effect but the reply was lost. A flood across a hop, `rf.request` on its own, and a Heltec V4 Companion as the target have no row. Multi-frame replies still lose a frame now and then.
+- **LoRa management with a Companion as the target, on a Heltec board.** The T1000-E Companion answered on both paths, one hop (the Wio cells take `fam` from it). The Heltec V3 Companion answered point to point and returned the stored result for a resend under the same `xid` (`a66`); on the management channel its change took effect but the reply was lost. A flood across a hop and a Heltec V4 Companion as the target have no row. `rf.request` was admitted and its frame sent on a Heltec V3 (`a68`), with no reply recorded. Multi-frame replies still lose a frame now and then.
 - **LoRa management of a Heltec V3 Repeater or Room server.** The V3 Repeater answered point to point and took `standing.put` and `standing.remove` (`a67`); on the management channel its change took effect but the reply was lost, and `report.now` was refused for the duty window in the same run. The V3 Room server has not been the target.
 - **Room server on the Wio Tracker L1.** The fixtures (24 of 24), a stock GETTING_STARTED run and a signed `room.post` are recorded. First provisioning, an unsigned refusal, LoRa and updates are not.
 - **Room server on the T1000-E.** Console fixtures, enrolment, a signed `room.post` and an unsigned request refused are recorded. No LoRa mark and no update. One LoRa management run on the Wio Tracker L1 and T1000-E pair names a Room server, but not which board held it.
@@ -272,6 +284,7 @@ Each code is a row of [HARDWARE_VERIFIED](HARDWARE_VERIFIED.md) under the named 
 - `a65` Heltec V3: Heap with a TLS broker session, and a reconnect (v0.3.20 release)
 - `a66` Heltec V3: LoRa management with a Companion as the target (Heltec V3 standalone Companion, enrolled with the public test keys; a Heltec V4 Companion ...
 - `a67` Heltec V3: LoRa management with a Repeater as the target (Heltec V3 Repeater, the v0.4.20 `Heltec_v3_repeater` image ...
+- `a68` v0.4.1 to v0.4.21 releases: v0.4.14 on a Heltec V3 Companion, `rf.request` just after boot: `busy` while the duty window was full, then admitted and its frame sent (no reply recorded)
 - `b6` Heltec V4: Default-PIN BLE refusals
 - `b7` Heltec V4: Connectivity mode
 - `b9` Heltec V4: Wi-Fi failover between two access points

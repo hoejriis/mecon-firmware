@@ -55,6 +55,9 @@ jobs:
         # Relative links resolve, the forge is linked only for its tracker, CI and releases, mirror links name real paths
         # (ci/doc_links.py, Issue #146). Runs on every change, a documentation-only one included.
         run: python3 ci/doc_links.py
+      - name: Conformance matrix
+        # Every row names a test or script that exists, or why there is none, and its cells follow (ci/matrix_check.py, Issue #201)
+        run: python3 ci/matrix_check.py
       - id: paths
         env:
           FORGE_TOKEN: ${{ github.token }}

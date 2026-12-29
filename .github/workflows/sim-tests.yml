@@ -183,5 +183,27 @@ jobs:
           elif [ "$MODE" = files ]; then
             python3 -m pytest $FILES -v
           else
-            python3 -m pytest sim/tests --shard ${{ matrix.shard }}/6 -v
+            python3 -m pytest sim/tests --shard ${{ matrix.shard }}/6 -v --record record-${{ matrix.shard }}.json
           fi
+      - name: What this shard's tests did, for the matrix job
+        if: needs.plan.outputs.mode == 'full' && github.event.inputs.pytest_args == ''
+        uses: forgejo/upload-artifact@v4
+        with:
+          name: sim-record-${{ matrix.shard }}
+          path: record-${{ matrix.shard }}.json
+          retention-days: 7
+
+  matrix:
+    # The conformance matrix against this run: each row's tests passed on a node of the row's role, and every operation a
+    # device offers was answered ok (ci/matrix_check.py, Issue #201). Only a full run can say so.
+    needs: [plan, sim]
+    if: needs.plan.outputs.mode == 'full' && github.event.inputs.pytest_args == ''
+    runs-on: ${{ github.server_url == 'https://github.com' && 'ubuntu-latest' || 'short' }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: forgejo/download-artifact@v4
+        with:
+          pattern: sim-record-*
+          path: records
+      - run: python3 ci/matrix_check.py --results records/*/*.json
