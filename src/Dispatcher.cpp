@@ -138,7 +138,11 @@ uint32_t Dispatcher::getCADFailRetryDelay() const {
   return 200;
 }
 uint32_t Dispatcher::getCADFailMaxDuration() const {
-  return 4000;   // 4 seconds
+  // Stock forces a send after 4 s of a busy channel, in case the radio is stuck. At a slow setting a full packet is on the
+  // air for close to 2 s (SF10/BW125) or more, so ordinary back-to-back flood repeats keep the channel busy past 4 s and
+  // the forced send lands on a packet still on the air. The wait is at least three of the longest packets' airtime.
+  const uint32_t three = 3 * _radio->getEstAirtimeFor(MAX_TRANS_UNIT);
+  return three > 4000 ? three : 4000;
 }
 
 void Dispatcher::loop() {

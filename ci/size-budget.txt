@@ -153,11 +153,13 @@
 # The debug ring (Issue #127): 64 entries of this boot and 16 of the boot before, 96 B each (32 and 8 on nRF52), in
 # no-init RAM, plus the debug stream and debug.list. CI's memory job measured 33 cells over, RAM +2.0 to +8.5 KB and flash
 # +1.2 to +6.1 KB. Each raised to the measured use rounded up to a whole KB.
+# The CAD wait follows the airtime of the longest packet (Issue #148): CI's memory job measured Heltec_v3_repeater
+# 1,643,524 B (+4) and WioTrackerL1_room_server 702,484 B (+20) over. Each raised to the measured use rounded up to a whole KB.
 Heltec_v3_companion_radio_ble           1477632     128000
 Heltec_v3_companion_radio_standalone    1887232     150528
 Heltec_v3_companion_radio_usb            731136      41984
 Heltec_v3_companion_radio_wifi          1464320     124928
-Heltec_v3_repeater                      1643520      95232
+Heltec_v3_repeater                      1644544      95232
 Heltec_v3_room_server                   1624064      98304
 heltec_v4_companion_radio_ble           1498112     128000
 heltec_v4_companion_radio_standalone    1874944     150528
@@ -172,7 +174,7 @@ t1000e_room_server                       575488      53248
 WioTrackerL1_companion_radio_ble         701440      100352
 WioTrackerL1_companion_radio_usb         705536      96256
 WioTrackerL1_repeater                    731136      57344
-WioTrackerL1_room_server                 702464      60416
+WioTrackerL1_room_server                 703488      60416
 WioTrackerL1_loader                       15360       4096
 # NimBLE twins (Issue #68, docs/NIMBLE_EVALUATION.md) and the LilyGo T-LoRa Bluedroid build they are compared with.
 LilyGo_TLora_V2_1_1_6_companion_radio_ble           1545216      82944

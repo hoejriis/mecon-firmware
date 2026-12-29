@@ -60,8 +60,8 @@ def test_every_channel_reply_arrives_whole_at_sf10_with_repeaters_in_range(ether
             missing.append(k)   # a reply went out and did not arrive whole, or the request never got through in TRIES
     print("target lora", d.i.request("status.get")["result"].get("lora"), "reply bytes", sorted(sizes))
     print("manager heard (frame idx, time) of the last reply", m.i.request("lora.trace")["result"]["heard"][:12])
-    # Without the channel waits none of the ten arrives whole. On lock-step time the run is the same every time, whatever the
-    # host load: one reply in ten (request 9) still loses its first frame to a repeater's late copy of the request
-    # (Issue #148, which tightens this back to none).
-    assert len(missing) <= 1, "%d of %d channel replies whole; no whole reply for requests %s (lost and sent again: %s)" % (
+    # Without the channel waits none of the ten arrives whole. With them, but with stock's fixed 4 s limit on a busy
+    # channel, a repeater still forced a late copy of the request onto the target's first reply frame (one in ten): at SF10
+    # the limit scales with the airtime of the longest packet (Dispatcher::getCADFailMaxDuration).
+    assert not missing, "%d of %d channel replies whole; no whole reply for requests %s (lost and sent again: %s)" % (
         whole, N, missing, lost)
