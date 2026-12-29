@@ -50,6 +50,7 @@ jobs:
     timeout-minutes: 15
     outputs:
       mutants: ${{ steps.list.outputs.mutants }}
+      generated: ${{ steps.list.outputs.generated }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -93,13 +94,20 @@ jobs:
             : > mutants.diff; [ -z "$BASE" ] || git diff "$BASE" HEAD -- sim/mutants > mutants.diff
             python3 sim/mutate_select.py spot changed.txt mutants.diff > mutants.txt
           fi
+          # The generated mutants of the functions a pull request changes in a guarded module (sim/mutant_gen.py, Issue #174).
+          : > generated.txt
+          if [ "$EVENT" = pull_request ] && [ -n "$BASE_SHA" ] && BASE=$(git merge-base "$BASE_SHA" HEAD); then
+            git diff -U0 "$BASE" HEAD -- src > src.diff; python3 sim/mutant_gen.py spot src.diff > generated.txt
+          fi
           # Called by CI: the spot check runs only for a pull request whose change reaches mutated code and whose unit
           # run did not fail. The caller cannot say so (its needs outputs never reach a called workflow; Issue #86).
           if [ "$FULL" != true ]; then case "$EVENT" in pull_request|push)
             python3 ci/called_plan.py "$EVENT" "${{ github.server_url }}" "${{ github.repository }}" \
               "${{ github.sha }}" "$BASE_SHA" > called.txt
-            if ! grep -qx mutation=true called.txt; then echo "no spot check for this change"; : > mutants.txt; fi ;;
+            if ! grep -qx mutation=true called.txt; then echo "no spot check for this change"; : > mutants.txt; : > generated.txt; fi ;;
           esac; fi
+          sed -i '/^$/d' generated.txt; echo "$(wc -l < generated.txt) generated mutants"
+          echo "generated=$(jq -R -s -c 'split("\n") | map(select(length > 0)) | join(" ")' generated.txt)" >> "$GITHUB_OUTPUT"
           # Issue #102: the weekly run on a commit that the last finished scheduled run (any result but cancelled) already
           # tested runs nothing: a red run has raised its alarm, and the same commit again only repeats it. A run by hand,
           # a spot check and any error asking the forge run as before.
@@ -211,6 +219,33 @@ jobs:
           exit $status
       - if: always()
         run: for m in ${{ matrix.mutant.m }}; do echo "== $m"; tail -15 ".sim-logs/mut_$m.log" 2>/dev/null; done
+
+  generated:
+    # The generated mutants of the functions this change touches. A survivor is reported and does not fail the job: some
+    # change nothing a caller can see, and none is sorted yet (Issue #174). It fails when the unit tests do not pass on the
+    # clean source.
+    needs: list
+    if: needs.list.outputs.generated != '""'
+    runs-on: ${{ github.server_url == 'https://github.com' && 'ubuntu-latest' || (needs.list.outputs.generated == '""' && 'short' || 'mecon-fw-ci') }}
+    timeout-minutes: 120
+    env:
+      SIM_NO_DOCKER: '1'
+      IDS: ${{ fromJSON(needs.list.outputs.generated || '""') }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.review && github.event.pull_request.head.sha || '' }}
+      - uses: actions/setup-python@v6
+        if: github.server_url == 'https://github.com'
+        with:
+          python-version: '3.13'
+      - if: github.server_url == 'https://github.com'
+        run: pip install "platformio==6.2.0"
+      - run: python3 tools/pio_fetch.py native
+      - name: Each generated mutant against its module's unit tests
+        run: python3 sim/mutant_gen.py run generated.jsonl $IDS
+      - if: always()
+        run: if [ -s generated.jsonl ]; then python3 sim/mutant_gen.py report generated.jsonl | tee -a "$GITHUB_STEP_SUMMARY"; fi
 
   alarm:
     # The weekly run is the only place the whole set runs: when it fails or is cancelled, one tracking Issue on the forge is

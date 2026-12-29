@@ -260,6 +260,18 @@ start_after=0)`, which puts both the `ether` fixture and every node made by `nod
 
 In CI the guarded mutants run once a week, early on Sunday (00:40 UTC), on `main`: the mutants of the topic files named in `GUARDED` in `sim/mutate_select.py` (`sim/mutate_select.py guarded`), each with its reason: signing, authority and authentication; provisioning, reset and erase; signed updates and OTA; the private streams and screen privacy; and regression mutants of fixed bugs. The full set (`sim/mutate_select.py full`) runs on a run by hand. Every pull request runs a spot check instead (a merge to `main` runs none: the pull request ran it on the same change): only the mutants in the changed code, chosen by `sim/mutate_select.py`, which are the mutants whose mutated file changed. A mutant the change adds or edits always runs; the others are thinned to 40 in all, an even spread. A changed test alone selects no mutant: the weekly run and the `full-ci` label cover it. When the mutation machinery itself changes (`sim/mutate.sh`, `sim/mutate_select.py`, the mutation workflow), the spot check adds one mutant per topic. A change that touches no mutant runs none. The `full-ci` label on a ready pull request runs the full set there; use it on a risky change, such as authority or security, where every mutant should pass before the merge. On the forge, a failed or cancelled weekly run opens a tracking Issue ("Weekly mutation check failed"), or comments on the open one (`ci/forge_alarm.py`), and is fixed at once. The same helper raises "Nightly All boards failed" for the nightly, and the `Forge watch` workflow, every two hours, raises "Release draft left unpublished" for a release left a draft for more than 6 h and "Nightly All boards did not start" when no All boards run started within 26 h; a watch that cannot read the forge fails instead of passing. `sim/mutate.sh --files` prints each mutant's name, topic file, mutated file and tests, which is what the selection reads. Every third batch of mutants runs on the project's self-hosted runners, whose image already carries the broker and TLS packages; pull requests from forks never run there, and the repository variable `SELF_HOSTED_OVERFLOW` set to `off` keeps every batch on GitHub's runners.
 
+### Generated mutants
+
+`sim/mutant_gen.py` makes mutants from the source of the guarded modules at run time, so no file holds their text (Issue #174). It knows four changes: a comparison's boundary (`<` and `<=`), a negated condition, a dropped call, and a changed constant. A mutant is named after its function and its place in it, for example `src/helpers/deployment/DepReplay.cpp::Dep::markAccepted#boundary2`, so an edit elsewhere leaves it alone.
+
+- `MODULES` in the script lists the modules and the unit tests that judge each. A guarded module that only the simulated boards run is not in it yet.
+- A pull request runs the mutants of the functions it changes in those modules, at most 40, in the `generated` job of the mutation check.
+- Every night `mutant-report.yml` runs 240 of them. Every mutant has its turn in 17 nights. The artefact `mutant-report` counts killed and survived per module and names the survivors per function.
+- **A generated survivor fails nothing yet.** Some change nothing a caller can see, and they are not sorted. The hand-written mutants below still decide the check.
+- `sim/mutant_gen.py show <id>` prints a mutant as a diff, and `run results.jsonl <id>` tries it.
+
+### Hand-written mutants
+
 `sim/mutate.sh` breaks one thing per test group (a time-on-air constant, SimRadio dropping
 every packet, SimFS discarding writes, the fault hook disabled), rebuilds, expects that
 group to go red, restores the file with `git checkout` and finishes with a clean full run.

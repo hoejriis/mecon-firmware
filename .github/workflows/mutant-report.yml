@@ -1,0 +1,74 @@
+name: Mutant report
+
+# Every night a share of the generated mutants of the guarded modules (sim/mutant_gen.py, Issue #174) runs against the
+# modules' unit tests, and the counts of killed and survived, per module and per function, are kept as the artefact
+# `mutant-report`. Every mutant has its turn in 17 nights, and a module with that
+# many mutants is in every night's share.
+# A report, not a gate: a survivor does not fail the run. The run fails when it could not be made.
+
+on:
+  schedule:
+    # 01:10 UTC: inside the nightly window, in a slot no other nightly starts in
+    - cron: '10 1 * * *'
+  workflow_dispatch:
+
+concurrency:
+  group: mutant-report
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  PIO_JOBS: '2'
+  SIM_NO_DOCKER: '1'
+
+jobs:
+  mutants:
+    # at most two of the night's runners at a time, beside the All boards nightly
+    runs-on: ${{ github.server_url == 'https://github.com' && 'ubuntu-latest' || fromJSON('["mecon-fw-ci", "nightly"]') }}
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        part: [0, 1, 2, 3]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v6
+        if: github.server_url == 'https://github.com'
+        with:
+          python-version: '3.13'
+      - if: github.server_url == 'https://github.com'
+        run: pip install "platformio==6.2.0"
+      - run: python3 tools/pio_fetch.py native
+      - name: This part of the night's mutants
+        run: |
+          # every part of a run takes its lines of the same list (the window ends well before midnight UTC comes round)
+          python3 sim/mutant_gen.py night $(( $(date +%s) / 86400 )) 240 > night.txt
+          python3 sim/mutant_gen.py run "part-${{ matrix.part }}.jsonl" $(awk -v p=${{ matrix.part }} 'NR % 4 == p' night.txt)
+      - uses: forgejo/upload-artifact@v4
+        if: always()
+        with:
+          name: mutants-${{ matrix.part }}
+          path: part-${{ matrix.part }}.jsonl
+
+  report:
+    needs: mutants
+    if: always()
+    runs-on: ${{ github.server_url == 'https://github.com' && 'ubuntu-latest' || 'short' }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: forgejo/download-artifact@v4
+        with:
+          pattern: mutants-*
+          merge-multiple: true
+          path: parts
+      - run: python3 sim/mutant_gen.py report parts/*.jsonl | tee mutant-report.md | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: forgejo/upload-artifact@v4
+        with:
+          name: mutant-report
+          path: |
+            mutant-report.md
+            parts/*.jsonl
