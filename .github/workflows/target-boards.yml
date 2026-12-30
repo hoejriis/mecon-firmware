@@ -38,6 +38,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
+          ref: ${{ github.event.review && github.event.pull_request.head.sha || '' }}
           fetch-depth: 0   # the pull request's changes against its base
       - id: plan
         env:
@@ -51,7 +52,7 @@ jobs:
           # Called by CI: decide here whether there is work (the caller's needs outputs never reach us; Issue #86)
           case "$EVENT" in pull_request|push)
             python3 ci/called_plan.py "$EVENT" "${{ github.server_url }}" "${{ github.repository }}" \
-              "${{ github.sha }}" "$BASE_SHA" > called.txt
+              "${HEAD_SHA:-${{ github.sha }}}" "$BASE_SHA" > called.txt
             if grep -qx skip=true called.txt; then SKIP=true; fi ;;
           esac
           if [ "$SKIP" = true ]; then echo 'envs=[]' >> "$GITHUB_OUTPUT"; echo 'groups=[]' >> "$GITHUB_OUTPUT"; echo 'full=false' >> "$GITHUB_OUTPUT"; echo 'no work for this run (ci/called_plan.py)'; exit 0; fi
@@ -87,7 +88,7 @@ jobs:
     # The repository variable SELF_HOSTED_OVERFLOW set to off keeps every env on GitHub's runners.
     # on the forge every build runs in the CI image (the self-hosted labels there map to a bare image with no tools);
     # on github.com the nRF52 builds may overflow to the self-hosted runners as before
-    runs-on: ${{ github.server_url != 'https://github.com' && 'mecon-fw-ci' || (matrix.group.name == 'nrf52' && vars.SELF_HOSTED_OVERFLOW != 'off' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted", "mecon-public", "X64"]') || 'ubuntu-latest') }}
+    runs-on: ${{ github.server_url != 'https://github.com' && (matrix.group.name == 'none' && 'short' || 'mecon-fw-ci') || (matrix.group.name == 'nrf52' && vars.SELF_HOSTED_OVERFLOW != 'off' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted", "mecon-public", "X64"]') || 'ubuntu-latest') }}
     strategy:
       fail-fast: false
       matrix:
@@ -97,6 +98,8 @@ jobs:
       ENVS: ${{ join(matrix.group.envs, ' ') }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.review && github.event.pull_request.head.sha || '' }}
       - uses: actions/setup-python@v6
         if: github.server_url == 'https://github.com'
         with:
@@ -294,6 +297,7 @@ jobs:
           PY
       - uses: actions/checkout@v4
         with:
+          ref: ${{ github.event.review && github.event.pull_request.head.sha || '' }}
           path: src
           sparse-checkout: ci
       - name: Size budget

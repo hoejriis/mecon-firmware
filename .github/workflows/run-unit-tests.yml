@@ -12,6 +12,8 @@ jobs:
 
       - name: Clone Repo
         uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.review && github.event.pull_request.head.sha || '' }}
 
       - name: Setup Build Environment
         uses: ./.github/actions/setup-build-environment

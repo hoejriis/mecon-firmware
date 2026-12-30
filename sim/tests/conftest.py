@@ -59,6 +59,21 @@ def pytest_collection_modifyitems(config, items):
     config.hook.pytest_deselected(items=deselected)
 
 
+_LOAD = loadinfo.Peak()
+
+
+def pytest_sessionstart(session):
+    _LOAD.sample()
+
+
+def pytest_terminal_summary(terminalreporter):
+    """Every run ends with the host load it ran under, so a pass counts as one under load or not (Issue #153)."""
+    _LOAD.sample()
+    line = _LOAD.line()
+    if line:
+        terminalreporter.write_line(line)
+
+
 def pytest_configure(config):
     config.sim_recorder = None
     if config.getoption("--record"):
@@ -99,6 +114,7 @@ def pytest_runtest_makereport(item, call):
     if item.config.sim_recorder:
         item.config.sim_recorder.report(_record_id(item), rep)
     loadinfo.annotate(rep)   # a failed test's report names the host's load (Issue #28)
+    _LOAD.sample()           # and every report samples it, for the run's peak (Issue #153)
     if rep.when == "call":
         item.sim_call_failed = rep.failed
 

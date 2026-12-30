@@ -53,6 +53,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
+          ref: ${{ github.event.review && github.event.pull_request.head.sha || '' }}
           fetch-depth: 0   # the spot set diffs the change against its base
       - uses: actions/setup-python@v6   # a job image's own Python may refuse pip installs (PEP 668)
         if: github.server_url == 'https://github.com'
@@ -97,7 +98,7 @@ jobs:
           # run did not fail. The caller cannot say so (its needs outputs never reach a called workflow; Issue #86).
           if [ "$FULL" != true ]; then case "$EVENT" in pull_request|push)
             python3 ci/called_plan.py "$EVENT" "${{ github.server_url }}" "${{ github.repository }}" \
-              "${{ github.sha }}" "$BASE_SHA" > called.txt
+              "${HEAD_SHA:-${{ github.sha }}}" "$BASE_SHA" > called.txt
             if ! grep -qx mutation=true called.txt; then echo "no spot check for this change"; : > mutants.txt; fi ;;
           esac; fi
           # Issue #102: the weekly run on a commit that the last finished scheduled run (any result but cancelled) already
@@ -160,6 +161,8 @@ jobs:
       SIM_NO_DOCKER: '1'
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.review && github.event.pull_request.head.sha || '' }}
       - uses: actions/setup-python@v6
         if: github.server_url == 'https://github.com'
         with:
@@ -227,6 +230,8 @@ jobs:
       issues: write
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.review && github.event.pull_request.head.sha || '' }}
       - name: Open or comment on the tracking Issue
         env:
           FORGE_TOKEN: ${{ github.token }}

@@ -38,6 +38,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
+          ref: ${{ github.event.review && github.event.pull_request.head.sha || '' }}
           fetch-depth: 0   # the pull request's changes against its base
       - id: plan
         env:
@@ -54,7 +55,7 @@ jobs:
           # failed unit run plans none.
           case "$EVENT" in pull_request|push)
             python3 ci/called_plan.py "$EVENT" "${{ github.server_url }}" "${{ github.repository }}" \
-              "${{ github.sha }}" "$BASE_SHA" > called.txt
+              "${HEAD_SHA:-${{ github.sha }}}" "$BASE_SHA" > called.txt
             if grep -qx skip=true called.txt; then SKIP=true; fi ;;
           esac
           if [ "$SKIP" = true ]; then p=none; fi
@@ -76,10 +77,12 @@ jobs:
     # The sim_* environments, built once for every shard: the shards take the programs from here.
     needs: plan
     if: needs.plan.outputs.mode != 'none'
-    runs-on: ${{ github.server_url == 'https://github.com' && 'ubuntu-latest' || 'mecon-fw-ci' }}
+    runs-on: ${{ github.server_url == 'https://github.com' && 'ubuntu-latest' || (needs.plan.outputs.mode == 'none' && 'short' || 'mecon-fw-ci') }}   # no work: skipped on the short lane, not queued behind builds
     timeout-minutes: 90   # one build of every sim env; slow on a loaded 2-CPU runner
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.review && github.event.pull_request.head.sha || '' }}
       - uses: actions/setup-python@v6
         if: github.server_url == 'https://github.com'
         with:
@@ -119,7 +122,7 @@ jobs:
   sim:
     needs: [plan, build]
     if: needs.plan.outputs.mode != 'none'
-    runs-on: ${{ github.server_url == 'https://github.com' && 'ubuntu-latest' || 'mecon-fw-ci' }}
+    runs-on: ${{ github.server_url == 'https://github.com' && 'ubuntu-latest' || (needs.plan.outputs.mode == 'none' && 'short' || 'mecon-fw-ci') }}   # no work: skipped on the short lane, not queued behind builds
     # The suite takes about 2.5 hours of tests in one job, so it runs in six shards split by test on measured times
     # (sim/shard.py, sim/shard_times.json): about 25 minutes of tests each. sim/tests/test_shard.py fails if a test could
     # be dropped. Lock-step nodes wait on a broker barrier, so a deadlock would otherwise hold the runner for GitHub's 6 h
@@ -137,6 +140,8 @@ jobs:
         shard: ${{ fromJSON(needs.plan.outputs.shards) }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.review && github.event.pull_request.head.sha || '' }}
       - uses: actions/setup-python@v6
         if: github.server_url == 'https://github.com'
         with:
