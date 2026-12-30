@@ -23,9 +23,14 @@ import mecon_iface  # noqa: E402  (tools/, on the path once test_updates is impo
 
 OLD = "v1.18.0-mecon.0.50.0"
 NEW = "v1.18.0-mecon.99.0.0"
-with open(harness.BIN["companion_standalone"], "rb") as _f:
-    FACTORY_SHA = hashlib.sha256(_f.read()).hexdigest()   # the node's own program: the image it runs until one is installed
 CHUNK = 2304
+
+
+def factory_sha():
+    """The node's own program, the image it runs until one is installed. Read in the test, not on import: the mutant list
+    job collects these tests without a build."""
+    with open(harness.BIN["companion_standalone"], "rb") as f:
+        return hashlib.sha256(f.read()).hexdigest()
 
 
 def image(n=9000, seed=b"img"):
@@ -177,7 +182,7 @@ def test_a_wrong_digest_fails_and_activates_nothing(nodes):
         time.sleep(0.1)
     g = job_get(d, job)
     assert g["state"] == "failed" and g["result"]["error"] == "digest-mismatch", g
-    assert g["result"]["running"] == {"version": OLD, "sha256": FACTORY_SHA}, "the result names what still runs"
+    assert g["result"]["running"] == {"version": OLD, "sha256": factory_sha()}, "the result names what still runs"
     assert n.proc.poll() is None, "nothing activated, so no reboot"
     r = d.i.request("update.chunk", {"job": job, "token": token, "offset": 0, "data": "6Q=="})
     assert r["error"] == "bad-token", "the token died with the job"
@@ -224,7 +229,7 @@ def test_job_cancel_ends_the_transfer(nodes):
     assert r["status"] == "ok" and r["result"]["state"] == "cancelled", r
     time.sleep(0.5)
     g = job_get(d, job)
-    assert g["result"]["running"] == {"version": OLD, "sha256": FACTORY_SHA}, g
+    assert g["result"]["running"] == {"version": OLD, "sha256": factory_sha()}, g
     r = d.i.request("update.chunk", {"job": job, "token": token, "offset": CHUNK, "data": "6Q=="})
     assert r["error"] == "bad-token", r
     assert d.i.request("update.status")["result"]["job"] is None
@@ -254,9 +259,9 @@ def test_the_deadline_reverts_to_the_previous_image(nodes):
     d = Dev(n)
     g = job_get(d, job)
     assert g["state"] == "reverted" and g["result"]["reverted"] is True, g
-    assert g["result"]["running"] == {"version": OLD, "sha256": FACTORY_SHA}, "it names the image the reboot returned to"
+    assert g["result"]["running"] == {"version": OLD, "sha256": factory_sha()}, "it names the image the reboot returned to"
     assert "update" not in d.hello
-    assert d.i.request("update.status")["result"]["running"] == {"version": OLD, "sha256": FACTORY_SHA}, \
+    assert d.i.request("update.status")["result"]["running"] == {"version": OLD, "sha256": factory_sha()}, \
         "the previous image is what runs again"
     r = d.i.request("job.confirm", {"job": job})
     assert r["status"] == "invalid" and r["error"] == "not-awaiting", "too late"
@@ -276,8 +281,8 @@ def test_an_abnormal_reset_reverts_at_once(nodes):
     n.start()
     d = Dev(n)
     g = job_get(d, job)
-    assert g["state"] == "reverted" and g["result"]["running"]["sha256"] == FACTORY_SHA, g
-    assert d.i.request("update.status")["result"]["running"]["sha256"] == FACTORY_SHA
+    assert g["state"] == "reverted" and g["result"]["running"]["sha256"] == factory_sha(), g
+    assert d.i.request("update.status")["result"]["running"]["sha256"] == factory_sha()
 
 
 @pytest.mark.timescale(10)
@@ -306,7 +311,7 @@ def test_a_reset_before_the_image_is_marked_valid_rolls_back(nodes):
     d = Dev(n)
     g = job_get(d, r["job"])
     assert g["state"] == "reverted" and g["result"]["error"] == "rolled-back", g
-    assert g["result"]["running"]["sha256"] == FACTORY_SHA
+    assert g["result"]["running"]["sha256"] == factory_sha()
 
 
 def test_an_enrolled_device_installs_only_on_a_signed_offer(nodes):
@@ -358,7 +363,7 @@ def test_an_image_whose_record_is_lost_goes_back_to_the_previous_one(nodes):
     d = Dev(n)
     g = job_get(d, r["job"])
     assert g["state"] == "reverted" and g["result"]["error"] == "unproven", g
-    assert d.i.request("update.status")["result"]["running"]["sha256"] == FACTORY_SHA
+    assert d.i.request("update.status")["result"]["running"]["sha256"] == factory_sha()
 
 
 def test_an_image_that_is_not_the_installed_one_goes_back(nodes):
@@ -379,7 +384,7 @@ def test_an_image_that_is_not_the_installed_one_goes_back(nodes):
     d = Dev(n)
     g = job_get(d, r["job"])
     assert g["state"] == "reverted" and g["result"]["error"] == "unproven", g
-    assert d.i.request("update.status")["result"]["running"]["sha256"] == FACTORY_SHA
+    assert d.i.request("update.status")["result"]["running"]["sha256"] == factory_sha()
 
 
 def test_a_cancel_before_the_reboot_keeps_the_previous_image(nodes):
@@ -397,7 +402,7 @@ def test_a_cancel_before_the_reboot_keeps_the_previous_image(nodes):
     assert n.wait_exit(10) == 75, "the activation's reboot still happens"
     n.start()
     d = Dev(n)
-    assert d.i.request("update.status")["result"]["running"]["sha256"] == FACTORY_SHA, "the previous image boots"
+    assert d.i.request("update.status")["result"]["running"]["sha256"] == factory_sha(), "the previous image boots"
     assert "update" not in d.hello
 
 
@@ -428,7 +433,7 @@ def test_a_lost_job_table_does_not_leave_an_unconfirmed_image(nodes):
     assert n.wait_exit(10) == 75, "no job to confirm it: back to the previous image"
     declare(n, OLD)
     n.start()
-    assert Dev(n).i.request("update.status")["result"]["running"]["sha256"] == FACTORY_SHA
+    assert Dev(n).i.request("update.status")["result"]["running"]["sha256"] == factory_sha()
 
 
 def test_a_confirmed_image_stays_when_the_job_table_is_lost(nodes):
@@ -475,7 +480,7 @@ def test_a_confirmation_that_did_not_survive_its_trial_is_a_rollback(nodes):
     d = Dev(n)
     g = job_get(d, job)
     assert g["state"] == "reverted" and g["result"]["error"] == "rolled-back", g
-    assert d.i.request("update.status")["result"]["running"]["sha256"] == FACTORY_SHA
+    assert d.i.request("update.status")["result"]["running"]["sha256"] == factory_sha()
 
 
 @pytest.mark.timescale(10)
@@ -493,7 +498,7 @@ def test_a_reset_during_the_previous_images_trial_does_not_bring_the_new_one_bac
     declare(n, OLD)
     n.start()
     d = Dev(n)
-    assert d.i.request("update.status")["result"]["running"]["sha256"] == FACTORY_SHA
+    assert d.i.request("update.status")["result"]["running"]["sha256"] == factory_sha()
     assert job_get(d, job)["state"] == "reverted"
     time.sleep(2.5)   # the previous image passes its trial: the record is done with
     assert not os.path.exists(n.dir.rstrip("/") + ".updjob")
