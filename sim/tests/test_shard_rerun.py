@@ -76,12 +76,15 @@ def test_a_shard_that_did_not_pass_keeps_sim_failed(forge, last):
 
 
 def test_a_run_without_shards_keeps_sim_failed(forge):
-    forge(_tasks(("plan", "failure"), *CALLER))   # the plan or the build failed: no shard ran
-    assert _result() == "failure"
+    for matrix in ("failure", "success"):
+        forge(_tasks(("plan", "failure"), ("matrix", matrix)))   # the plan or the build failed: no shard ran
+        assert _result() == "failure"
 
 
 def test_a_later_failure_counts_over_an_earlier_pass(forge):
     forge(_tasks(*_shards(*["success"] * 6), (_name(0), "failure"), ("matrix", "success")))
+    assert _result() == "failure"
+    forge(_tasks((_name(0, 1), "success"), (_name(0, 1), "failure")))   # and with no `matrix` job to ask
     assert _result() == "failure"
 
 
