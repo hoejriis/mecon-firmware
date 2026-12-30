@@ -17,12 +17,19 @@ name: CI
 # Not gating, and still started on their own: the All boards nightly, the weekly mutation run and runs by hand
 # (workflow_dispatch on each called workflow), PR Build Check on main, and the release workflows.
 #
+# On a pull request the simulator, the board builds and the mutation check run only on a head that a review approves, or on a
+# ready pull request labelled `full-ci` (ci/heavy_gate.py, Issue #172). Until then the gate is red and says so. An approval
+# starts a run of its own: it waits for the head's run in progress, and starts nothing when that run did the heavy jobs
+# already. The forge posts no commit status for a run that a review started, so the gate job posts its verdict itself.
+#
 # No `labeled` trigger: a run for a label event would post its own gate result for the same commit while the real run is
-# still going. A `full-ci` label takes effect on the next push (or a re-run).
+# still going. A `full-ci` label takes effect on the next run (a push, an approval or a re-run).
 
 on:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
+  pull_request_review:
+    types: [submitted]
   push:
     branches: [main]
   workflow_dispatch:
@@ -30,7 +37,9 @@ on:
 # On a pull request a newer push makes this run obsolete: cancel it. On main every merge gets its own group (by commit), so
 # each merge's run finishes with a verdict: one shared group would let a third merge's run replace a second's pending one.
 concurrency:
-  group: ${{ github.event_name == 'pull_request' && format('ci-{0}', github.ref) || format('ci-{0}-{1}', github.ref, github.sha) }}
+  # An approval's run shares the pull request's group and waits its turn; any other review gets another group, so it cannot
+  # replace a waiting approval's run.
+  group: ${{ github.event.review && github.event.review.type != 'pull_request_review_approved' && github.event.review.state != 'approved' && format('ci-other-review-{0}', github.event.pull_request.number) || (github.event.pull_request && format('ci-pr-{0}', github.event.pull_request.number) || format('ci-{0}-{1}', github.ref, github.sha)) }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
@@ -41,16 +50,23 @@ jobs:
   changes:
     # Which called workflows have work. A push to main and a run by hand run everything; a pull request runs a workflow
     # only when it changes that workflow's inputs (the path filters each workflow had as its own trigger before).
-    runs-on: ${{ github.server_url == 'https://github.com' && 'ubuntu-latest' || 'short' }}
+    runs-on: short
     timeout-minutes: 15
+    permissions:
+      contents: read
+      pull-requests: read   # the reviews and labels (ci/heavy_gate.py)
+      statuses: write   # the decision, for the called workflows
     outputs:
       code: ${{ steps.paths.outputs.code }}
       floor: ${{ steps.paths.outputs.floor }}
       mutation: ${{ steps.paths.outputs.mutation }}
       inherited: ${{ steps.paths.outputs.inherited }}
+      heavy: ${{ steps.paths.outputs.heavy }}
+      idle: ${{ steps.paths.outputs.idle }}
     steps:
       - uses: actions/checkout@v4
         with:
+          ref: ${{ github.event.review && github.event.pull_request.head.sha || '' }}
           fetch-depth: 0   # the pull request's changes against its base
       - name: Documentation links
         # Relative links resolve, the forge is linked only for its tracker, CI and releases, mirror links name real paths
@@ -58,24 +74,33 @@ jobs:
         run: python3 ci/doc_links.py
       - id: paths
         env:
+          EVENT: ${{ github.event.review && 'pull_request_review' || github.event_name }}
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
           FORGE_TOKEN: ${{ github.token }}
+          LABELLED: ${{ github.event.pull_request && github.event.pull_request.draft != true && contains(github.event.pull_request.labels.*.name, 'full-ci') }}
         run: |
           : > changed.txt
           all=true
-          if [ "${{ github.event_name }}" = pull_request ]; then
-            # from where the PR left its base (GitHub checks a PR out as its merge commit, Forgejo as its head)
+          if [ "$EVENT" = pull_request ] || [ "$EVENT" = pull_request_review ]; then
+            # from where the PR left its base
             if BASE=$(git merge-base "${{ github.event.pull_request.base.sha }}" HEAD); then
               git diff --name-only --no-renames "$BASE" HEAD > changed.txt; all=false
             fi
           fi
           python3 ci/ci_paths.py changed.txt "$all" > plan.txt
-          # A push to main on the forge whose tree equals its pull request's head tree was already gated in full by
+          # A push to main whose tree equals its pull request's head tree was already gated in full by
           # that pull request's run: it runs the unit tests only. Any other case (different tree, no pull request, an
-          # API error, a run by hand, github.com, no passed gate on main's previous commit) runs the full set. The rule is ci/main_inherit.py.
-          python3 ci/main_inherit.py "${{ github.event_name }}" "${{ github.server_url }}" "${{ github.repository }}" \
+          # API error, a run by hand, no passed gate on main's previous commit) runs the full set. The rule is ci/main_inherit.py.
+          python3 ci/main_inherit.py "${{ github.event_name }}" "$GITHUB_SERVER_URL" "${{ github.repository }}" \
             "${{ github.sha }}" > inherit.txt
           cat inherit.txt >> plan.txt
           if grep -qx inherited=true inherit.txt; then sed -i '/^floor=/d' plan.txt; echo floor=false >> plan.txt; fi
+          # May the heavy jobs run on this head? A review that changes nothing leaves the run without work.
+          SERVER_URL="$GITHUB_SERVER_URL" python3 ci/heavy_gate.py decide > heavy.txt
+          cat heavy.txt >> plan.txt
+          if grep -qx idle=true heavy.txt; then sed -i '/^\(code\|floor\|mutation\)=/d' plan.txt; printf 'code=false\nfloor=false\nmutation=false\n' >> plan.txt; fi
           cat plan.txt >> "$GITHUB_OUTPUT"
           cat "$GITHUB_OUTPUT"
 
@@ -122,23 +147,30 @@ jobs:
 
   gate:
     # Runs whatever happened above (always()), and fails on any failure or cancellation. `skipped` passes: a job that
-    # had no work is skipped, and so is one after a failed `unit` (the failure is already counted there).
+    # had no work is skipped, and so is one after a failed `unit` (the failure is already counted there). Heavy jobs withheld
+    # for want of an approval are not "no work": the gate fails (ci/heavy_gate.py verdict).
     needs: [changes, unit, floor, sim, boards, mutation]
     if: always()
-    runs-on: ${{ github.server_url == 'https://github.com' && 'ubuntu-latest' || 'short' }}
+    runs-on: short
     timeout-minutes: 15
+    permissions:
+      contents: read
+      pull-requests: read   # the reviews and labels (ci/heavy_gate.py)
+      statuses: write   # the verdict of a run that a review started
     steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.review && github.event.pull_request.head.sha || '' }}
       - env:
+          EVENT: ${{ github.event.review && 'pull_request_review' || github.event_name }}
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          FORGE_TOKEN: ${{ github.token }}
           RESULTS: ${{ toJSON(needs) }}
+          HEAVY: ${{ needs.changes.outputs.heavy }}
+          IDLE: ${{ needs.changes.outputs.idle }}
+          CODE: ${{ needs.changes.outputs.code }}
         run: |
           echo "full set inherited from the pull request: ${{ needs.changes.outputs.inherited == 'true' && 'yes' || 'no' }}"
-          echo "$RESULTS" | python3 -c '
-          import json, sys
-          needs = json.load(sys.stdin)
-          bad = {k: v["result"] for k, v in needs.items() if v["result"] not in ("success", "skipped")}
-          for k, v in sorted(needs.items()):
-              print("%-9s %s" % (k, v["result"]))
-          if bad:
-              print("::error::not passed: " + ", ".join("%s=%s" % kv for kv in sorted(bad.items())))
-              sys.exit(1)
-          '
+          echo "$RESULTS" | SERVER_URL="$GITHUB_SERVER_URL" python3 ci/heavy_gate.py verdict

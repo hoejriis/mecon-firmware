@@ -29,7 +29,7 @@ jobs:
     # files under ci/, ci/board_plan.py, this workflow). A change to ci/size-budget.txt builds the PR set plus the envs whose
     # row changed (against the base's copy; every env if that cannot be read). The rest are built when the change reaches main.
     # a short job: the short lane (one slot, 15 min at most) keeps it from queueing behind multi-hour builds (Issue #48)
-    runs-on: ${{ github.server_url == 'https://github.com' && 'ubuntu-latest' || 'short' }}
+    runs-on: short
     timeout-minutes: 15
     outputs:
       envs: ${{ steps.plan.outputs.envs }}
@@ -38,6 +38,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
+          ref: ${{ github.event.review && github.event.pull_request.head.sha || '' }}
           fetch-depth: 0   # the pull request's changes against its base
       - id: plan
         env:
@@ -50,12 +51,12 @@ jobs:
           FULL=true; if [ "$EVENT" = pull_request ] && [ "$FULL_CI" != true ]; then FULL=false; fi; export FULL
           # Called by CI: decide here whether there is work (the caller's needs outputs never reach us; Issue #86)
           case "$EVENT" in pull_request|push)
-            python3 ci/called_plan.py "$EVENT" "${{ github.server_url }}" "${{ github.repository }}" \
-              "${{ github.sha }}" "$BASE_SHA" > called.txt
+            python3 ci/called_plan.py "$EVENT" "$GITHUB_SERVER_URL" "${{ github.repository }}" \
+              "${HEAD_SHA:-${{ github.sha }}}" "$BASE_SHA" > called.txt
             if grep -qx skip=true called.txt; then SKIP=true; fi ;;
           esac
           if [ "$SKIP" = true ]; then echo 'envs=[]' >> "$GITHUB_OUTPUT"; echo 'groups=[]' >> "$GITHUB_OUTPUT"; echo 'full=false' >> "$GITHUB_OUTPUT"; echo 'no work for this run (ci/called_plan.py)'; exit 0; fi
-          # from where the PR left its base (GitHub checks a PR out as its merge commit, Forgejo as its head); no base found: every env
+          # from where the PR left its base: no base found: every env
           : > changed.txt
           if [ "$EVENT" = pull_request ]; then
             if BASE=$(git merge-base "$BASE_SHA" HEAD); then git diff --name-only --no-renames "$BASE" HEAD > changed.txt
@@ -82,12 +83,8 @@ jobs:
     # over 8,192 B less 256 B (tools/stack_callgraph.py). Indirect calls are followed only where --indirect names their
     # targets; the tool lists the rest, so the number is a lower bound on what it cannot see. The worker root follows the
     # receive job and, through NrfWorker::run's inline call, any job nested in it, so the gate checks their combined depth.
-    # The nRF52 envs overflow to the project's self-hosted runners (no keys, the mecon-public label), never for a pull request
-    # from a fork; they use no ESP32 library set, so they share the runner's PlatformIO volume safely (docs/PLATFORM.md).
-    # The repository variable SELF_HOSTED_OVERFLOW set to off keeps every env on GitHub's runners.
-    # on the forge every build runs in the CI image (the self-hosted labels there map to a bare image with no tools);
-    # on github.com the nRF52 builds may overflow to the self-hosted runners as before
-    runs-on: ${{ github.server_url != 'https://github.com' && 'mecon-fw-ci' || (matrix.group.name == 'nrf52' && vars.SELF_HOSTED_OVERFLOW != 'off' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted", "mecon-public", "X64"]') || 'ubuntu-latest') }}
+    # Every build runs in the CI image.
+    runs-on: ${{ matrix.group.name == 'none' && 'short' || 'mecon-fw-ci' }}   # no work: skipped on the short lane, not queued behind builds
     strategy:
       fail-fast: false
       matrix:
@@ -97,18 +94,8 @@ jobs:
       ENVS: ${{ join(matrix.group.envs, ' ') }}
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-python@v6
-        if: github.server_url == 'https://github.com'
         with:
-          python-version: '3.13'
-      - uses: actions/cache@v5
-        if: github.server_url == 'https://github.com' && runner.environment == 'github-hosted'   # a self-hosted runner keeps its PlatformIO directory on a volume
-        with:
-          path: ~/.platformio
-          key: pio-6.2.0-${{ matrix.group.name }}-${{ hashFiles('platformio.ini', 'variants/**/platformio.ini') }}
-          restore-keys: pio-6.2.0-${{ matrix.group.name }}-
-      - if: github.server_url == 'https://github.com'
-        run: pip install "platformio==6.2.0" PyYAML   # PyYAML: the hybrid IDF library compile (docs/PLATFORM.md)
+          ref: ${{ github.event.review && github.event.pull_request.head.sha || '' }}
       # The locked library set first (ci/lib-lock.json, tools/lib_lock.py): PlatformIO keeps an installed library that
       # satisfies a lib_deps range, so the build links exactly these, whatever the registry offers today.
       - name: Libraries from the lock
@@ -251,7 +238,7 @@ jobs:
   memory:
     needs: [plan, build]
     if: needs.plan.outputs.envs != '[]'
-    runs-on: ${{ github.server_url == 'https://github.com' && 'ubuntu-latest' || 'short' }}
+    runs-on: short
     permissions:
       contents: read
       actions: read
@@ -260,15 +247,6 @@ jobs:
         with:
           pattern: memory-*
           path: now
-      - name: Fetch the latest main run's figures for comparison
-        # gh reaches only GitHub; on the forge the table has no comparison column and the budget check below still runs
-        if: github.server_url == 'https://github.com'
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          id=$(gh run list -R "$GITHUB_REPOSITORY" --workflow target-boards.yml --branch main --status success --limit 1 --json databaseId -q '.[0].databaseId' || true)
-          mkdir -p base
-          if [ -n "$id" ]; then gh run download "$id" -R "$GITHUB_REPOSITORY" -p 'memory-*' -D base || true; fi
       - name: Memory table
         run: |
           set -o pipefail
@@ -279,21 +257,20 @@ jobs:
               for f in glob.glob(root + '/**/memory.json', recursive=True):
                   d = json.load(open(f)); out[d['env']] = d
               return out
-          now, base = load('now'), load('base')
-          def cell(d, b, k):
+          now = load('now')
+          def cell(d, k):
               if not d.get(k): return 'n/a'
-              u, t = d[k]; s = f'{u:,} B ({100*u/t:.1f}%)'
-              if b and b.get(k): s += f' {u - b[k][0]:+,} B'
-              return s
+              u, t = d[k]; return f'{u:,} B ({100*u/t:.1f}%)'
           print('| Environment | RAM (static) | Flash |')
           print('|---|---|---|')
           for env in sorted(now):
-              print(f'| {env} | {cell(now[env], base.get(env), "ram")} | {cell(now[env], base.get(env), "flash")} |')
+              print(f'| {env} | {cell(now[env], "ram")} | {cell(now[env], "flash")} |')
           print()
-          print('Differences are against the latest successful run on main. Static RAM only; heap at run time needs hardware.')
+          print('Static RAM only; heap at run time needs hardware.')
           PY
       - uses: actions/checkout@v4
         with:
+          ref: ${{ github.event.review && github.event.pull_request.head.sha || '' }}
           path: src
           sparse-checkout: ci
       - name: Size budget

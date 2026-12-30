@@ -8,7 +8,7 @@ How a change is checked and how a release is made. The development forge is git.
 |---|---|
 | Issues, pull requests, CI runs, releases and release assets | Source and documentation, as pushed to `main` |
 
-Release assets (images, manifests, `update-set.json`) exist only on the forge's [releases page](https://git.deimos.dk/hoejriis/mecon-firmware/releases); the mirror carries none. The workflow files live in `.github/workflows/` and run on the forge's runners; the workflows are written to run on either host, and a few jobs run only when `github.server_url` is github.com. `ci/doc_links.py` keeps the documentation's links to the forge to its tracker, CI and releases paths.
+Release assets (images, manifests, `update-set.json`) exist only on the forge's [releases page](https://git.deimos.dk/hoejriis/mecon-firmware/releases); the mirror carries none. The workflow files live in `.github/workflows/` and run on the forge's runners only; no CI runs on the GitHub mirror. `ci/doc_links.py` keeps the documentation's links to the forge to its tracker, CI and releases paths.
 
 ## The CI workflow
 
@@ -16,13 +16,21 @@ Release assets (images, manifests, `update-set.json`) exist only on the forge's 
 
 | Job | What it does |
 |---|---|
-| `changes` | Decides from the changed paths which workflows have work (`ci/ci_paths.py`), whether a push to `main` inherits its pull request's full run (`ci/main_inherit.py`), and checks the documentation links (`ci/doc_links.py`). |
+| `changes` | Decides whether the heavy jobs may run (`ci/heavy_gate.py`, see below). Decides from the changed paths which workflows have work (`ci/ci_paths.py`), whether a push to `main` inherits its pull request's full run (`ci/main_inherit.py`), and checks the documentation links (`ci/doc_links.py`). |
 | `unit` | `run-unit-tests.yml`: the native unit tests, the generated-file checks and the release-key tool tests. |
 | `floor` | `floor-layout.yml`: every nRF52 build with a security floor page ends its image below it (`ci/floor_layout.py`). |
 | `sim` | `sim-tests.yml`: the simulated-board suite (`docs/SIMULATION.md`), planned by `ci/sim_plan.py` from the source areas in `ci/sim_areas.py`. |
 | `boards` | `target-boards.yml`: compiles the boards the project intends to verify on hardware, planned by `ci/board_plan.py`. |
 | `mutation` | `mutation.yml`: breaks one piece of code at a time (`sim/mutate.sh`) and requires the tests that guard it to fail. A pull request runs the mutants its change touches; the full set runs weekly on `main`. |
 | `gate` | The one verdict. |
+
+### Heavy jobs run on an approved head
+
+- On a pull request, `sim`, `boards` and `mutation` run only once a review approves the current head. Until then `gate` is red and says "heavy jobs wait for an approval of this head", which is expected. The documentation links, `unit` and `floor` run on every push.
+- So push freely and ask for review; the heavy jobs follow the approval. The approval starts a run by itself. A push makes the approval stale, and the new head needs its own.
+- An approval counts when it names the head commit, is official (from somebody who may approve a merge), is not dismissed, and is that reviewer's newest approval or change request on that commit.
+- To run them on a head without an approval, set the `full-ci` label on a ready pull request. It runs the full sets, and it takes effect on the next run: a push, or a re-run from the run's page.
+- A second approval of a head whose gate is green starts nothing. When the reviews cannot be read, the heavy jobs run. Pushes to `main` and runs by hand do not look at reviews.
 
 A documentation-only change starts no build or test job, only `changes` and `gate`.
 
@@ -37,11 +45,10 @@ A change to `ci/size-budget.txt` builds the pull request set and the environment
 | `all-boards.yml` | Nightly, by hand | Compiles every PlatformIO environment in the repository, in shards, against `ci/known-upstream-failures.txt`. `ci/nightly_plan.py` packs the shards by family (platform and IDF library set) and estimated minutes, so a toolchain or library rebuild is paid in as few shards as fit and each shard stays under about 35 minutes. `ci/drift_envs.py` picks the environments for a rebuild of an unchanged commit, and `ci/core_dir.py` gives each shard its PlatformIO core directory. Compiling is not a hardware-support claim. |
 | `pr-build-check.yml` | Push to `main` | The upstream pull-request build check. |
 | `forge-watch.yml` | Every two hours | Runs `ci/forge_alarm.py watch`: raises one tracking Issue for a release left as a draft too long (`tools/draft_releases.py` decides which) or a nightly that did not start. |
-| `all-green.yml` | After the workflows above finish | Writes the `all-green` check run on a pull request's head commit (`ci/all_green_gate.py`). |
 | `signed-release.yml` | A `vX.Y.Z` tag | Builds a release; see below. |
 
 `ci/forge_alarm.py alarm` opens or comments on one Issue per cause, and the nightly and weekly workflows call it when they fail. `ci/release-variants.json` lists the release variants, and `ci/size-budget.txt` the size budget the board builds check.
 
 ## A release
 
-A release is a `vX.Y.Z` tag on a commit of `main` ([versioning and releases](VERSIONING_AND_RELEASES.md)). Pushing the tag runs `signed-release.yml`; on the forge it builds every variant in `ci/release-variants.json` and leaves a draft pre-release with the unsigned images. A person then signs the set with `tools/sign_release_by_hand.sh` on the signing host and publishes the release with its notes ([release keys](RELEASE_KEYS.md#how-a-release-is-signed)). A tag alone signs nothing.
+A release is a `vX.Y.Z` tag on a commit of `main` ([versioning and releases](VERSIONING_AND_RELEASES.md)). Pushing the tag runs `signed-release.yml`, which builds every variant in `ci/release-variants.json` and leaves a draft pre-release with the unsigned images. A person then signs the set with `tools/sign_release_by_hand.sh` on the signing host and publishes the release with its notes ([release keys](RELEASE_KEYS.md#how-a-release-is-signed)). A tag alone signs nothing.

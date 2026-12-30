@@ -9,7 +9,7 @@ A called workflow sees the caller's event, and none of the called workflows has 
 own, so either event means "called by CI". Any other event (a run by hand, a schedule) runs everything.
 
 Usage: called_plan.py <event> <server_url> <repo> <sha> <base_sha>   (token in $FORGE_TOKEN)
-       called_plan.py context   (EVENT=, BASE_SHA= and FULL_CI= lines from the job's own environment, for eval)
+       called_plan.py context   (EVENT=, BASE_SHA=, HEAD_SHA= and FULL_CI= lines from the job's own environment, for eval)
 Prints skip=true|false (the simulator and the board builds plan no work) and mutation=true|false (the pull request's
 mutation spot check runs), and the reasons on stderr.
 """
@@ -21,19 +21,21 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import ci_paths  # noqa: E402
+import heavy_gate  # noqa: E402
 import main_inherit  # noqa: E402
 
 FAILED = ("failure", "error", "cancelled")
 
 
-def decide(event, plan, inherited, unit_state):
+def decide(event, plan, inherited, unit_state, heavy=True):
     """skip and mutation for this event. plan is ci_paths.plan's dict; unit_state the newest status of this run's unit
-    check (None when there is none yet: the work runs, as the caller's unit failure is counted there anyway)."""
+    check (None when there is none yet: the work runs, as the caller's unit failure is counted there anyway).
+    heavy False: this run's changes job withheld the heavy jobs, for no review approves the head (ci/heavy_gate.py)."""
     if event not in ("pull_request", "push"):
         return {"skip": False, "mutation": True}
     unit_failed = unit_state in FAILED
-    skip = (not plan["code"]) or inherited or unit_failed
-    mutation = event == "pull_request" and plan["mutation"] and not unit_failed
+    skip = (not plan["code"]) or inherited or unit_failed or not heavy
+    mutation = event == "pull_request" and plan["mutation"] and not unit_failed and heavy
     return {"skip": skip, "mutation": mutation}
 
 
@@ -105,12 +107,23 @@ def context(env):
     return event, base, full_ci, name
 
 
+def head_sha(env):
+    """The pull request's head from the event payload, or nothing. A run that a review started has no pull request ref."""
+    try:
+        with open(env.get("GITHUB_EVENT_PATH", "")) as f:
+            sha = json.load(f)["pull_request"]["head"]["sha"]
+    except (OSError, ValueError, KeyError, TypeError):
+        return ""
+    return sha if re.fullmatch(r"[0-9a-f]{7,64}", str(sha)) else ""
+
+
 def main(argv):
     if len(argv) > 1 and argv[1] == "context":
         # shell assignments, every value from a fixed set or hex-checked: `eval "$(python3 ci/called_plan.py context)"`
         event, base, full_ci, raw = context(os.environ)
         print("EVENT=%s" % (event if re.fullmatch(r"[a-z_]+", event) else "unknown"))
         print("BASE_SHA=%s" % base)
+        print("HEAD_SHA=%s" % head_sha(os.environ))
         print("FULL_CI=%s" % ("true" if full_ci else "false"))
         print("context: event=%s (GITHUB_EVENT_NAME=%r, GITHUB_REF=%r) base=%s full_ci=%s" % (
             event, raw, os.environ.get("GITHUB_REF", ""), base[:8] or "none", full_ci), file=sys.stderr)
@@ -118,6 +131,7 @@ def main(argv):
     event, server_url, repo, sha, base_sha = (argv[1:6] + [""] * 5)[:5]
     token = os.environ.get("FORGE_TOKEN", "")
     plan, inherited, unit_state, notes = {"code": True, "floor": True, "mutation": True}, False, None, []
+    heavy = None
     if event == "pull_request":
         changed = changed_files(base_sha) if base_sha else None
         plan = ci_paths.plan(changed or [], changed is None)
@@ -129,11 +143,13 @@ def main(argv):
         try:
             statuses = main_inherit.all_statuses(server_url, repo, sha, token)
             unit_state = unit_state_of(statuses, event)
+            if event == "pull_request":
+                heavy = heavy_gate.recorded(statuses, os.environ.get("GITHUB_RUN_ID", ""))
         except Exception as e:  # noqa: BLE001 - unknown: the work runs
             notes.append("unit state unknown (%s)" % type(e).__name__)
-    d = decide(event, plan, inherited, unit_state)
-    print("%s: code=%s mutation-paths=%s inherited=%s unit=%s %s" % (
-        event, plan["code"], plan["mutation"], inherited, unit_state, "; ".join(notes)), file=sys.stderr)
+    d = decide(event, plan, inherited, unit_state, heavy is not False)
+    print("%s: code=%s mutation-paths=%s inherited=%s unit=%s heavy=%s %s" % (
+        event, plan["code"], plan["mutation"], inherited, unit_state, heavy, "; ".join(notes)), file=sys.stderr)
     for k in ("skip", "mutation"):
         print("%s=%s" % (k, "true" if d[k] else "false"))
 

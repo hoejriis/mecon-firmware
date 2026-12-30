@@ -15,8 +15,8 @@ on:
   workflow_dispatch:
 
 # On a pull request a newer push makes this run obsolete: cancel it rather than queue behind it. On main every
-# commit's run finishes, so each merge gets a verdict (#146): a newer one waits, and GitHub keeps only the newest
-# pending run in the group, so a busy day does not queue a run per merge.
+# commit's run finishes, so each merge gets a verdict (#146): a newer one waits, and only the newest pending
+# run in the group is kept, so a busy day does not queue a run per merge.
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -30,7 +30,7 @@ jobs:
   # requests, which no longer run this workflow (Issue #45); it stays for a pull_request trigger a fork may add back.
   plan:
     # a short job: the short lane (one slot, 15 min at most) keeps it from queueing behind multi-hour builds (Issue #48)
-    runs-on: ${{ github.server_url == 'https://github.com' && 'ubuntu-latest' || 'short' }}
+    runs-on: short
     timeout-minutes: 15
     outputs:
       envs: ${{ steps.plan.outputs.envs }}
@@ -47,7 +47,7 @@ jobs:
 
   build:
     needs: plan
-    runs-on: ${{ github.server_url == 'https://github.com' && 'ubuntu-latest' || 'mecon-fw-ci' }}
+    runs-on: mecon-fw-ci
     strategy:
       fail-fast: false
       matrix:
@@ -62,7 +62,6 @@ jobs:
 
       - name: Rebuild the Arduino IDF libraries (Heltec V3 and V4 envs only)
         run: |
-          if [ "${{ github.server_url }}" = 'https://github.com' ]; then pip install PyYAML; fi
           bin/idf5_libs.sh ${{ matrix.environment }}
 
       - name: Build ${{ matrix.environment }}
