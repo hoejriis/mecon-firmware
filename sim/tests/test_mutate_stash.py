@@ -149,3 +149,17 @@ def test_a_mutant_identical_to_the_one_before_it_runs_its_own_program(repo):
     r = mutate(repo, "m_a_twin")
     assert r.returncode == 0 and "SURVIVED" not in r.stdout, r.stdout + r.stderr   # caught
     assert "bad" not in program(repo, "sim_a")   # and the clean program is back afterwards
+
+
+def test_a_python_mutant_leaves_no_bytecode_for_the_next_one(repo, monkeypatch):
+    # Python takes a .pyc for current when the source has the same size and the same whole second: two mutants of one
+    # file, run within a second, shared one, and the second was judged on the first one's code
+    monkeypatch.delenv("PYTHONDONTWRITEBYTECODE", raising=False)
+    (repo / "sim" / "mutants" / "020_py.sh").write_text("mutate m_py tools/t.py 'x = 1' 'x = 2' sim/tests/test_t.py\n")
+    (repo / "sim" / "tests" / "test_t.py").write_text(
+        "import sys\nsys.path.insert(0, 'tools')\nimport t\ndef test_x():\n    assert t.x == 1\n")
+    git(repo, "add", "-A")
+    git(repo, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-qm", "py")
+    r = mutate(repo, "m_py")
+    assert r.returncode == 0 and "MUTATION m_py -> exit 1" in r.stdout, r.stdout + r.stderr   # caught, so t was imported
+    assert not (repo / "tools" / "__pycache__").exists()

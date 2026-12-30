@@ -14,3 +14,4 @@ mutate budget_row_not_built $BP 'envs |= set(budget_envs)' 'pass' $BP_T::test_a_
 mutate budget_check_not_built $BP '"ci/called_plan.py", "ci/size_check.py",
                 ".github' '"ci/called_plan.py",
                 ".github' $BP_T::test_shared_inputs_build_everything
+mutate mutant_leaves_bytecode sim/mutate.sh 'env PYTHONDONTWRITEBYTECODE=1 python3' 'python3' sim/tests/test_mutate_stash.py::test_a_python_mutant_leaves_no_bytecode_for_the_next_one
