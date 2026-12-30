@@ -207,6 +207,8 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.review && github.event.pull_request.head.sha || '' }}
       - uses: forgejo/download-artifact@v4
         with:
           pattern: sim-record-*
