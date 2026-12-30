@@ -22,7 +22,7 @@ Release assets (images, manifests, `update-set.json`) exist only on the forge's 
 | `sim` | `sim-tests.yml`: the simulated-board suite (`docs/SIMULATION.md`), planned by `ci/sim_plan.py` from the source areas in `ci/sim_areas.py`. |
 | `boards` | `target-boards.yml`: compiles the boards the project intends to verify on hardware, planned by `ci/board_plan.py`. |
 | `mutation` | `mutation.yml`: breaks one piece of code at a time (`sim/mutate.sh`) and requires the tests that guard it to fail. A pull request runs the mutants its change touches; the full set runs weekly on `main`. |
-| `gate` | The one verdict. |
+| `gate` | The one verdict. It reads each simulator shard's newest attempt (`ci/shard_rerun.py`). |
 
 ### Heavy jobs run on an approved head
 
@@ -35,6 +35,16 @@ Release assets (images, manifests, `update-set.json`) exist only on the forge's 
 A documentation-only change starts no build or test job, only `changes` and `gate`.
 
 A push to `main` runs the gate subset (the unit tests, no simulator shard, board build or mutant) when its tree is exactly the one its pull request's passed `gate` tested, which is the case when `main` did not move under the pull request. It runs the full set (every simulator test and every target board) when `main` moved, when the gate on the pull request's head did not pass, or when the pull request cannot be read. `PR Build Check` follows the same rule. The `changes` job decides it in the step "Main run: full set or gate subset" and writes the reason to the run summary. Size budgets are checked by the pull request's board builds, and a tag builds its own release artefacts.
+
+### A failed simulator shard
+
+Do not push again to retry a shard. When its failure is not caused by the change:
+
+1. Save the failed shard's log: the rerun replaces it.
+2. On the run's page, rerun that one job, `sim (4 of 6)` for example. It takes about half an hour, not a full run. The simulator programs it needs are kept for three days.
+3. When it has passed, rerun the `gate` job. The forge does not start it again by itself. It takes seconds and passes when the newest attempt of every shard passed.
+
+The `sim` line of the run keeps its first result; the gate's log says which attempt it read. Rerun a shard once: a second failure is a bug, or a flaky test with an Issue of its own.
 
 ## Other workflows
 

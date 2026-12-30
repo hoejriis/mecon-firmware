@@ -178,4 +178,6 @@ jobs:
           CODE: ${{ needs.changes.outputs.code }}
         run: |
           echo "full set inherited from the pull request: ${{ needs.changes.outputs.inherited == 'true' && 'yes' || 'no' }}"
-          echo "$RESULTS" | SERVER_URL="$GITHUB_SERVER_URL" python3 ci/heavy_gate.py verdict
+          # A simulator shard that failed and was rerun alone counts by its newest attempt (ci/shard_rerun.py, Issue #177).
+          echo "$RESULTS" | python3 ci/shard_rerun.py > results.json
+          SERVER_URL="$GITHUB_SERVER_URL" python3 ci/heavy_gate.py verdict < results.json

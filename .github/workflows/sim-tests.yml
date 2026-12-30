@@ -66,12 +66,16 @@ jobs:
           fi
           echo "plan: $p"
           case "$p" in
-            full)  echo "mode=full" >> "$GITHUB_OUTPUT"; echo 'shards=[0, 1, 2, 3, 4, 5]' >> "$GITHUB_OUTPUT" ;;
+            full)  echo "mode=full" >> "$GITHUB_OUTPUT"; ids='0 1 2 3 4 5' ;;
             # never an empty matrix: the sim job's `if` skips it, and an empty vector can fail instead of skipping
-            none)  echo "mode=none" >> "$GITHUB_OUTPUT"; echo 'shards=[0]' >> "$GITHUB_OUTPUT" ;;
-            files\ *) echo "mode=files" >> "$GITHUB_OUTPUT"; echo "files=${p#files }" >> "$GITHUB_OUTPUT"; echo 'shards=[0]' >> "$GITHUB_OUTPUT" ;;
+            none)  echo "mode=none" >> "$GITHUB_OUTPUT"; ids=0 ;;
+            files\ *) echo "mode=files" >> "$GITHUB_OUTPUT"; echo "files=${p#files }" >> "$GITHUB_OUTPUT"; ids=0 ;;
             *) echo "unexpected plan: $p"; exit 1 ;;
           esac
+          # Each shard carries the number of shards into its job's name: the gate reads it there (ci/shard_rerun.py, Issue #177).
+          n=$(echo $ids | wc -w)
+          shards=""; for i in $ids; do shards="$shards${shards:+, }{\"id\": $i, \"of\": $n}"; done
+          echo "shards=[$shards]" >> "$GITHUB_OUTPUT"
 
   build:
     # The sim_* environments, built once for every shard: the shards take the programs from here.
@@ -100,6 +104,8 @@ jobs:
           retention-days: 3
 
   sim:
+    # A failed shard is rerun alone (docs/CI_AND_RELEASE.md, "A failed simulator shard"); the gate finds the shards by this name.
+    name: sim (${{ matrix.shard.id }} of ${{ matrix.shard.of }})
     needs: [plan, build]
     if: needs.plan.outputs.mode != 'none'
     runs-on: ${{ needs.plan.outputs.mode == 'none' && 'short' || 'mecon-fw-ci' }}   # no work: skipped on the short lane, not queued behind builds
@@ -135,9 +141,9 @@ jobs:
           echo "host at start: $(nproc) CPUs, load $(cut -d' ' -f1-3 /proc/loadavg 2>/dev/null || echo unknown)"
           trap 'echo "host at end: $(nproc) CPUs, load $(cut -d" " -f1-3 /proc/loadavg 2>/dev/null || echo unknown)"' EXIT
           if [ -n "$PYTEST_ARGS" ]; then
-            if [ "${{ matrix.shard }}" = 0 ]; then python3 -m pytest $PYTEST_ARGS -v; fi
+            if [ "${{ matrix.shard.id }}" = 0 ]; then python3 -m pytest $PYTEST_ARGS -v; fi
           elif [ "$MODE" = files ]; then
             python3 -m pytest $FILES -v
           else
-            python3 -m pytest sim/tests --shard ${{ matrix.shard }}/6 -v
+            python3 -m pytest sim/tests --shard ${{ matrix.shard.id }}/6 -v
           fi
