@@ -39,3 +39,24 @@ def test_annotate_is_quiet_without_the_file(tmp_path):
     rep = _rep(True)
     loadinfo.annotate(rep, str(tmp_path / "missing"))
     assert rep.sections == []
+
+
+def test_peak_keeps_the_first_the_highest_and_the_last(tmp_path):
+    p = tmp_path / "loadavg"
+    peak = loadinfo.Peak(str(p))
+    assert peak.line() is None
+    for one in ("3.00", "11.50", "7.25"):
+        p.write_text(one + " 2.00 1.00 1/1 1\n")
+        peak.sample()
+    assert peak.line().startswith("host load: start 3.00, peak 11.50, end 7.25 on ")
+
+
+def test_peak_ignores_a_missing_or_junk_file(tmp_path):
+    peak = loadinfo.Peak(str(tmp_path / "missing"))
+    peak.sample()
+    assert peak.line() is None
+    p = tmp_path / "loadavg"
+    p.write_text("x y z\n")
+    peak = loadinfo.Peak(str(p))
+    peak.sample()
+    assert peak.line() is None

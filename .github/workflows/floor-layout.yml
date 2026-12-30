@@ -15,7 +15,7 @@ permissions:
 
 jobs:
   floor-layout:
-    runs-on: ${{ github.server_url == 'https://github.com' && 'ubuntu-latest' || 'short' }}
+    runs-on: short
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v4
