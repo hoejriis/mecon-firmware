@@ -1,6 +1,7 @@
 #include "IfaceConfig.h"
 #include <helpers/PrefsBatch.h>
 #include <helpers/BatteryGuardCfg.h>
+#include <helpers/DebugRing.h>
 #include <new>
 #include <stdio.h>
 #include <stdlib.h>
@@ -805,6 +806,7 @@ Status opConfigApply(OpContext& c) {
     const bool ok = h->run(h->user, line, reply, sizeof(reply)) && cliOk(reply);
     memset(val, 0, sizeof(val));   // a secret does not linger on the stack
     memset(line, 0, sizeof(line));
+    Debug::Rec(Debug::E_CONFIG_WRITE).str("key", key).boolean("ok", ok);   // which key, never its value
     w.key(key);
     if (ok) {
       w.str("ok");

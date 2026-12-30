@@ -50,6 +50,8 @@ public:
   // Open the transport to args.addr:args.port, blocking for at most about args.timeout_ms. With `tls`, the broker is
   // authenticated by the anchor as described at MqttOpenArgs; Pin is the answer when the certificate does not satisfy it.
   virtual MqttOpen open(const MqttOpenArgs& args) = 0;
+  // Why the last open() answered Tls: the TLS library's raw error code, 0 when it gave none. Read by the job that opened.
+  virtual int32_t tlsError() const { return 0; }
   virtual Client& client() = 0;   // the open connection, for PubSubClient
   virtual void close() = 0;
 

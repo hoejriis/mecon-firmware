@@ -1,4 +1,5 @@
 #include "MeconIface.h"
+#include <helpers/BleEvents.h>
 #include <helpers/BleStart.h>
 #include <helpers/Uptime.h>
 #include <helpers/BatterySleepRun.h>
@@ -1510,19 +1511,26 @@ void MeconIface::drainDebug() {
   for (Link& l : _links) any = any || l.subs.s[SID_DEBUG].active;
   if (!any) {
     _debug.skip();
+    _debug_room_at = millis();
     return;
   }
   const uint32_t now = millis();
   const uint32_t ts = _mesh->getRTCClock()->knownTime();
   for (int j = 0; j < 4; j++) {   // a few a pass, so a replay does not hold the loop
+    // static for the loop task's stack, as the logs' (#234); loop only
+    static char data[DEBUG_DATA_MAX];
+    static char ev[EVENT_ENVELOPE_FIXED + STREAM_NAME_MAX + DEBUG_DATA_MAX + EVENT_SIGN_ROOM];
+    // The ring is the stream's queue (DEBUG.md section 4): while a subscribed link has no room the entry stays there, since
+    // a full link queue drops an event without saying so. A link that takes nothing for DEBUG_WAIT_MS holds up no other.
+    bool room = true;
+    for (Link& l : _links) room = room && (!l.subs.s[SID_DEBUG].active || !ensureQueue(l) || l.q->eventFits(sizeof(ev)));
+    if (room) _debug_room_at = now;
+    else if ((uint32_t)(now - _debug_room_at) < DEBUG_WAIT_MS) return;
     bool history;
     uint32_t dropped;
     const Debug::Entry* e = _debug.poll(now, &history, &dropped);
     if (!e) return;
     HeapScope hs("stream.debug");
-    // static for the loop task's stack, as the logs' (#234); loop only
-    static char data[DEBUG_DATA_MAX];
-    static char ev[EVENT_ENVELOPE_FIXED + STREAM_NAME_MAX + DEBUG_DATA_MAX + EVENT_SIGN_ROOM];
     int n = formatDebugData(data, sizeof(data), *e, history, dropped);
     if (n > 0) n = writeEvent(ev, sizeof(ev), STREAMS[SID_DEBUG].name, ++_clock.seq[SID_DEBUG], _epoch, ts != 0, ts, data);
     if (n > 0) n = _prov.sign(STREAMS[SID_DEBUG].name, ev, (size_t)n, sizeof(ev));
@@ -2343,6 +2351,7 @@ void MeconIface::loop(uint32_t now) {
     return BatterySleep::busyOf(self->_jobs, self->_updates, emergency);
   }, this, [](void* u) { static_cast<MeconIface*>(u)->_mesh->saveDirtyContacts(); });   // what is already dirty, once
 #endif
+  BleEvents::drain(now);   // what the BLE stack's task noted, into the debug ring
   _jobs.tick(now);
   _auth.continuityReconcile(Posture::isHardened(_mesh->postureValue()));   // Hardened holds no package (#118)
   _auth.delegateReconcile(Posture::isHardened(_mesh->postureValue()));     // and no delegated identity (Issue #552)
