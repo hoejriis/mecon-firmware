@@ -173,6 +173,8 @@
 # (a6448f7f) plus what the Heltec V3 build of the same role grew by (the USB and BLE pairs, measured on both boards, grew alike
 # within 24 B): heltec_v4_companion_radio_wifi 1,453,568 B, heltec_v4_companion_radio_standalone 1,878,672 B, heltec_v4_repeater
 # 1,634,304 B with RAM 94,228 B, heltec_v4_room_server 1,614,288 B. Rounded up to a whole KB, one more where that left no room.
+# WioTrackerL1_companion_radio_ble compiles its own sources at -Os (Issue #90): 587,912 B of flash measured, rounded up to a whole KB, and
+# one more for hello's build members (Issue #203, +864 B at -Os). RAM unchanged.
 Heltec_v3_companion_radio_ble           1478656     128000
 Heltec_v3_companion_radio_standalone    1891328     150528
 Heltec_v3_companion_radio_usb            732160      41984
@@ -189,7 +191,7 @@ t1000e_companion_radio_ble               670720     172032
 t1000e_companion_radio_usb               663552     167936
 t1000e_repeater                          605184      50176
 t1000e_room_server                       577536      53248
-WioTrackerL1_companion_radio_ble         703488      100352
+WioTrackerL1_companion_radio_ble         589824      100352
 WioTrackerL1_companion_radio_usb         705536      96256
 WioTrackerL1_repeater                    733184      57344
 WioTrackerL1_room_server                 704512      60416
