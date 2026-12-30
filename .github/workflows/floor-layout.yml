@@ -15,10 +15,12 @@ permissions:
 
 jobs:
   floor-layout:
-    runs-on: ${{ github.server_url == 'https://github.com' && 'ubuntu-latest' || 'short' }}
+    runs-on: short
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.review && github.event.pull_request.head.sha || '' }}
       - name: Self-test of the check
         run: python3 ci/floor_layout.py --self-test
       - name: Every build with a floor page ends its image below it

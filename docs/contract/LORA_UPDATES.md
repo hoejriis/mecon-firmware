@@ -180,9 +180,9 @@ The image travels as raw bytes, never as base64 or JSON, because on LoRa every b
     variant (kind `app`) also gets a second signed manifest, `<variant>-<version>.deflate.manifest.json`, which is the raw
     one with `image.encoding` `"deflate"` and `image.transfer_size` added and nothing else changed, and the transfer itself,
     `<variant>-<version>.deflate`. The update set's index lists both in the variant's entry (UPDATES section 3.1). The
-    release workflow makes the transfer with `tools/mecon_release_set.py` (zlib, through `tools/mecon_lora_bulk.py`) and
-    refuses the release unless it inflates, as a target checks it, to the image's digest; the hosted check before the
-    draft release is made checks it again from the published files. An nRF52 variant has neither. *(From the first release
+    signing script makes the transfer with `tools/mecon_release_set.py` (zlib, through `tools/mecon_lora_bulk.py`) and
+    refuses the release unless it inflates, as a target checks it, to the image's digest; it checks this again before
+    it attaches the set to the draft. An nRF52 variant has neither. *(From the first release
     after this change.)*
 
 ## 7. Pause, resume, deadlines

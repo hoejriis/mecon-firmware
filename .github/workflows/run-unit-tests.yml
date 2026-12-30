@@ -7,11 +7,13 @@ on:
 
 jobs:
   test:
-    runs-on: ${{ github.server_url == 'https://github.com' && 'ubuntu-latest' || 'short' }}
+    runs-on: short
     steps:
 
       - name: Clone Repo
         uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.review && github.event.pull_request.head.sha || '' }}
 
       - name: Setup Build Environment
         uses: ./.github/actions/setup-build-environment
@@ -29,14 +31,12 @@ jobs:
         # The release anchors come from docs/contract/release-keys.json and the update vectors from the release test
         # key; a hand edit, or a key added without running the tool, fails here (UPDATES.md section 3).
         run: |
-          if [ "${{ github.server_url }}" = 'https://github.com' ]; then pip install cryptography; fi
           python3 tools/gen_release_anchors.py --check
           python3 tools/mecon_update_vectors.py --check
 
       - name: Release key tool
         # tools/mecon_release_key.py makes the production release keys and signs manifests (UPDATES.md section 3).
         run: |
-          if [ "${{ github.server_url }}" = 'https://github.com' ]; then pip install cryptography pytest; fi
           python3 -m pytest -q tools/tests
 
       - name: Run Unit Tests

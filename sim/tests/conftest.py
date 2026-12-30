@@ -57,6 +57,21 @@ def pytest_collection_modifyitems(config, items):
     config.hook.pytest_deselected(items=deselected)
 
 
+_LOAD = loadinfo.Peak()
+
+
+def pytest_sessionstart(session):
+    _LOAD.sample()
+
+
+def pytest_terminal_summary(terminalreporter):
+    """Every run ends with the host load it ran under, so a pass counts as one under load or not (Issue #153)."""
+    _LOAD.sample()
+    line = _LOAD.line()
+    if line:
+        terminalreporter.write_line(line)
+
+
 def pytest_configure(config):
     config.addinivalue_line("markers", "timescale(n): run the broker and nodes n times faster than real time")
     config.addinivalue_line("markers", "lockstep(quantum_us=1000, start_after=0): lock-step virtual time, broker-driven")
@@ -67,6 +82,7 @@ def pytest_runtest_makereport(item, call):
     outcome = yield
     rep = outcome.get_result()
     loadinfo.annotate(rep)   # a failed test's report names the host's load (Issue #28)
+    _LOAD.sample()           # and every report samples it, for the run's peak (Issue #153)
     if rep.when == "call":
         item.sim_call_failed = rep.failed
 

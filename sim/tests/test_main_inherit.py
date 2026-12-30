@@ -19,6 +19,8 @@ def test_a_different_tree_gives_the_full_set():
 def test_no_pull_request_gives_the_full_set():
     assert D("push", True, None, "t1", True) == "full"
     assert D("push", True, "", "t1", True) == "full"
+    assert D("push", True, None, None, True) == "full"   # two unreadable trees are not the same tree
+    assert D("push", True, "", "", True) == "full"
 
 
 def test_an_api_error_gives_the_full_set():
@@ -116,3 +118,58 @@ def test_a_missing_head_is_fetched_from_the_pull_request_ref(monkeypatch):
     monkeypatch.setattr(main_inherit, "git", git)
     assert main_inherit.tree_of("headsha", 7) == "tree1"
     assert ("fetch", "--no-tags", "origin", "refs/pull/7/head") in calls
+
+
+# ---- the reason, in the log and the run summary (Issue #170)
+
+
+def _run(monkeypatch, tmp_path, event="push", server="https://forge.example", state="success", merge="abc", trees=("t", "t")):
+    summary = tmp_path / "summary.md"
+    summary.write_text("")
+    monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(summary))
+    monkeypatch.setattr(main_inherit, "lookup", lambda *a: (7, "0123456789abcdef", merge))
+    monkeypatch.setattr(main_inherit, "gate_state", lambda *a: state)
+    monkeypatch.setattr(main_inherit, "tree_of", lambda *a: trees[0])
+    monkeypatch.setattr(main_inherit, "git", lambda *a: trees[1])
+    main_inherit.main(["x", event, server, "o/r", "abc"])
+    return summary.read_text()
+
+
+def test_the_summary_says_why_a_push_runs_the_subset(monkeypatch, tmp_path):
+    assert _run(monkeypatch, tmp_path) == (
+        "Main run: **gate subset**, because the pull request's run passed on this exact tree "
+        "(pull request 7, head 01234567).\n")
+
+
+def test_the_summary_says_why_a_push_runs_the_full_set(monkeypatch, tmp_path):
+    for kw, why in (({"trees": ("a", "b")}, "main moved under the pull request"),
+                    ({"state": "failure"}, "is failure, not success"),
+                    ({"state": None}, "is missing, not success"),
+                    ({"merge": "other"}, "not the pull request's merge commit"),
+                    ({"server": "https://github.com"}, "not on the forge")):
+        text = _run(monkeypatch, tmp_path, **kw)
+        assert text.startswith("Main run: **full set**, because ") and why in text, (kw, text)
+
+
+def test_the_summary_names_a_failed_lookup(monkeypatch, tmp_path):
+    summary = tmp_path / "s.md"
+    monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(summary))
+
+    def boom(*a):
+        raise OSError("down")
+    monkeypatch.setattr(main_inherit, "lookup", boom)
+    main_inherit.main(["x", "push", "https://forge.example", "o/r", "abc"])
+    assert summary.read_text() == "Main run: **full set**, because no usable pull request: OSError.\n"
+
+
+def test_a_pull_request_writes_no_summary_line(monkeypatch, tmp_path):
+    assert _run(monkeypatch, tmp_path, event="pull_request") == ""
+
+
+def test_an_unwritable_summary_does_not_change_the_decision(monkeypatch, tmp_path, capsys):
+    monkeypatch.setattr(main_inherit, "lookup", lambda *a: (7, "headsha", "abc"))
+    monkeypatch.setattr(main_inherit, "gate_state", lambda *a: "success")
+    monkeypatch.setattr(main_inherit, "git", lambda *a: "tree1")
+    monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(tmp_path / "no" / "such" / "dir"))
+    main_inherit.main(["x", "push", "https://forge.example", "o/r", "abc"])
+    assert capsys.readouterr().out.strip() == "inherited=true"
