@@ -1,12 +1,4 @@
 {
-"test_all_green_gate.py::test_a_pass_waits_until_the_oldest_run_has_settled": 0.0,
-"test_all_green_gate.py::test_a_rerun_that_succeeded_replaces_the_earlier_failure": 0.0,
-"test_all_green_gate.py::test_a_workflow_that_failed_before_any_job_is_red": 0.0,
-"test_all_green_gate.py::test_nothing_else_runs_is_green": 0.0,
-"test_all_green_gate.py::test_red_on_one_failure": 0.0,
-"test_all_green_gate.py::test_red_wins_over_still_running": 0.0,
-"test_all_green_gate.py::test_the_gate_itself_never_counts": 0.0,
-"test_all_green_gate.py::test_waits_while_anything_runs": 0.0,
 "test_atomic_blobs_acl.py::test_a_cli_reboot_right_after_an_acl_change_keeps_it[repeater]": 1.0,
 "test_atomic_blobs_acl.py::test_a_cli_reboot_right_after_an_acl_change_keeps_it[room_server]": 1.0,
 "test_atomic_blobs_acl.py::test_acl_cut_between_write_and_rename[remove:/s_contacts-136-repeater]": 1.6,

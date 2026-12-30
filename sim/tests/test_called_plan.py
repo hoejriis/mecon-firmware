@@ -247,9 +247,7 @@ def test_the_called_plan_steps_use_the_derived_event_not_the_expression():
         run = next(s for s in steps if s.get("id") == step)
         assert 'ctx=$(python3 ci/called_plan.py context)' in run["run"] and 'eval "$ctx"' in run["run"], name
         assert "${{ github.event_name }}" not in run["run"], name
-        # SELF_HOSTED_OK applies on GitHub only (it starts with the github.com server check)
-        env = {k: v for k, v in (run.get("env") or {}).items() if k != "SELF_HOSTED_OK"}
-        assert "github.event_name" not in str(env), name
+        assert "github.event_name" not in str(run.get("env") or {}), name
         assert "github.event.pull_request.base.sha" not in run["run"], name
 
 
@@ -310,7 +308,7 @@ def test_a_change_with_no_mutants_gives_the_mutant_job_a_matrix_to_skip():
     matrix = job["strategy"]["matrix"]["mutant"]
     assert "needs.list.outputs.mutants != '[]' && needs.list.outputs.mutants ||" in matrix
     fallback = __import__("re").search(r"\|\|\s*'(\[.*\])'\s*\)", matrix).group(1)
-    assert __import__("json").loads(fallback) == [{"m": "none", "lane": "hosted", "nightly": False}]
+    assert __import__("json").loads(fallback) == [{"m": "none", "nightly": False}]
     assert job["if"].strip() == "needs.list.outputs.mutants != '[]'"
 
 
@@ -318,7 +316,7 @@ def test_the_placeholder_asks_for_the_short_lane_and_batches_keep_theirs():
     # the forge skips the placeholder only once a runner takes it: on the gating lane it waited behind sim jobs and held
     # the gate of run 1009 for an hour (Issue #155). Real batches still go to the CI or nightly runners.
     job = _wf("mutation.yml")["jobs"]["mutant"]
-    forge = job["runs-on"].split("github.server_url != 'https://github.com' && (", 1)[1]
+    forge = job["runs-on"].split("${{ ", 1)[1]
     assert forge.startswith("matrix.mutant.m == 'none' && 'short' || (matrix.mutant.nightly &&")
     assert job["timeout-minutes"].startswith("${{ matrix.mutant.m == 'none' && 15 ||")
 
@@ -341,3 +339,23 @@ def test_the_nightly_label_comes_from_the_matrix_not_the_event():
     listing = next(s for s in _wf("mutation.yml")["jobs"]["list"]["steps"] if s.get("id") == "list")["run"]
     assert 'nightly: $nightly' in listing and '--argjson nightly "$NIGHTLY"' in listing
     assert listing.index("NIGHTLY=false") < listing.index("batches=$(jq")
+
+
+def test_every_job_asks_for_a_forge_runner():
+    # CI runs on the forge only (Issue #176): no job branches on the server or names a runner label the forge does not have
+    import glob, json, os, re
+    root = os.path.join(os.path.dirname(__file__), "..", "..", ".github")
+    files = glob.glob(root + "/workflows/*.yml") + glob.glob(root + "/actions/*/action.yml")
+    assert len(files) > 5
+    for path in files:
+        assert "github.server_url" not in open(path).read(), path
+    for path in glob.glob(root + "/workflows/*.yml"):
+        for name, job in _wf(os.path.basename(path))["jobs"].items():
+            if "uses" in job:
+                continue
+            runs_on = job["runs-on"]
+            labels = {runs_on}
+            if "${{" in runs_on:   # every quoted value is a label or a JSON list of them, but for the placeholder's name
+                quoted = [q for q in re.findall(r"'([^']*)'", runs_on) if q != "none"]
+                labels = {x for q in quoted for x in (json.loads(q) if q.startswith("[") else [q])}
+            assert labels and labels <= {"short", "mecon-fw-ci", "nightly"}, (path, name, labels)

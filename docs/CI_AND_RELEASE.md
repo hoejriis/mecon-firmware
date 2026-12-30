@@ -8,7 +8,7 @@ How a change is checked and how a release is made. The development forge is git.
 |---|---|
 | Issues, pull requests, CI runs, releases and release assets | Source and documentation, as pushed to `main` |
 
-Release assets (images, manifests, `update-set.json`) exist only on the forge's [releases page](https://git.deimos.dk/hoejriis/mecon-firmware/releases); the mirror carries none. The workflow files live in `.github/workflows/` and run on the forge's runners; the workflows are written to run on either host, and a few jobs run only when `github.server_url` is github.com. `ci/doc_links.py` keeps the documentation's links to the forge to its tracker, CI and releases paths.
+Release assets (images, manifests, `update-set.json`) exist only on the forge's [releases page](https://git.deimos.dk/hoejriis/mecon-firmware/releases); the mirror carries none. The workflow files live in `.github/workflows/` and run on the forge's runners only; no CI runs on the GitHub mirror. `ci/doc_links.py` keeps the documentation's links to the forge to its tracker, CI and releases paths.
 
 ## The CI workflow
 
@@ -41,11 +41,10 @@ A documentation-only change starts no build or test job, only `changes` and `gat
 | `all-boards.yml` | Nightly, by hand | Compiles every PlatformIO environment in the repository, in shards, against `ci/known-upstream-failures.txt`. `ci/nightly_plan.py` packs the shards by family (platform and IDF library set) and estimated minutes, so a toolchain or library rebuild is paid in as few shards as fit and each shard stays under about 35 minutes. `ci/drift_envs.py` picks the environments for a rebuild of an unchanged commit, and `ci/core_dir.py` gives each shard its PlatformIO core directory. Compiling is not a hardware-support claim. |
 | `pr-build-check.yml` | Push to `main` | The upstream pull-request build check. |
 | `forge-watch.yml` | Every two hours | Runs `ci/forge_alarm.py watch`: raises one tracking Issue for a release left as a draft too long (`tools/draft_releases.py` decides which) or a nightly that did not start. |
-| `all-green.yml` | After the workflows above finish | Writes the `all-green` check run on a pull request's head commit (`ci/all_green_gate.py`). |
 | `signed-release.yml` | A `vX.Y.Z` tag | Builds a release; see below. |
 
 `ci/forge_alarm.py alarm` opens or comments on one Issue per cause, and the nightly and weekly workflows call it when they fail. `ci/release-variants.json` lists the release variants, and `ci/size-budget.txt` the size budget the board builds check.
 
 ## A release
 
-A release is a `vX.Y.Z` tag on a commit of `main` ([versioning and releases](VERSIONING_AND_RELEASES.md)). Pushing the tag runs `signed-release.yml`; on the forge it builds every variant in `ci/release-variants.json` and leaves a draft pre-release with the unsigned images. A person then signs the set with `tools/sign_release_by_hand.sh` on the signing host and publishes the release with its notes ([release keys](RELEASE_KEYS.md#how-a-release-is-signed)). A tag alone signs nothing.
+A release is a `vX.Y.Z` tag on a commit of `main` ([versioning and releases](VERSIONING_AND_RELEASES.md)). Pushing the tag runs `signed-release.yml`, which builds every variant in `ci/release-variants.json` and leaves a draft pre-release with the unsigned images. A person then signs the set with `tools/sign_release_by_hand.sh` on the signing host and publishes the release with its notes ([release keys](RELEASE_KEYS.md#how-a-release-is-signed)). A tag alone signs nothing.
