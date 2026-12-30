@@ -5,7 +5,7 @@ mutate ble_paired_on_connect variants/sim/sim_ble.h "_client = c; _paired = fals
 mutate ble_data_before_pairing_waits_for_a_line variants/sim/sim_ble.h "if (_line_len == 0 && ch != 'P') { reject(\"pairing rejected: data before pairing\"); return; }" "" sim/tests/test_companion_ble.py::test_frames_before_pairing_are_not_accepted
 mutate ble_default_pin_is_trusted variants/sim/sim_ble.h "return _pin != 0 && _pin != 123456; }   // as the real class" "return _pin != 0; }" sim/tests/test_companion_ble.py::test_with_the_default_pin_management_is_refused_and_messaging_works
 mutate ble_every_pin_is_trusted variants/sim/sim_ble.h "return _pin != 0 && _pin != 123456; }   // as the real class" "return true; }" sim/tests/test_companion_ble.py::test_with_the_default_pin_management_is_refused_and_messaging_works
-mutate ble_link_survives_disable variants/sim/sim_ble.h "    dropClient(\"disabled: link dropped\");
+mutate ble_link_survives_disable variants/sim/sim_ble.h "    dropClient(\"disabled: link dropped\", false, BleEvents::W_LOCAL);
 " "" sim/tests/test_companion_ble.py::test_the_bluetooth_page_switches_the_link_off_and_on
 mutate posture_ble_default_pin_starts_sim src/helpers/Posture.h "return !isHardened(posture) || (active_pin != 0 && active_pin != 123456);" "return true;" sim/tests/test_companion_ble.py::test_hardened_with_the_default_pin_does_not_start_ble
 mutate connmode_ble_started_in_wifi_mode_sim examples/companion_radio/main.cpp "if (!ConnMode::bleMayStart(conn_mode)) {" "if (false) {" sim/tests/test_companion_ble.py::test_switching_to_wifi_mode_takes_ble_down_and_a_reboot_does_not_bring_it_back

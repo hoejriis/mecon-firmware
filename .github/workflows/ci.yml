@@ -10,7 +10,7 @@ name: CI
 #
 # A push to main whose tree equals its pull request's head tree runs the unit tests only (floor is skipped; sim and boards
 # plan no work in their own plan jobs, ci/called_plan.py, and pass): that tree was gated in full by the pull request's run
-# (ci/main_inherit.py).
+# (ci/main_inherit.py). The `changes` job decides it in a step of its own and writes the reason to the run summary.
 # sim and boards are never skipped here when they have no work: the forge then leaves their matrix jobs blocked for good.
 #
 # Not gating, and still started on their own: the All boards nightly, the weekly mutation run and runs by hand
@@ -71,6 +71,17 @@ jobs:
         # Relative links resolve, the forge is linked only for its tracker, CI and releases, mirror links name real paths
         # (ci/doc_links.py, Issue #146). Runs on every change, a documentation-only one included.
         run: python3 ci/doc_links.py
+      - name: "Main run: full set or gate subset"
+        # A push to main on the forge whose tree equals its pull request's head tree was already gated in full by that
+        # pull request's run: it runs the unit tests only. Any other case (different tree, no pull request, an API error,
+        # a run by hand) runs the full set. The rule is ci/main_inherit.py; the reason is in this step's log
+        # and in the run summary (Issue #170).
+        env:
+          FORGE_TOKEN: ${{ github.token }}
+        run: |
+          python3 ci/main_inherit.py "${{ github.event_name }}" "$GITHUB_SERVER_URL" "${{ github.repository }}" \
+            "${{ github.sha }}" > inherit.txt
+          cat inherit.txt
       - id: paths
         env:
           EVENT: ${{ github.event.review && 'pull_request_review' || github.event_name }}
@@ -89,11 +100,6 @@ jobs:
             fi
           fi
           python3 ci/ci_paths.py changed.txt "$all" > plan.txt
-          # A push to main whose tree equals its pull request's head tree was already gated in full by
-          # that pull request's run: it runs the unit tests only. Any other case (different tree, no pull request, an
-          # API error, a run by hand) runs the full set. The rule is ci/main_inherit.py.
-          python3 ci/main_inherit.py "${{ github.event_name }}" "$GITHUB_SERVER_URL" "${{ github.repository }}" \
-            "${{ github.sha }}" > inherit.txt
           cat inherit.txt >> plan.txt
           if grep -qx inherited=true inherit.txt; then sed -i '/^floor=/d' plan.txt; echo floor=false >> plan.txt; fi
           # May the heavy jobs run on this head? A review that changes nothing leaves the run without work.
@@ -172,4 +178,6 @@ jobs:
           CODE: ${{ needs.changes.outputs.code }}
         run: |
           echo "full set inherited from the pull request: ${{ needs.changes.outputs.inherited == 'true' && 'yes' || 'no' }}"
-          echo "$RESULTS" | SERVER_URL="$GITHUB_SERVER_URL" python3 ci/heavy_gate.py verdict
+          # A simulator shard that failed and was rerun alone counts by its newest attempt (ci/shard_rerun.py, Issue #177).
+          echo "$RESULTS" | python3 ci/shard_rerun.py > results.json
+          SERVER_URL="$GITHUB_SERVER_URL" python3 ci/heavy_gate.py verdict < results.json
