@@ -1,9 +1,9 @@
-"""Does a push to main inherit the full CI set from its pull request's run? (ci.yml, Issue #57)
+"""Does a push to main inherit the full CI set from its pull request's run? (ci.yml, pr-build-check.yml; Issue #57, #170)
 
 A squash merge of a pull request that was up to date with main leaves main with exactly the tree of the pull request's
 head commit. When the pull request's own `CI / gate` passed on that head, that tree was gated in full, so the push runs
-only the unit tests. Anything else runs the full set:
-- another tree;
+only the gate subset: the unit tests (no simulator shard, no board build, no mutant). Anything else runs the full set:
+- another tree (main moved under the pull request since it branched, so nothing has tested the two together);
 - the commit is not that pull request's merge commit;
 - the head's newest gate status is not success (failed, pending, or none);
 - no pull request found;
@@ -12,6 +12,7 @@ only the unit tests. Anything else runs the full set:
 - github.com.
 
 Usage: main_inherit.py <event> <server_url> <repo> <sha>   (token in $FORGE_TOKEN); prints inherited=true|false.
+For a push the decision and its reason go to stderr and, as one line, to the run summary ($GITHUB_STEP_SUMMARY).
 """
 import json
 import os
@@ -22,16 +23,29 @@ import urllib.request
 GATE_CONTEXT = "CI / gate (pull_request)"
 
 
-def decide(event, on_forge, pr_head_tree, push_tree, api_ok, gate_state="success", merge_matches=True):
-    """'subset' only for a push on the forge that is the pull request's merge commit, with the head's tree and a
-    passed gate on the head; else 'full'."""
-    if event != "push" or not on_forge or not api_ok or not merge_matches:
-        return "full"
+def explain(event, on_forge, pr_head_tree, push_tree, api_ok, gate_state="success", merge_matches=True):
+    """(decision, why). 'subset' only for a push on the forge that is the pull request's merge commit, with the head's
+    tree and a passed gate on the head; else 'full'."""
+    if event != "push":
+        return "full", "not a push"
+    if not on_forge:
+        return "full", "not on the forge"
+    if not api_ok:
+        return "full", "the pull request could not be read"
+    if not merge_matches:
+        return "full", "the commit is not the pull request's merge commit"
     if gate_state != "success":
-        return "full"
-    if not pr_head_tree or not push_tree or pr_head_tree != push_tree:
-        return "full"
-    return "subset"
+        return "full", "the gate on the pull request's head is %s, not success" % (gate_state or "missing")
+    if not pr_head_tree or not push_tree:
+        return "full", "a tree could not be read"
+    if pr_head_tree != push_tree:
+        return "full", "main moved under the pull request: this tree is not the one its run tested"
+    return "subset", "the pull request's run passed on this exact tree"
+
+
+def decide(*args, **kwargs):
+    """'subset' or 'full' (see explain)."""
+    return explain(*args, **kwargs)[0]
 
 
 def newest_gate_state(statuses, context=GATE_CONTEXT):
@@ -85,10 +99,22 @@ def tree_of(commit, number):
         return git("rev-parse", commit + "^{tree}")
 
 
+def report(line, path):
+    """The decision in the job's log and, when there is one, in the run summary. A summary that cannot be written
+    never changes the decision."""
+    print(line, file=sys.stderr)
+    if path:
+        try:
+            with open(path, "a") as f:
+                f.write(line + "\n")
+        except OSError as e:
+            print("no run summary (%s)" % type(e).__name__, file=sys.stderr)
+
+
 def main(argv):
     event, server_url, repo, sha = argv[1:5]
     on_forge = server_url != "https://github.com"
-    result, note = "full", ""
+    result, why, pull = "full", "not on the forge", ""
     if event == "push" and on_forge:
         try:
             token = os.environ.get("FORGE_TOKEN", "")
@@ -96,14 +122,13 @@ def main(argv):
             state = gate_state(server_url, repo, head, token)
             head_tree = tree_of(head, number)
             push_tree = git("rev-parse", "HEAD^{tree}")
-            result = decide(event, on_forge, head_tree, push_tree, True, state, merge_sha == sha)
-            note = "PR #%s head %s: gate %s, merge commit %s, tree %s: %s" % (
-                number, head, state, "matches" if merge_sha == sha else "differs",
-                "same" if head_tree == push_tree else "different",
-                "full set inherited" if result == "subset" else "full set")
+            pull = " (pull request %s, head %s)" % (number, head[:8])
+            result, why = explain(event, on_forge, head_tree, push_tree, True, state, merge_sha == sha)
         except Exception as e:  # noqa: BLE001 - any failure means the full set
-            note = "no usable pull request (%s): full set" % type(e).__name__
-    print(note, file=sys.stderr)
+            result, why = "full", "no usable pull request: %s" % type(e).__name__
+    if event == "push":
+        report("Main run: **%s**, because %s%s." % (
+            "gate subset" if result == "subset" else "full set", why, pull), os.environ.get("GITHUB_STEP_SUMMARY"))
     print("inherited=%s" % ("true" if result == "subset" else "false"))
 
 

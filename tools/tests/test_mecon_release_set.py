@@ -466,24 +466,14 @@ def test_a_signed_deflate_manifest_that_differs_from_the_raw_one_or_a_raw_one_th
         rs.verify(str(signed), str(keys))
 
 
-def test_the_workflow_signs_every_manifest_the_tool_writes_and_checks_the_set_before_publishing():
-    wf = source(".github/workflows/signed-release.yml")
-    assert "for m in manifests/*.manifest.txt; do" in wf and 'signed/$(basename "$m" .txt).json' in wf
-    assert "python3 tools/mecon_release_set.py verify signed" in wf
-    assert "release create \"$GITHUB_REF_NAME\" signed/*" in wf, "every asset the index lists goes out"
-
-
-def test_only_githubs_sign_job_holds_a_key_and_the_hand_signing_path_signs_and_verifies_the_same_set():
+def test_no_workflow_job_reaches_a_key_and_the_hand_signing_path_signs_and_verifies_the_whole_set():
     wf = source(".github/workflows/signed-release.yml")
     jobs = re.split(r"\n  (?=[a-z][\w-]*:\n)", wf.split("\njobs:\n", 1)[1])
     by = {j.split(":", 1)[0].strip(): j for j in jobs}
-    assert "if: github.server_url == 'https://github.com'" in by["sign"] and "f1-mecon-sign" in by["sign"]
-    assert "if: github.server_url == 'https://github.com'" in by["publish"]
-    stage = by["stage-for-hand-signing"]
-    assert "if: github.server_url != 'https://github.com'" in stage and "needs: build" in stage
+    assert set(by) == {"list", "build", "stage-for-hand-signing"}
+    assert "needs: build" in by["stage-for-hand-signing"]
     for name, job in by.items():
-        if name != "sign":
-            assert "seed" not in job.lower() and "f1-mecon-sign" not in job, name + " must not reach a key"
+        assert "seed" not in job.lower() and "mecon_release_key.py" not in job, name + " must not reach a key"
     sh = source("tools/sign_release_by_hand.sh")
     assert 'for m in "$W"/manifests/*.manifest.txt; do' in sh and 'signed/$(basename "$m" .txt).json' in sh
     assert 'mecon_release_set.py index "$W/images" "$TAG" "$W/signed"' in sh
