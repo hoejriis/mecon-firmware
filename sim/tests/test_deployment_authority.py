@@ -232,6 +232,93 @@ def test_a_mark_that_cannot_be_written_runs_nothing_and_is_not_consumed(nodes, t
     assert r["status"] == "ok" and d.name() == "> Persisted", r
 
 
+def held(d):
+    g = d.i.request("deployment.get")["result"]
+    return g.get("state"), g.get("authority_epoch"), g.get("authority_revision")
+
+
+def test_a_provisioning_whose_marks_cannot_be_saved_is_failed_not_busy(nodes, tmp_path):
+    fail = tmp_path / "write-fail"
+    d = boot(nodes, "pmf", extra=["--write-fail", str(fail)])
+    fail.write_text("/mecon_depm")   # the marks refuse writes, the record does not
+    r = d.provision()
+    assert (r["status"], r["error"]) == ("failed", "marks"), r
+    assert held(d) == ("provisioned", 1, 1), "the record is in force"
+    again = d.provision()   # an ok here would say that the marks are kept
+    assert (again["status"], again["error"]) == ("failed", "marks"), again
+    fail.unlink()
+    again = d.provision()
+    assert again["status"] == "ok" and again["result"]["duplicate"] is True, again
+    d.reboot()
+    assert d.i.request("deployment.get")["result"]["members"][0]["mark"] == 0, "the resend saved them"
+    assert d.send(wrap(d.node_key, "config.apply", apply_name("Kept"), job=1))["status"] == "ok"
+
+
+def test_an_update_whose_marks_cannot_be_saved_is_failed_not_busy(nodes, tmp_path):
+    fail = tmp_path / "write-fail"
+    d = boot(nodes, "umf", extra=["--write-fail", str(fail)])
+    d.provision()
+    assert d.send(wrap(d.node_key, "config.apply", apply_name("Before"), job=7))["status"] == "ok"
+    fail.write_text("/mecon_depm")
+    r = d.i.request("deployment.authority_update", update_args())
+    assert (r["status"], r["error"]) == ("failed", "marks"), r
+    assert held(d) == ("provisioned", 2, 2), "the new set is in force"
+    same = d.i.request("deployment.authority_update", update_args(rotations=False))
+    assert same["status"] != "ok", same   # rate-limited at first
+    time.sleep(1.1)
+    same = d.i.request("deployment.authority_update", update_args(rotations=False))
+    assert (same["status"], same["error"]) == ("failed", "marks"), same
+    fail.unlink()
+    d.reboot()   # before any rewrite: the marks of the set before are reconciled with the new one
+    assert held(d) == ("provisioned", 2, 2)
+    r = d.send(wrap(d.node_key, "config.apply", apply_name("Again"), job=7, rev=2))
+    assert r["status"] == "refused" and r["error"] == "replay", r
+
+
+def test_a_record_that_cannot_be_written_is_busy_and_changes_nothing(nodes, tmp_path):
+    fail = tmp_path / "write-fail"
+    d = boot(nodes, "rwf", extra=["--write-fail", str(fail)])
+    fail.write_text("/mecon_dep_")
+    r = d.provision()
+    assert (r["status"], r["error"]) == ("busy", "storage"), r
+    d.reboot()
+    assert d.i.request("deployment.get")["result"] == {"state": "none"}
+    fail.unlink()
+    assert d.provision()["status"] == "ok"
+    fail.write_text("/mecon_dep_")
+    r = d.i.request("deployment.authority_update", update_args())
+    assert (r["status"], r["error"]) == ("busy", "storage"), r
+    d.reboot()
+    assert held(d) == ("provisioned", 1, 1)
+
+
+def test_a_record_that_cannot_be_read_back_is_failed_and_may_load_at_the_next_boot(nodes, tmp_path):
+    fail = tmp_path / "read-fail"
+    d = boot(nodes, "rrb", extra=["--read-fail", str(fail)])
+    fail.write_text("/mecon_dep_a$")   # the first record goes to a, and its write works
+    r = d.provision()
+    assert (r["status"], r["error"]) == ("failed", "storage"), r
+    fail.unlink()
+    d.reboot()
+    assert held(d) == ("provisioned", 1, 1), "the answer could not say that nothing ran"
+    fail.write_text("/mecon_dep_b$")   # the next one goes to b
+    r = d.i.request("deployment.authority_update", update_args())
+    assert (r["status"], r["error"]) == ("failed", "storage"), r
+    assert held(d) == ("provisioned", 1, 1), "until a reboot the old record is in force"
+    fail.unlink()
+    r = d.i.request("deployment.authority_update", update_args())   # sending it again settles it
+    assert r["status"] == "ok" and held(d) == ("provisioned", 2, 2), r
+
+
+def test_an_unlock_secret_that_cannot_be_read_back_is_failed(nodes, tmp_path):
+    fail = tmp_path / "read-fail"   # the secret is kept in the record
+    d = boot(nodes, "urb", extra=["--read-fail", str(fail)])
+    d.provision()
+    fail.write_text("/mecon_dep_b$")
+    r = d.send(wrap(d.node_key, "deployment.set_unlock", {"unlock_secret": "5a" * 32}, job=1, nonce=d.nonce()))
+    assert (r["status"], r["error"]) == ("failed", "storage"), r
+
+
 def test_an_older_job_id_is_a_replay_and_a_newer_one_runs(nodes):
     d = boot(nodes, "rp")
     d.provision()

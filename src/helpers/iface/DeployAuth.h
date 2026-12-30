@@ -194,7 +194,11 @@ private:
   bool viaCable() const;
   bool persistMarks();
   bool readCurrent(DepWork* w);
-  bool commit(DepWork* w);
+  enum class Commit : uint8_t { DONE, NOT_WRITTEN, UNREAD };
+  Commit commit(DepWork* w);
+  bool retryMarks();
+  Status marksNotSaved(OpContext& c);
+  Status recordNotSaved(OpContext& c, Commit cm);
   bool saveMarksFor(const Dep::AuthoritySet& set);
   const uint8_t* unlockSecret() const;
   const char* unlockGate();

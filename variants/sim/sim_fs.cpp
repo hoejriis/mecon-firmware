@@ -149,7 +149,9 @@ static bool prefix_file_matches(const std::string& file, const std::string& path
   fclose(fp);
   if (!got) return false;
   prefix[strcspn(prefix, "\r\n")] = 0;
-  return prefix[0] && path.compare(0, strlen(prefix), prefix) == 0;
+  const size_t n = strlen(prefix);
+  if (n > 1 && prefix[n - 1] == '$') return path == std::string(prefix, n - 1);   // this file alone, not its .tmp beside it
+  return prefix[0] && path.compare(0, n, prefix) == 0;
 }
 static bool write_fails(const std::string& path) { return prefix_file_matches(g_sim.write_fail, path); }
 

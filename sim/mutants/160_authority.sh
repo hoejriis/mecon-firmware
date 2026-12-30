@@ -312,3 +312,10 @@ mutate lora_hello_past_the_bound src/helpers/iface/ConsoleIface.cpp 'const size_
 mutate region_page_ignores_room src/helpers/iface/RegionOps.cpp '(n == 0 || w.size() + ENTRY_MAX + AFTER <= w.cap())' 'true' $LM::test_a_full_length_region_tree_pages_over_lora
 mutate lora_schema_full_pages src/helpers/iface/IfaceConfig.cpp '(n == 0 || !air || w.size() + DEF_MAX + AFTER <= w.cap())' 'true' "$LM::test_the_settings_schema_and_the_deployment_read_arrive_over_lora[repeater]"
 mutate lora_deployment_get_full src/helpers/iface/ConsoleIface.cpp '                                                 (self(c)->onLora() ? DeployAuth::LORA_RESERVE : 0));' '                                                 0);' "$LM::test_the_settings_schema_and_the_deployment_read_arrive_over_lora[repeater]"
+# --- no answer after the record is written may say that nothing ran (#229)
+mutate deploy_marks_failure_answers_busy src/helpers/iface/DeployAuth.cpp '  c.error = "marks";
+  return ST_FAILED;' '  c.error = "marks";
+  return ST_BUSY;' $DA::test_a_provisioning_whose_marks_cannot_be_saved_is_failed_not_busy $DA::test_an_update_whose_marks_cannot_be_saved_is_failed_not_busy
+mutate deploy_duplicate_hides_unsaved_marks src/helpers/iface/DeployAuth.cpp 'return !_dep->marks_dirty || persistMarks();' 'return true;' $DA::test_a_provisioning_whose_marks_cannot_be_saved_is_failed_not_busy
+mutate deploy_unread_record_answers_busy src/helpers/iface/DeployAuth.cpp '    return written ? Commit::UNREAD : Commit::NOT_WRITTEN;' '    return Commit::NOT_WRITTEN;' $DA::test_a_record_that_cannot_be_read_back_is_failed_and_may_load_at_the_next_boot $DA::test_an_unlock_secret_that_cannot_be_read_back_is_failed
+mutate deploy_failed_record_write_answers_failed src/helpers/iface/DeployAuth.cpp '    return written ? Commit::UNREAD : Commit::NOT_WRITTEN;' '    return Commit::UNREAD;' $DA::test_a_record_that_cannot_be_written_is_busy_and_changes_nothing

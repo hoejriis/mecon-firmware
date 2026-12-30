@@ -175,23 +175,40 @@ bool DeployAuth::saveMarksFor(const Dep::AuthoritySet& set) {
   return true;
 }
 
+// Marks that an earlier write failed to save: an ok to a resend must not say that they are kept when they are not.
+bool DeployAuth::retryMarks() { return !_dep->marks_dirty || persistMarks(); }
+
+// The record is in force, so the answer may not be one that says nothing ran (DEVICE_INTERFACE.md section 3).
+Status DeployAuth::marksNotSaved(OpContext& c) {
+  c.error = "marks";
+  return ST_FAILED;
+}
+
+// busy only when nothing was written: a record that cannot be read back may still load at the next boot.
+Status DeployAuth::recordNotSaved(OpContext& c, Commit cm) {
+  c.error = "storage";
+  return cm == Commit::NOT_WRITTEN ? ST_BUSY : ST_FAILED;
+}
+
 // Record first: the new record goes to the copy that does not hold the current one, and is read back. Only then does the
-// in-memory state move.
-bool DeployAuth::commit(DepWork* w) {
+// in-memory state move. A write that succeeded and cannot be read back is UNREAD: the old record stays in force, but the
+// new one may load at the next boot.
+DeployAuth::Commit DeployAuth::commit(DepWork* w) {
   const bool first = _dep == nullptr;
   Dep::DepState* d = _dep;
   if (first) {
     d = new (std::nothrow) Dep::DepState();
-    if (!d) return false;
+    if (!d) return Commit::NOT_WRITTEN;
     memset(d, 0, sizeof(*d));
     d->marks_slot = -1;
   }
   int slot;
   uint32_t gen;
   Dep::nextWrite(w->cur, &slot, &gen);
-  bool ok = false;
+  bool written = false, ok = false;
   const size_t n = Dep::encodeRecord(w->out, w->set_text, gen, w->frame, sizeof(w->frame));
   if (n && _env.store->write(slot, w->frame, n, Dep::SF_RECORD)) {
+    written = true;
     size_t len = 0;
     bool exists = false;
     Dep::Record back;
@@ -203,7 +220,7 @@ bool DeployAuth::commit(DepWork* w) {
   }
   if (!ok) {
     if (first) delete d;
-    return false;
+    return written ? Commit::UNREAD : Commit::NOT_WRITTEN;
   }
   // A secret that changed, appeared or went invalidates every challenge and unlock issued against the old one.
   if (first || d->state != Dep::LS_OK || d->rec.has_unlock != w->out.has_unlock ||
@@ -219,7 +236,7 @@ bool DeployAuth::commit(DepWork* w) {
   _dep = d;
   _dep_ls = Dep::LS_OK;
   syncCaller();
-  return true;
+  return Commit::DONE;
 }
 
 // ---- boot
@@ -734,6 +751,7 @@ Status DeployAuth::provision(OpContext& c, bool* duplicate) {
     }
     if (pe == Dep::P_DUPLICATE) {
       *duplicate = true;
+      if (!retryMarks()) { st = marksNotSaved(c); goto done; }
       w.key("duplicate"); w.boolean(true);
       writeFields(w, *_dep, k->cur.rec, k->cur.set_text, false, _env.node_key);
       st = ST_OK;
@@ -748,13 +766,14 @@ Status DeployAuth::provision(OpContext& c, bool* duplicate) {
     // cable can reset; a failure before it must not leave a record with no marker), then the record, then its marks, then
     // the answer read back from storage.
     if (!has && !Dep::markerSet()) { c.error = "storage"; st = ST_BUSY; goto done; }
-    if (!commit(k)) {
-      if (!has) Dep::markerClear();   // nothing was written: back to a device with no Deployment (if this fails, it reads corrupt)
-      c.error = "storage";
-      st = ST_BUSY;
+    const Commit cm = commit(k);
+    if (cm != Commit::DONE) {
+      // Nothing was written: back to a device with no Deployment (if this fails, it reads corrupt).
+      if (!has && cm == Commit::NOT_WRITTEN) Dep::markerClear();
+      st = recordNotSaved(c, cm);
       goto done;
     }
-    if (!saveMarksFor(k->set)) { c.error = "marks"; st = ST_BUSY; goto done; }
+    if (!saveMarksFor(k->set)) { st = marksNotSaved(c); goto done; }
     if (!readCurrent(k)) { c.error = "storage"; st = ST_FAILED; goto done; }
     writeFields(w, *_dep, k->cur.rec, k->cur.set_text, false, _env.node_key);
     st = ST_OK;
@@ -814,6 +833,7 @@ Status DeployAuth::opUpdate(OpContext& c) {
     const Dep::ProvErr pe = Dep::checkAuthorityUpdate(k->cur, k->rot, k->n_rot, k->set_text, k->set_len, k->set_sig,
                                                       &k->out, &k->set);
     if (pe == Dep::P_DUPLICATE) {
+      if (!retryMarks()) { st = marksNotSaved(c); goto done; }
       w.key("duplicate"); w.boolean(true);
       writeFields(w, *_dep, k->cur.rec, k->cur.set_text, false);
       st = ST_OK;
@@ -824,10 +844,11 @@ Status DeployAuth::opUpdate(OpContext& c) {
       c.error = Dep::provErrCode(pe);
       goto done;
     }
-    if (!commit(k)) { c.error = "storage"; st = ST_BUSY; goto done; }
+    const Commit cm = commit(k);
+    if (cm != Commit::DONE) { st = recordNotSaved(c, cm); goto done; }
     _last_update_ms = millis();
     _have_update = true;
-    if (!saveMarksFor(k->set)) { c.error = "marks"; st = ST_BUSY; goto done; }
+    if (!saveMarksFor(k->set)) { st = marksNotSaved(c); goto done; }
     if (!readCurrent(k)) { c.error = "storage"; st = ST_FAILED; goto done; }
     writeFields(w, *_dep, k->cur.rec, k->cur.set_text, false);
     st = ST_OK;
@@ -969,7 +990,10 @@ Status DeployAuth::opSetUnlock(OpContext& c) {
   memcpy(k->set_text, k->cur.set_text, k->out.set_len);   // commit() reuses the frame the text points into
   k->set_text[k->out.set_len] = 0;
   k->set = _dep->set;
-  if (!commit(k)) { c.error = "storage"; st = ST_BUSY; goto done; }
+  {
+    const Commit cm = commit(k);
+    if (cm != Commit::DONE) { st = recordNotSaved(c, cm); goto done; }
+  }
   c.out->key("unlock"); c.out->str("set");
   st = ST_OK;
 done:
