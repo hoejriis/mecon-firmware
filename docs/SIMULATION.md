@@ -20,6 +20,8 @@ The simulator builds only on Linux: `variants/sim/sim_wifi.cpp` and `variants/si
 
 In CI the suite runs in six shards, split by test on measured times by `sim/shard.py` (the times are in `sim/shard_times.json`), because it takes hours in one job. Each shard collects the whole suite and keeps its own part, so no test is dropped, and `sim/tests/test_shard.py` checks the split.
 
+`pytest sim/tests --record <file>` writes down what each test did (`sim/record.py`): the roles it started, the operations each role answered `ok` and what each offered in `hello`. A full CI run records every shard, and `ci/matrix_check.py --results` then checks the [conformance matrix](CONFORMANCE_MATRIX.md) against it.
+
 A pull request does not always run the whole suite. `main`, a manual dispatch, the nightly run and a pull request labelled `full-ci` run every test. Any other pull request asks `ci/sim_plan.py`, which prints `full`, `none` or a list of test files:
 
 - A change to a firmware source (`src/`, `examples/`, `variants/`) is looked up in the source-area map, `ci/sim_areas.py`. A source in an area runs that area's test files, the CLI reference check (it reads every source file), and any test that names the file. A source in the map's SHARED list (the mesh core, the device-interface core, the role examples, the simulator's own variant) or in no area runs every test. A variant other than the simulator's, and a hardware-only class no simulated board compiles, adds no test of its own: the board builds cover them. `sim/tests/test_sim_areas.py` fails, naming the file, when a tracked source is in none of these.

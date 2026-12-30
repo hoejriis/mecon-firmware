@@ -414,7 +414,7 @@ def test_a_report_on_the_channel_names_its_sender(ether, nodes):
 
 
 @pytest.mark.timescale(60)
-@pytest.mark.parametrize("kind", ["repeater", "companion_standalone"])
+@pytest.mark.parametrize("kind", ["repeater", "companion_standalone", "room_server"])
 def test_a_standing_instruction_runs_keeps_across_a_reboot_and_can_be_removed(ether, nodes, kind):
     d, m = enrolled(nodes, ether, kind, "st" + kind[:2])
     key = radio_key(m)

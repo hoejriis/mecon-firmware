@@ -16,11 +16,15 @@ from test_updates import Dev, RTC
 PACKAGE = b"PK\x03\x04 a serial-DFU package, as the Reader would send it"
 
 
-def dfu_board(nodes, name, seed):
-    n = nodes("companion_standalone", name, seed=seed, rtc=RTC)
+def dfu_board(nodes, name, seed, kind="companion_standalone"):
+    n = nodes(kind, name, seed=seed, rtc=RTC)
     open(n.dir.rstrip("/") + ".dfu-board", "w").close()
     declare(n, OLD)
-    return n, Dev(n.start())
+    return n, dev_on(n.start())
+
+
+def dev_on(n):
+    return Dev(n) if n.kind.startswith("companion") else ConsoleDev(n)
 
 
 def stage_dfu(d, **over):
@@ -38,15 +42,16 @@ def offer(d, msha, within_s=120, rid=None, source=None):
                                         "confirm": {"within_s": within_s}}, rid=rid)
 
 
-def test_a_dfu_offer_resets_into_the_bootloader_and_the_new_image_attests(nodes):
-    n, d = dfu_board(nodes, "nf1", 91)
-    r = offer(d, stage_dfu(d), rid="nf-1")
+@pytest.mark.parametrize("kind", ["companion_standalone", "repeater", "room_server"])
+def test_a_dfu_offer_resets_into_the_bootloader_and_the_new_image_attests(nodes, kind):
+    n, d = dfu_board(nodes, "nf1", 91, kind)
+    r = offer(d, stage_dfu(d, variant="sim_" + kind), rid="nf-1")
     assert r["status"] == "ok", r
     assert r["result"] == {"job": "nf-1", "state": "awaiting-confirm", "dfu": "serial"}, "no token: the bootloader takes it"
     assert n.wait_exit(10) == 76, "into the bootloader once the answer has gone out"
     declare(n, NEW)   # the bootloader installed the package
     n.start()
-    d = Dev(n)
+    d = dev_on(n)
     assert d.hello["update"] == {"job": "nf-1", "version": NEW, "sha256": None}, "attested by version"
     assert not mecon_schema.check(d.hello, mecon_schema.load("hello.result.json"))
     st = d.i.request("status.get", {})["result"]
@@ -58,7 +63,7 @@ def test_a_dfu_offer_resets_into_the_bootloader_and_the_new_image_attests(nodes)
     r = d.i.request("job.confirm", {"job": "nf-1"})
     assert r["status"] == "ok" and r["result"]["state"] == "confirmed", r
     n.restart()
-    assert "update" not in Dev(n).hello
+    assert "update" not in dev_on(n).hello
 
 
 def test_a_dfu_that_did_not_happen_ends_not_installed(nodes):

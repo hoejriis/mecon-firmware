@@ -305,9 +305,12 @@ def test_hello_with_a_nonce_on_an_enrolled_device_pages_its_capabilities_instead
     d.provision()
     plain = d.i.request("hello")["result"]
     listed = list(plain["capabilities"])
-    if "next" in plain:   # enrolled, the plain hello keeps room for its signature too
+    for _ in range(5):   # enrolled, the plain hello keeps room for its signature too; a long version string adds a page
+        if "next" not in plain:
+            break
         assert plain["next"] == len(listed)
-        listed += d.i.request("hello", {"cursor": plain["next"]})["result"]["capabilities"]
+        plain = d.i.request("hello", {"cursor": plain["next"]})["result"]
+        listed += plain["capabilities"]
     assert listed == full
     r = d.i.request("hello", {"nonce": "n" * 32})
     assert r["status"] == "ok", r
