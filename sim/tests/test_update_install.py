@@ -555,6 +555,36 @@ def test_the_token_not_the_link_authorises_a_chunk(nodes):
 
 
 @pytest.mark.timescale(10)
+def test_a_signed_offer_over_ble_installs(nodes):
+    """An enrolled device paired with a PIN of its own: staged, offered with a signature and pushed over BLE alone."""
+    d = dep_boot(nodes, "ubs", 65)
+    assert d.c.cli("set pin 271828").startswith("> pin is now")
+    assert d.provision()["status"] == "ok"
+    key, n = d.node_key, d.n
+    declare(n, OLD)
+    n.restart()
+    b = n.connect_ble(271828)
+    b.app_start()
+    u = Dev.__new__(Dev)
+    u.i = mecon_iface.IfaceClient(b._send, b._read_frame)
+    u.hello = u.i.request("hello")["result"]
+    img = image(5000)
+    msha = stage(u, img)
+    args = {"manifest_sha256": msha, "source": {"push": True}, "confirm": {"within_s": 120}}
+    r = u.i.request("update.offer", args)
+    assert (r["status"], r.get("error")) == ("refused", "unauthenticated"), r
+    w = wrap(key, "update.offer", args, job=1)
+    u.i.send_raw(json.dumps(w, separators=(",", ":")).encode())
+    r = u.i.wait_result(json.loads(w["body"])["id"])
+    assert r["status"] == "ok", r
+    push(u, r["result"]["job"], r["result"]["transfer_token"], img)
+    assert n.wait_exit(15) == 75
+    declare(n, NEW)
+    n.start()
+    assert Dev(n).hello["update"]["version"] == NEW
+
+
+@pytest.mark.timescale(10)
 def test_after_three_send_backs_the_unconfirmed_image_stays_and_says_so(nodes):
     """The previous image failed its trial each time it was sent back (the record's attempts, the byte at offset 189 on
     the simulated board, at its limit of 3): the unconfirmed image stays rather than swap for ever, and reports itself."""

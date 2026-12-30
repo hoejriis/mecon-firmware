@@ -262,7 +262,7 @@ Builds b6d0a50e, d23437d5, adaf9fed, f0067d70 and a76e33d7 were bench merges of 
 
 ## v0.4.0 release (MeshCore 1.19.0 base)
 
-These rows are from v0.4.0's release notes and the release-day board record. They are per board and role, and one board's row says nothing about another. The checks are listed here in prose rather than in the per-board tables above, so the [conformance matrix](CONFORMANCE_MATRIX.md) does not yet have a cell for them.
+These rows are from v0.4.0's release notes and the release-day board record. They are per board and role, and one board's row says nothing about another. The checks are listed here in prose rather than in the per-board tables above, so the [conformance matrix](CONFORMANCE_MATRIX.md) has no cell for them.
 
 | Feature | Result | Date, build |
 |---|---|---|

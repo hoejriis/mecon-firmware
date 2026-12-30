@@ -12,7 +12,7 @@ import pytest
 sys.path.insert(0, os.path.dirname(__file__))
 from sim.mqtt_broker import require_tools  # noqa: E402,F401
 from test_companion_mqtt import brokers, _tools  # noqa: F401,E402  (fixtures)
-from test_deployment_authority import provision_args, wrap  # noqa: E402
+from test_deployment_authority import broker, mqtt_boot, provision_args, wrap  # noqa: E402,F401  (broker is a fixture)
 from test_companion_mqtt import static  # noqa: E402
 from test_server_mqtt import boot, dev_of, tls_broker, up, verified  # noqa: E402
 from test_update_install import NEW, OLD, declare, image  # noqa: E402
@@ -74,6 +74,28 @@ def test_a_whole_image_goes_over_the_session_and_installs(nodes, tmp_path, broke
     up(s)
     r = b.iface_request(dev, wrap(s.node_key, "job.confirm", {"job": job}, job=100000))
     assert r["status"] == "ok" and r["result"]["state"] == "confirmed", r
+
+
+def test_a_whole_image_goes_over_a_companions_session_and_installs(nodes, tmp_path, broker):  # noqa: F811
+    b = broker()
+    d, dev = mqtt_boot(nodes, tmp_path, "bpc", b)
+    n = d.n
+    assert d.provision()["status"] == "ok"
+    img = image(3000, b"companion")
+    text, sig = signed_manifest(d, img)
+    r = b.iface_request(dev, {"v": 1, "id": "st", "op": "update.manifest", "args": {"manifest": text, "manifest_sig": sig}})
+    assert r["status"] == "ok", r
+    args = {"manifest_sha256": hashlib.sha256(text.encode()).hexdigest(), "source": {"push": True}, "confirm": {"within_s": 300}}
+    r = b.iface_request(dev, wrap(d.node_key, "update.offer", args, job=1))
+    assert r["status"] == "ok", r
+    job, token = r["result"]["job"], r["result"]["transfer_token"]
+    for off in range(0, len(img), BROKER_CHUNK):
+        r = b.iface_request(dev, chunk_env(job, token, off, img, rid="c%d" % off))
+        assert r["status"] == "ok" and r["result"]["next"] == min(off + BROKER_CHUNK, len(img)), r
+    assert n.wait_exit(15) == 75, "activating the image reboots the device"
+    declare(n, NEW)
+    n.start()
+    assert Dev(n).hello["update"]["sha256"] == hashlib.sha256(img).hexdigest()
 
 
 def test_a_chunk_stays_inside_the_broker_bound_and_a_bigger_one_goes_unanswered(nodes, tmp_path, brokers):  # noqa: F811

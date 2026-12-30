@@ -26,12 +26,18 @@ def _tasks(*rows, run=RUN, first=100):
     return [{"id": first + i, "name": n, "status": s, "run_number": run} for i, (n, s) in enumerate(rows)][::-1]
 
 
+def _name(i, of=6):
+    """A shard's task as the forge's list names it: the job's name and the matrix values after it (run 1179)."""
+    return "sim (%d of %d) (map[id:%d of:%d])" % (i, of, i, of)
+
+
 def _shards(*statuses, of=6):
-    return [("sim (%d of %d)" % (i, of), s) for i, s in enumerate(statuses)]
+    return [(_name(i, of), s) for i, s in enumerate(statuses)]
 
 
 FIRST = _shards("success", "success", "success", "success", "failure", "success")   # run 1070 as it was
-CALLER = [("sim", "failure"), ("gate", "failure")]
+CALLER = [("matrix", "failure"), ("sim", "failure"), ("gate", "failure")]
+RERUN = [(_name(4), "success"), ("matrix", "success")]   # the failed shard, then the check of every shard's record
 
 
 @pytest.fixture
@@ -56,7 +62,7 @@ def _result(needs=None):
 def test_a_shard_rerun_alone_turns_sim_green(forge):
     forge(_tasks(*FIRST, *CALLER))
     assert _result() == "failure"
-    forge(_tasks(*FIRST, *CALLER, ("sim (4 of 6)", "success")))
+    forge(_tasks(*FIRST, *CALLER, *RERUN))
     needs, line = sr.reread(_needs(sim="failure"), ENV)
     assert needs == _needs()
     assert "newest attempt passed" in line and "4 success" in line
@@ -64,36 +70,56 @@ def test_a_shard_rerun_alone_turns_sim_green(forge):
 
 @pytest.mark.parametrize("last", ["failure", "running", "waiting", "cancelled", "skipped", None])
 def test_a_shard_that_did_not_pass_keeps_sim_failed(forge, last):
-    rows = [r for r in FIRST if r[0] != "sim (4 of 6)"]
-    forge(_tasks(*rows, *([("sim (4 of 6)", last)] if last else [])))   # None: cancelled before it started, so no task
+    rows = [r for r in FIRST if r[0] != _name(4)]
+    forge(_tasks(*rows, *([(_name(4), last)] if last else []), ("matrix", "success")))   # None: cancelled before it started, so no task
     assert _result() == "failure"
 
 
 def test_a_run_without_shards_keeps_sim_failed(forge):
-    forge(_tasks(("plan", "failure"), *CALLER))   # the plan or the build failed: no shard ran
-    assert _result() == "failure"
+    for matrix in ("failure", "success"):
+        forge(_tasks(("plan", "failure"), ("matrix", matrix)))   # the plan or the build failed: no shard ran
+        assert _result() == "failure"
 
 
 def test_a_later_failure_counts_over_an_earlier_pass(forge):
-    forge(_tasks(*_shards(*["success"] * 6), ("sim (0 of 6)", "failure")))
+    forge(_tasks(*_shards(*["success"] * 6), (_name(0), "failure"), ("matrix", "success")))
+    assert _result() == "failure"
+    forge(_tasks((_name(0, 1), "success"), (_name(0, 1), "failure")))   # and with no `matrix` job to ask
     assert _result() == "failure"
 
 
+@pytest.mark.parametrize("matrix", ["failure", "running", "cancelled", "skipped"])
+def test_a_matrix_job_that_did_not_pass_keeps_sim_failed(forge, matrix):
+    """Its failure shows only as a failed `sim`: green shards must not hide it (Issue #201)."""
+    forge(_tasks(*_shards(*["success"] * 6), ("matrix", matrix), ("sim", "failure")))
+    assert _result() == "failure"
+    forge(_tasks(*_shards(*["success"] * 6), ("matrix", "success"), ("matrix", matrix)))   # its newest attempt counts
+    assert _result() == "failure"
+
+
+def test_a_matrix_job_from_before_the_rerun_shard_does_not_count(forge):
+    forge(_tasks(*FIRST, ("matrix", "success"), (_name(4), "success")))
+    assert _result() == "failure"
+    assert "matrix after them: no attempt" in sr.reread(_needs(sim="failure"), ENV)[1]
+
+
 def test_another_runs_shards_do_not_count(forge):
-    other = _tasks(*_shards(*["success"] * 6), run=RUN + 1, first=500)
+    other = _tasks(*_shards(*["success"] * 6), ("matrix", "success"), run=RUN + 1, first=500)
     forge(other + _tasks(*FIRST))
+    assert _result() == "failure"
+    forge(_tasks(("matrix", "success"), run=RUN + 1, first=500) + _tasks(*_shards(*["success"] * 6)))
     assert _result() == "failure"
 
 
 def test_a_plan_of_one_shard_is_read_the_same_way(forge):
-    forge(_tasks(("sim (0 of 1)", "failure"), ("sim (0 of 1)", "success")))
+    forge(_tasks((_name(0, 1), "failure"), (_name(0, 1), "success")))   # planned files: no `matrix` job
     assert _result() == "success"
 
 
 def test_the_attempts_are_found_on_later_pages_and_no_page_is_read_after_them(forge):
     newer = _tasks(*[("build", "success")] * 120, run=RUN + 9, first=1000)
     older = _tasks(*[("build", "success")] * 200, run=RUN - 9, first=1)
-    read = forge(newer + _tasks(*FIRST, ("sim (4 of 6)", "success"), first=700) + older)
+    read = forge(newer + _tasks(*FIRST, *RERUN, first=700) + older)
     assert _result() == "success"
     assert read == [1, 2, 3]
 
@@ -106,7 +132,7 @@ def test_only_a_failed_sim_is_read_again(forge):
 
 
 def test_another_failed_job_stays_failed(forge):
-    forge(_tasks(*_shards(*["success"] * 6)))
+    forge(_tasks(*_shards(*["success"] * 6), ("matrix", "success")))
     assert sr.reread(_needs(sim="failure", boards="failure"), ENV)[0] == _needs(boards="failure")
 
 
@@ -138,7 +164,21 @@ def test_the_plan_gives_each_shard_a_name_the_gate_finds():
         got = json.loads(dict(l.split("=", 1) for l in out.splitlines())["shards"])
         assert got == [{"id": i, "of": count} for i in range(count)]
         for s in got:
-            assert sr.SHARD.fullmatch("sim (%(id)d of %(of)d)" % s)
+            assert sr.SHARD.fullmatch("sim (%(id)d of %(of)d)" % s) and sr.SHARD.fullmatch(_name(s["id"], s["of"]))
+
+
+@pytest.mark.parametrize("records,passed", [(6, True), (5, False), (0, False)])
+def test_the_matrix_job_runs_after_a_failed_shard_and_fails_without_its_record(tmp_path, records, passed):
+    """A failed job can be rerun on the forge, a skipped or a passed one cannot."""
+    job = _wf("sim-tests.yml")["jobs"][sr.MATRIX]
+    assert "name" not in job and "!cancelled()" in job["if"]
+    (tmp_path / "ci").mkdir()
+    (tmp_path / "ci" / "matrix_check.py").write_text("import sys; assert len(sys.argv) == 8\n")
+    for i in range(records):
+        (tmp_path / "records" / str(i)).mkdir(parents=True)
+        (tmp_path / "records" / str(i) / "r.json").write_text("{}")
+    done = subprocess.run(["bash", "-e", "-c", job["steps"][-1]["run"]], cwd=tmp_path, capture_output=True, text=True)
+    assert (done.returncode == 0) == passed, done.stdout + done.stderr
 
 
 def _gate(tmp_path, needs, server):
@@ -182,7 +222,7 @@ def test_the_gate_step_follows_a_rerun_shard(tmp_path):
             (tmp_path / sub).mkdir()
         red = _gate(tmp_path / "a", _needs(sim="failure"), url)
         assert red.returncode == 1 and "sim=failure" in red.stdout and "4 failure" in red.stderr
-        tasks["now"] = _tasks(*FIRST, ("sim (4 of 6)", "success"))
+        tasks["now"] = _tasks(*FIRST, *CALLER, *RERUN)
         green = _gate(tmp_path / "b", _needs(sim="failure"), url)
         assert green.returncode == 0, green.stdout + green.stderr
     finally:
