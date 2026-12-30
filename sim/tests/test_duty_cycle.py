@@ -295,8 +295,9 @@ def test_get_dutycycle_reports_band_limit_floor_and_use(ether, nodes):
     m = BAND.match(cli.command("get dutycycle"))
     assert m and m.group(1) == "868.000-868.600" and m.group(2) == "1.00"
     assert cli.command("tempradio 869.525,250,10,5,30").startswith("OK")
-    # applied 2 s of node time after the reply: on the broker's clock that is at most 2 s from now
-    assert e.wait_until_us(e.now_us() + 2.001e6)
+    # applied 2 s of node time after the reply. The node reads its console before it applies the change in the same loop
+    # pass, so a question that arrives as the 2 s end is still answered with the old band: ask well after them.
+    assert e.wait_until_us(e.now_us() + 3e6)
     m = BAND.match(cli.command("get dutycycle"))
     assert m and m.group(1) == "869.400-869.650" and m.group(2) == "10.00", m
     cli.close()

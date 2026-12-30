@@ -9,7 +9,7 @@
     "seq": {"type": "integer", "minimum": 0, "description": "The entry's number, counted per boot from 0 (not the event envelope's seq)"},
     "up_ms": {"type": "integer", "minimum": 0, "description": "Milliseconds since boot when the entry was written"},
     "ts": {"type": ["integer", "null"], "description": "Unix seconds when the entry was written; null while the device clock was not set"},
-    "sub": {"enum": ["boot", "wifi"], "description": "The subsystem; more are added as their events are"},
+    "sub": {"enum": ["boot", "wifi", "ble", "provision", "config", "mqtt", "tls", "update"], "description": "The subsystem; more are added as their events are"},
     "ev": {"type": "string", "pattern": "^[a-z-]{1,16}$", "description": "The event, one of the sub's in DEBUG.md section 5"},
     "code": {"type": ["integer", "null"], "description": "The platform's raw code, on the events that carry one; null when the platform gave none"},
     "cut": {"const": true, "description": "A member did not fit the entry and was left out"},
@@ -32,6 +32,16 @@
         "properties": {"profile": {"type": "integer", "minimum": 0}, "rssi": {"type": "integer"}}
       }
     },
-    "why": {"enum": ["none-heard", "cooling", "no-profile"]}
+    "why": {"type": ["string", "null"], "pattern": "^[a-z0-9_-]{1,40}$", "description": "The reason: none-heard, cooling or no-profile on wifi/backoff, the operation's error code on provision/failed, the job's on update/failed"},
+    "skipped": {"type": "integer", "minimum": 1, "description": "BLE events left out before this one: more came than the ring takes from a BLE link"},
+    "first": {"type": "boolean"},
+    "duplicate": {"type": "boolean"},
+    "key": {"type": "string", "pattern": "^[a-z0-9._-]{1,47}$", "description": "The configuration key written; never its value"},
+    "ok": {"type": "boolean"},
+    "port": {"type": "integer", "minimum": 0, "maximum": 65535},
+    "tls": {"type": "boolean"},
+    "host": {"type": "string"},
+    "verify": {"enum": ["verified", "no-anchor", "anchor-mismatch", null]},
+    "job": {"type": "string"}
   }
 }

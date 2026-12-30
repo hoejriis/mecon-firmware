@@ -1,0 +1,197 @@
+"""ci/shard_rerun.py: the gate follows a simulator shard that was rerun alone, and nothing else turns it green (no network)."""
+import json
+import os
+import subprocess
+import sys
+
+import pytest
+
+yaml = pytest.importorskip("yaml")
+ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..")
+sys.path.insert(0, os.path.join(ROOT, "ci"))
+import main_inherit  # noqa: E402
+import shard_rerun as sr  # noqa: E402
+
+RUN = 1070
+ENV = {"GITHUB_SERVER_URL": "https://forge.example", "GITHUB_REPOSITORY": "o/r", "GITHUB_RUN_NUMBER": str(RUN), "FORGE_TOKEN": "t"}
+JOBS = ("changes", "unit", "floor", "sim", "boards", "mutation")
+
+
+def _needs(**bad):
+    return {j: {"result": bad.get(j, "success"), "outputs": {}} for j in JOBS}
+
+
+def _tasks(*rows, run=RUN, first=100):
+    """The forge's tasks for (name, status) rows, oldest row first; the list itself is newest first."""
+    return [{"id": first + i, "name": n, "status": s, "run_number": run} for i, (n, s) in enumerate(rows)][::-1]
+
+
+def _shards(*statuses, of=6):
+    return [("sim (%d of %d)" % (i, of), s) for i, s in enumerate(statuses)]
+
+
+FIRST = _shards("success", "success", "success", "success", "failure", "success")   # run 1070 as it was
+CALLER = [("sim", "failure"), ("gate", "failure")]
+
+
+@pytest.fixture
+def forge(monkeypatch):
+    """Sets the forge's task list, 50 to a page as the forge serves it; returns the pages that were read."""
+    read = []
+
+    def serve(tasks):
+        def api(server, repo, path, token):
+            page = int(path.rpartition("=")[2])
+            read.append(page)
+            return {"workflow_runs": tasks[(page - 1) * 50:page * 50]}
+        monkeypatch.setattr(main_inherit, "api", api)
+        return read
+    return serve
+
+
+def _result(needs=None):
+    return sr.reread(needs or _needs(sim="failure"), ENV)[0]["sim"]["result"]
+
+
+def test_a_shard_rerun_alone_turns_sim_green(forge):
+    forge(_tasks(*FIRST, *CALLER))
+    assert _result() == "failure"
+    forge(_tasks(*FIRST, *CALLER, ("sim (4 of 6)", "success")))
+    needs, line = sr.reread(_needs(sim="failure"), ENV)
+    assert needs == _needs()
+    assert "newest attempt passed" in line and "4 success" in line
+
+
+@pytest.mark.parametrize("last", ["failure", "running", "waiting", "cancelled", "skipped", None])
+def test_a_shard_that_did_not_pass_keeps_sim_failed(forge, last):
+    rows = [r for r in FIRST if r[0] != "sim (4 of 6)"]
+    forge(_tasks(*rows, *([("sim (4 of 6)", last)] if last else [])))   # None: cancelled before it started, so no task
+    assert _result() == "failure"
+
+
+def test_a_run_without_shards_keeps_sim_failed(forge):
+    forge(_tasks(("plan", "failure"), *CALLER))   # the plan or the build failed: no shard ran
+    assert _result() == "failure"
+
+
+def test_a_later_failure_counts_over_an_earlier_pass(forge):
+    forge(_tasks(*_shards(*["success"] * 6), ("sim (0 of 6)", "failure")))
+    assert _result() == "failure"
+
+
+def test_another_runs_shards_do_not_count(forge):
+    other = _tasks(*_shards(*["success"] * 6), run=RUN + 1, first=500)
+    forge(other + _tasks(*FIRST))
+    assert _result() == "failure"
+
+
+def test_a_plan_of_one_shard_is_read_the_same_way(forge):
+    forge(_tasks(("sim (0 of 1)", "failure"), ("sim (0 of 1)", "success")))
+    assert _result() == "success"
+
+
+def test_the_attempts_are_found_on_later_pages_and_no_page_is_read_after_them(forge):
+    newer = _tasks(*[("build", "success")] * 120, run=RUN + 9, first=1000)
+    older = _tasks(*[("build", "success")] * 200, run=RUN - 9, first=1)
+    read = forge(newer + _tasks(*FIRST, ("sim (4 of 6)", "success"), first=700) + older)
+    assert _result() == "success"
+    assert read == [1, 2, 3]
+
+
+def test_only_a_failed_sim_is_read_again(forge):
+    read = forge(_tasks(*_shards(*["success"] * 6)))
+    for state in ("success", "skipped", "cancelled"):
+        assert _result(_needs(sim=state)) == state
+    assert read == []
+
+
+def test_another_failed_job_stays_failed(forge):
+    forge(_tasks(*_shards(*["success"] * 6)))
+    assert sr.reread(_needs(sim="failure", boards="failure"), ENV)[0] == _needs(boards="failure")
+
+
+@pytest.mark.parametrize("answer", [OSError("down"), {}, {"workflow_runs": [{"name": "sim (0 of 1)", "status": "success"}]}])
+def test_an_unreadable_task_list_keeps_sim_failed(monkeypatch, answer):
+    def api(*a):
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+    monkeypatch.setattr(main_inherit, "api", api)
+    needs, line = sr.reread(_needs(sim="failure"), ENV)
+    assert needs["sim"]["result"] == "failure" and "cannot be read" in line
+
+
+# -- the workflows --
+
+def _wf(name):
+    with open(os.path.join(ROOT, ".github", "workflows", name)) as f:
+        return yaml.safe_load(f)
+
+
+def test_the_plan_gives_each_shard_a_name_the_gate_finds():
+    job = _wf("sim-tests.yml")["jobs"]
+    assert job["sim"]["name"] == "sim (${{ matrix.shard.id }} of ${{ matrix.shard.of }})"
+    script = next(s for s in job["plan"]["steps"] if s.get("id") == "plan")["run"]
+    tail = script[script.index('case "$p" in'):]
+    for p, count in (("full", 6), ("none", 1), ("files 1 sim/tests/test_x.py", 1), ("files 3 sim/tests/test_x.py sim/tests/test_y.py", 3)):
+        out = subprocess.run(["bash", "-e", "-c", 'GITHUB_OUTPUT=/dev/stdout; p="%s"\n%s' % (p, tail)], check=True, capture_output=True, text=True).stdout
+        outputs = dict(l.split("=", 1) for l in out.splitlines())
+        got = json.loads(outputs["shards"])
+        assert outputs.get("files") == (p.split(" ", 2)[2] if p.startswith("files") else None)
+        assert got == [{"id": i, "of": count} for i in range(count)]
+        for s in got:
+            assert sr.SHARD.fullmatch("sim (%(id)d of %(of)d)" % s)
+
+
+def test_a_listed_plan_runs_each_shard_with_its_own_index_and_count():
+    run = next(s for s in _wf("sim-tests.yml")["jobs"]["sim"]["steps"] if "--plan" in s.get("run", ""))["run"]
+    assert '--plan "$FILES" --shard ${{ matrix.shard.id }}/${{ matrix.shard.of }} ' in run
+
+
+def _gate(tmp_path, needs, server):
+    """The gate's own step, run as the job runs it."""
+    step = next(s for s in _wf("ci.yml")["jobs"]["gate"]["steps"] if "run" in s)
+    script = step["run"].replace("${{ needs.changes.outputs.inherited == 'true' && 'yes' || 'no' }}", "no")
+    assert "${{" not in script
+    (tmp_path / "ci").symlink_to(os.path.join(ROOT, "ci"))
+    env = dict(os.environ, RESULTS=json.dumps(needs), FORGE_TOKEN="t", GITHUB_SERVER_URL=server, GITHUB_REPOSITORY="o/r", GITHUB_RUN_NUMBER=str(RUN),
+               EVENT="pull_request", SERVER_URL=server, REPO="o/r", HEAVY="true", IDLE="false", CODE="true")   # ci/heavy_gate.py's
+    env.update({k: "" for k in ("http_proxy", "https_proxy", "HTTP_PROXY", "HTTPS_PROXY")})
+    return subprocess.run(["bash", "-e", "-c", script], env=env, cwd=tmp_path, capture_output=True, text=True)
+
+
+@pytest.mark.parametrize("needs,passed", [
+    (_needs(), True), (_needs(mutation="skipped"), True), (_needs(boards="failure"), False), (_needs(sim="cancelled"), False)])
+def test_the_gate_step_judges_every_job(tmp_path, needs, passed):
+    done = _gate(tmp_path, needs, "http://127.0.0.1:9")
+    assert (done.returncode == 0) == passed, done.stdout + done.stderr
+
+
+def test_the_gate_step_follows_a_rerun_shard(tmp_path):
+    import http.server
+    import threading
+    tasks = {"now": _tasks(*FIRST)}
+
+    class Forge(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            body = json.dumps({"workflow_runs": tasks["now"] if self.path.endswith("page=1") else []}).encode()
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *a):
+            pass
+    srv = http.server.HTTPServer(("127.0.0.1", 0), Forge)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    try:
+        url = "http://127.0.0.1:%d" % srv.server_port
+        for sub in ("a", "b"):
+            (tmp_path / sub).mkdir()
+        red = _gate(tmp_path / "a", _needs(sim="failure"), url)
+        assert red.returncode == 1 and "sim=failure" in red.stdout and "4 failure" in red.stderr
+        tasks["now"] = _tasks(*FIRST, ("sim (4 of 6)", "success"))
+        green = _gate(tmp_path / "b", _needs(sim="failure"), url)
+        assert green.returncode == 0, green.stdout + green.stderr
+    finally:
+        srv.shutdown()
+        srv.server_close()

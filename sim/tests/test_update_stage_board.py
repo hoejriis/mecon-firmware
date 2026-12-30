@@ -42,6 +42,8 @@ def check_staged(n, d, m, img):
     assert staged_slot(n) == img, "the stage holds the image's exact bytes"
     st = d.i.request("update.status")["result"]
     assert st["job"] is None and st["running"]["version"] == OLD, st
+    told = [e["ev"] for e in d.i.request("debug.list")["result"]["entries"] if e["sub"] == "update"]
+    assert told[-2:] == ["verified", "applied"], "the debug ring says it was staged: %s" % told
     return g
 
 

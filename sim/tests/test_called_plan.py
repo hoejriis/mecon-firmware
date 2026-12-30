@@ -1,5 +1,8 @@
 """ci/called_plan.py: a workflow called by CI decides its own work, since the caller's needs never reach it (Issue #86)."""
+import json
 import os
+import re
+import subprocess
 import sys
 
 import yaml
@@ -43,6 +46,25 @@ def test_a_failed_unit_run_stops_the_heavy_work():
 def test_a_unit_run_not_finished_or_not_found_does_not_stop_it():
     for state in (None, "pending", "running"):
         assert D("pull_request", CODE, False, state) == {"skip": False, "mutation": True}
+
+
+def test_heavy_work_withheld_for_want_of_an_approval_plans_none():
+    assert D("pull_request", CODE, False, "success", False) == {"skip": True, "mutation": False}
+
+
+def test_a_called_workflow_obeys_the_record_of_its_own_run(monkeypatch, capsys):
+    import heavy_gate
+    monkeypatch.setenv("GITHUB_RUN_ID", "7")
+
+    def row(i, run, text):
+        return {"id": i, "context": heavy_gate.RECORD, "status": "success", "description": "run %s: %s" % (run, text)}
+    src = ["src/helpers/mqtt/MqttCore.cpp"]
+    withheld, go = row(1, 7, heavy_gate.WAITS), row(2, 7, heavy_gate.RUN)
+    none, all_ = {"skip": "true", "mutation": "false"}, {"skip": "false", "mutation": "true"}
+    assert _main(monkeypatch, capsys, "pull_request", src, [withheld]) == none
+    assert _main(monkeypatch, capsys, "pull_request", src, [row(1, 7, "nothing to do")]) == none
+    assert _main(monkeypatch, capsys, "pull_request", src, [go, withheld]) == all_   # a re-run's newer answer
+    assert _main(monkeypatch, capsys, "pull_request", src, [row(9, 77, heavy_gate.WAITS)]) == all_   # another run's
 
 
 def test_a_run_by_hand_or_a_schedule_runs_everything():
@@ -132,6 +154,49 @@ def test_the_called_plan_jobs_decide_their_own_work():
         assert run["env"].get("FORGE_TOKEN") == "${{ github.token }}", name
 
 
+def test_ci_decides_the_main_run_in_one_step_of_its_own():
+    steps = _wf("ci.yml")["jobs"]["changes"]["steps"]
+    deciding = [i for i, s in enumerate(steps) if "ci/main_inherit.py" in s.get("run", "")]
+    assert len(deciding) == 1
+    step = steps[deciding[0]]
+    assert step["name"] == "Main run: full set or gate subset"
+    assert step["env"]["FORGE_TOKEN"] == "${{ github.token }}"
+    paths = next(i for i, s in enumerate(steps) if s.get("id") == "paths")
+    assert deciding[0] < paths and "cat inherit.txt >> plan.txt" in steps[paths]["run"]
+
+
+def _pr_build_plan(tmp_path, inherited):
+    """Runs the plan step of PR Build Check with a stand-in for ci/main_inherit.py; returns its envs."""
+    step = next(s for s in _wf("pr-build-check.yml")["jobs"]["plan"]["steps"] if s.get("id") == "plan")
+    assert step["env"]["FORGE_TOKEN"] == "${{ github.token }}"
+    (tmp_path / "ci").mkdir(exist_ok=True)
+    (tmp_path / "ci" / "main_inherit.py").write_text("print('inherited=%s')\n" % inherited)
+    out = tmp_path / "out"
+    out.write_text("")
+    subprocess.run(["bash", "-e", "-c", re.sub(r"\$\{\{.*?\}\}", "x", step["run"])], check=True, cwd=tmp_path,
+                   env=dict(os.environ, FULL="true", GITHUB_OUTPUT=str(out)))
+    return json.loads(out.read_text().split("envs=", 1)[1])
+
+
+def test_pr_build_check_builds_nothing_for_an_inherited_push_and_everything_else_in_full(tmp_path):
+    assert _pr_build_plan(tmp_path, "true") == []
+    assert len(_pr_build_plan(tmp_path, "false")) == 15
+    build = _wf("pr-build-check.yml")["jobs"]["build"]
+    assert build["if"] == "needs.plan.outputs.envs != '[]'"
+    assert "'[\"none\"]'" in build["strategy"]["matrix"]["environment"]   # never an empty matrix
+
+
+def test_every_checkout_of_a_run_that_a_review_started_takes_the_pull_requests_head():
+    n = 0
+    for name in ("ci.yml", "sim-tests.yml", "target-boards.yml", "mutation.yml", "run-unit-tests.yml", "floor-layout.yml"):
+        for job in _wf(name)["jobs"].values():
+            for step in job.get("steps", []):
+                if step.get("uses", "").startswith("actions/checkout@"):
+                    n += 1
+                    assert step["with"]["ref"] == "${{ github.event.review && github.event.pull_request.head.sha || '' }}", name
+    assert n > 10
+
+
 def test_no_called_workflow_takes_a_skip_input():
     for name in ("sim-tests.yml", "target-boards.yml"):
         call = _wf(name)[True]["workflow_call"] or {}
@@ -207,7 +272,7 @@ def test_the_context_prints_only_safe_shell_assignments(tmp_path, monkeypatch, c
     monkeypatch.setenv("GITHUB_BASE_REF", "no-such-branch-for-this-test")
     called_plan.main(["x", "context"])
     out = capsys.readouterr().out.splitlines()
-    assert out == ["EVENT=pull_request", "BASE_SHA=", "FULL_CI=false"]
+    assert out == ["EVENT=pull_request", "BASE_SHA=", "HEAD_SHA=", "FULL_CI=false"]
 
 
 def test_the_called_plan_steps_use_the_derived_event_not_the_expression():
@@ -217,9 +282,7 @@ def test_the_called_plan_steps_use_the_derived_event_not_the_expression():
         run = next(s for s in steps if s.get("id") == step)
         assert 'ctx=$(python3 ci/called_plan.py context)' in run["run"] and 'eval "$ctx"' in run["run"], name
         assert "${{ github.event_name }}" not in run["run"], name
-        # SELF_HOSTED_OK applies on GitHub only (it starts with the github.com server check)
-        env = {k: v for k, v in (run.get("env") or {}).items() if k != "SELF_HOSTED_OK"}
-        assert "github.event_name" not in str(env), name
+        assert "github.event_name" not in str(run.get("env") or {}), name
         assert "github.event.pull_request.base.sha" not in run["run"], name
 
 
@@ -280,7 +343,7 @@ def test_a_change_with_no_mutants_gives_the_mutant_job_a_matrix_to_skip():
     matrix = job["strategy"]["matrix"]["mutant"]
     assert "needs.list.outputs.mutants != '[]' && needs.list.outputs.mutants ||" in matrix
     fallback = __import__("re").search(r"\|\|\s*'(\[.*\])'\s*\)", matrix).group(1)
-    assert __import__("json").loads(fallback) == [{"m": "none", "lane": "hosted", "nightly": False}]
+    assert __import__("json").loads(fallback) == [{"m": "none", "nightly": False}]
     assert job["if"].strip() == "needs.list.outputs.mutants != '[]'"
 
 
@@ -288,7 +351,7 @@ def test_the_placeholder_asks_for_the_short_lane_and_batches_keep_theirs():
     # the forge skips the placeholder only once a runner takes it: on the gating lane it waited behind sim jobs and held
     # the gate of run 1009 for an hour (Issue #155). Real batches still go to the CI or nightly runners.
     job = _wf("mutation.yml")["jobs"]["mutant"]
-    forge = job["runs-on"].split("github.server_url != 'https://github.com' && (", 1)[1]
+    forge = job["runs-on"].split("${{ ", 1)[1]
     assert forge.startswith("matrix.mutant.m == 'none' && 'short' || (matrix.mutant.nightly &&")
     assert job["timeout-minutes"].startswith("${{ matrix.mutant.m == 'none' && 15 ||")
 
@@ -311,3 +374,23 @@ def test_the_nightly_label_comes_from_the_matrix_not_the_event():
     listing = next(s for s in _wf("mutation.yml")["jobs"]["list"]["steps"] if s.get("id") == "list")["run"]
     assert 'nightly: $nightly' in listing and '--argjson nightly "$NIGHTLY"' in listing
     assert listing.index("NIGHTLY=false") < listing.index("batches=$(jq")
+
+
+def test_every_job_asks_for_a_forge_runner():
+    # CI runs on the forge only (Issue #176): no job branches on the server or names a runner label the forge does not have
+    import glob, json, os, re
+    root = os.path.join(os.path.dirname(__file__), "..", "..", ".github")
+    files = glob.glob(root + "/workflows/*.yml") + glob.glob(root + "/actions/*/action.yml")
+    assert len(files) > 5
+    for path in files:
+        assert "github.server_url" not in open(path).read(), path
+    for path in glob.glob(root + "/workflows/*.yml"):
+        for name, job in _wf(os.path.basename(path))["jobs"].items():
+            if "uses" in job:
+                continue
+            runs_on = job["runs-on"]
+            labels = {runs_on}
+            if "${{" in runs_on:   # every quoted value is a label or a JSON list of them, but for the placeholder's name
+                quoted = [q for q in re.findall(r"'([^']*)'", runs_on) if q != "none"]
+                labels = {x for q in quoted for x in (json.loads(q) if q.startswith("[") else [q])}
+            assert labels and labels <= {"short", "mecon-fw-ci", "nightly"}, (path, name, labels)

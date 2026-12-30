@@ -1,5 +1,6 @@
 #include "SerialBLEInterface.h"
 #include <helpers/BleDfuPolicy.h>   // Issue #143
+#include <helpers/BleEvents.h>
 #include <helpers/BleStart.h>
 #include <stdio.h>
 #include <string.h>
@@ -28,6 +29,7 @@ static SerialBLEInterface* instance = nullptr;
 
 void SerialBLEInterface::onConnect(uint16_t connection_handle) {
   BLE_DEBUG_PRINTLN("SerialBLEInterface: connected handle=0x%04X", connection_handle);
+  BleEvents::note(BleEvents::CONNECT);
   if (instance) {
     instance->_conn_handle = connection_handle;
     instance->_isDeviceConnected = false;
@@ -37,6 +39,7 @@ void SerialBLEInterface::onConnect(uint16_t connection_handle) {
 
 void SerialBLEInterface::onDisconnect(uint16_t connection_handle, uint8_t reason) {
   BLE_DEBUG_PRINTLN("SerialBLEInterface: disconnected handle=0x%04X reason=%u", connection_handle, reason);
+  BleEvents::noteCode(BleEvents::DISCONNECT, BleEvents::hciWhy(reason), reason);
   if (instance) {
     if (instance->_conn_handle == connection_handle) {
       instance->_conn_handle = BLE_CONN_HANDLE_INVALID;
@@ -51,6 +54,7 @@ void SerialBLEInterface::onSecured(uint16_t connection_handle) {
   if (instance) {
     if (instance->isValidConnection(connection_handle, true)) {
       instance->_isDeviceConnected = true;
+      BleEvents::note(BleEvents::AUTHENTICATED);
       
       // Connection interval units: 1.25ms, supervision timeout units: 10ms
       // Apple: "The product will not read or use the parameters in the Peripheral Preferred Connection Parameters characteristic."
@@ -92,6 +96,7 @@ void SerialBLEInterface::onPairingComplete(uint16_t connection_handle, uint8_t a
         BLE_DEBUG_PRINTLN("SerialBLEInterface: pairing successful");
       } else {
         BLE_DEBUG_PRINTLN("SerialBLEInterface: pairing failed, disconnecting");
+        BleEvents::noteCode(BleEvents::AUTH_FAILED, BleEvents::nrfWhy(auth_status), auth_status);
         instance->disconnect();
       }
     } else {
@@ -235,12 +240,14 @@ void SerialBLEInterface::shiftSendQueueLeft() {
 }
 
 void SerialBLEInterface::shiftRecvQueueLeft() {
+  vTaskSuspendAll();   // onBleUartRX() appends from the higher priority callback task
   if (recv_queue_len > 0) {
     recv_queue_len--;
     for (uint8_t i = 0; i < recv_queue_len; i++) {
       recv_queue[i] = recv_queue[i + 1];
     }
   }
+  xTaskResumeAll();
 }
 
 bool SerialBLEInterface::isValidConnection(uint16_t handle, bool requireWaitingForSecurity) const {
