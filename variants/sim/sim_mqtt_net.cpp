@@ -135,7 +135,9 @@ class SimClient : public Client {
 public:
   ~SimClient() { stop(); }
 
+  int32_t _tls_error = 0;   // why the last open() answered Tls
   MqttOpen open(const MqttOpenArgs& a) {
+    _tls_error = 0;
     const bool tls = a.tls;
     const uint32_t addr = a.addr, timeout_ms = a.timeout_ms;
     const uint16_t port = a.port;
@@ -200,6 +202,7 @@ public:
       if (e != SSL_ERROR_WANT_READ && e != SSL_ERROR_WANT_WRITE) {
         // With a CA anchor, a handshake that failed on the certificate is the anchor refusing the broker
         const bool refused = a.ca_b64 && SSL_get_verify_result(_ssl) != X509_V_OK;
+        _tls_error = e;   // OpenSSL's code, where a board has mbedTLS's
         stop();
         return refused ? fail("pin", MqttOpen::Pin) : fail("tls", MqttOpen::Tls);
       }
@@ -423,6 +426,7 @@ public:
   }
 
   MqttOpen open(const MqttOpenArgs& a) override { return _c.open(a); }
+  int32_t tlsError() const override { return _c._tls_error; }
   Client& client() override { return _c; }
   void close() override { _c.stop(); }
 };

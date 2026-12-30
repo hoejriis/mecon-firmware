@@ -301,8 +301,12 @@ public:
 #endif
   }
 
+  int32_t _tls_error = 0;
+  int32_t tlsError() const override { return _tls_error; }
+
   MqttOpen open(const MqttOpenArgs& a) override {
     close();
+    _tls_error = 0;
     IPAddress ip((a.addr >> 24) & 255, (a.addr >> 16) & 255, (a.addr >> 8) & 255, a.addr & 255);
     if (a.tls) {
       _sec = new SecClient();
@@ -313,7 +317,12 @@ public:
       // profile without an anchor is encrypted but unauthenticated, and the controller reports it as such.
       _sec->setInsecure();
       _sec->setHandshakeTimeout((a.timeout_ms + 999) / 1000);
-      if (!_sec->connectNamed(ip, a.port, a.name, (int32_t)a.timeout_ms)) { close(); return MqttOpen::Tls; }
+      if (!_sec->connectNamed(ip, a.port, a.name, (int32_t)a.timeout_ms)) {
+        char text[8];   // the text is not wanted, only the code
+        _tls_error = _sec->lastError(text, sizeof(text));
+        close();
+        return MqttOpen::Tls;
+      }
       if (a.ca_b64 && !_sec->chainsTo(a.ca_b64, a.name, a.dates_unknown)) { close(); return MqttOpen::Pin; }
       if (!a.ca_b64 && a.anchor_hex && !_sec->verify(a.anchor_hex, nullptr)) { close(); return MqttOpen::Pin; }
       _sec->dropPeerChain();   // authenticated: the chain is not needed again

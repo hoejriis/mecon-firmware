@@ -2,6 +2,7 @@
 #include <MeshCore.h>
 #include "../iface/Wipe.h"
 #include "../MemStats.h"
+#include "../DebugRing.h"
 #include "../HeapWatch.h"
 #include "../PassBlame.h"
 #include "../CryptoRNG.h"
@@ -151,15 +152,37 @@ void MqttController::publishStatus() {
 }
 
 // Start one connect attempt: copy what the job needs and hand it to the worker. Nothing here blocks.
+// An attempt that failed, for the debug ring and the core. `code`: the broker's CONNACK return code, when it gave one.
+void MqttController::connectFailed(uint32_t now, MqttFail why, int code) {
+  {
+    Debug::Rec r(Debug::E_MQTT_SESSION);
+    if (code > 0) r.code(code);
+    r.unum("profile", _core.current()).boolean("ok", false).str("name", MqttCore::failName(why)).unum("ms", now - _attempt_at);
+  }
+  _core.onConnectFailed(now, why);
+}
+
+// The end of a session, whoever ended it, once the core has left Connected.
+void MqttController::noteSessionEnd() {
+  if (!_said_up || _core.state() == MqttState::Connected) return;
+  _said_up = false;
+  const MqttFail why = _core.lastFail(_said_profile);
+  Debug::Rec r(Debug::E_MQTT_DROP);
+  if (_drop_code) r.code(_drop_code);
+  r.unum("profile", _said_profile)
+   .str("name", why != MqttFail::None ? MqttCore::failName(why) : _core.state() == MqttState::NoLink ? "link" : "left");
+}
+
 void MqttController::attempt(const MqttAction& a) {
   const uint32_t now = millis();
   if (_job_active) return;   // never two attempts at once (the core does not ask for one)
   const MqttProfile& q = _profiles->p[a.profile];
+  _attempt_at = now;
   if (q.useTls() && !MqttProfiles::anchorUsable(q)) {
     // The profile is pinned but its anchor is damaged (a CA that no longer decodes, a malformed fingerprint). Connecting
     // anyway would be the unverified TLS the anchor exists to prevent: fail closed, without touching the network.
     Posture::audit().addOnce(_audit_now ? _audit_now() : 0, Posture::EV_REFUSED, Posture::CALLER_MQTT, Posture::W_MQTT_SESSION);
-    _core.onConnectFailed(now, MqttFail::Pin);
+    connectFailed(now, MqttFail::Pin);
     return;
   }
   ConnectJob& j = _job;
@@ -179,7 +202,7 @@ void MqttController::attempt(const MqttAction& a) {
     }
   } else {
     MqttCandidate c;
-    if (!_core.candidate(a.cand, c)) { _core.onConnectFailed(now, MqttFail::Lost); return; }
+    if (!_core.candidate(a.cand, c)) { connectFailed(now, MqttFail::Lost); return; }
     j.addr = c.addr;
     j.port = c.port;
     // A provisioned broker name goes out as SNI and, with a CA anchor, must be in the certificate; the advertised name never is.
@@ -190,7 +213,7 @@ void MqttController::attempt(const MqttAction& a) {
   j.dates_unknown = _clock_known && !_clock_known();
   if (j.tls && q.hasCa()) {
     j.ca = (char*)malloc(strlen(q.ca) + 1);
-    if (!j.ca) { _core.onConnectFailed(now, MqttFail::Tls); return; }
+    if (!j.ca) { connectFailed(now, MqttFail::Tls); return; }
     strcpy(j.ca, q.ca);
   } else if (j.has_anchor) {
     strlcpy_(j.anchor, q.anchor, sizeof(j.anchor));
@@ -199,6 +222,14 @@ void MqttController::attempt(const MqttAction& a) {
   if (q.user[0]) {
     strlcpy_(j.user, q.user, sizeof(j.user));
     if (q.pwd[0]) strlcpy_(j.pwd, q.pwd, sizeof(j.pwd));
+  }
+  {
+    char ip[16];
+    snprintf(ip, sizeof(ip), "%u.%u.%u.%u", (unsigned)(j.addr >> 24), (unsigned)((j.addr >> 16) & 255),
+             (unsigned)((j.addr >> 8) & 255), (unsigned)(j.addr & 255));
+    // the host last: a long one is left out of the entry, not what comes before it
+    Debug::Rec(Debug::E_MQTT_CONNECT).unum("profile", a.profile).unum("port", j.port).boolean("tls", j.tls)
+        .str("host", j.resolve ? j.host : ip);
   }
   _job_cancel = false;
   _job_profile = a.profile;
@@ -210,7 +241,7 @@ void MqttController::attempt(const MqttAction& a) {
     _job_active = false;
     free(j.ca);
     memset(&j, 0, sizeof(j));
-    _core.onConnectFailed(now, MqttFail::Tcp);
+    connectFailed(now, MqttFail::Tcp);
   }
 }
 
@@ -233,7 +264,9 @@ void MqttController::runConnect() {
   oa.dates_unknown = j.dates_unknown;
   oa.timeout_ms = OPEN_TIMEOUT_MS;
   const MqttOpen r = _net->open(oa);
+  j.up = r == MqttOpen::Ok;
   if (r != MqttOpen::Ok) {
+    if (r == MqttOpen::Tls) j.code = _net->tlsError();
     _net->close();
     j.result = r == MqttOpen::Pin ? ConnectJob::Pin : (r == MqttOpen::Tls ? ConnectJob::Tls : ConnectJob::Tcp);
     return;
@@ -256,6 +289,7 @@ void MqttController::runConnect() {
   const char* pwd = (user && j.pwd[0]) ? j.pwd : nullptr;
   if (!_psc.connect(_client_id, user, pwd, _topic, 1, true, "{\"online\":false}")) {
     const int st = _psc.state();
+    j.code = st;
     _net->close();
     j.result = (st == MQTT_CONNECT_BAD_CREDENTIALS || st == MQTT_CONNECT_UNAUTHORIZED) ? ConnectJob::Auth
                : (st == MQTT_CONNECTION_TIMEOUT ? ConnectJob::Timeout : ConnectJob::Tcp);
@@ -293,20 +327,30 @@ void MqttController::takeResult() {
   }
   memset(j.pwd, 0, sizeof(j.pwd));
   const uint32_t now = millis();
+  if (j.tls && (j.up || j.result == ConnectJob::Tls || j.result == ConnectJob::Pin)) {   // the handshake was reached
+    Debug::Rec r(Debug::E_TLS_RESULT);
+    if (j.result == ConnectJob::Tls && j.code) r.code(j.code);
+    r.unum("profile", _job_profile).boolean("ok", j.up)
+     .str("verify", j.up ? (j.has_anchor ? "verified" : "no-anchor") : j.result == ConnectJob::Pin ? "anchor-mismatch" : nullptr);
+  }
   switch (j.result) {
     case ConnectJob::Ok: break;
-    case ConnectJob::Dns: _core.onConnectFailed(now, MqttFail::Dns); return;
-    case ConnectJob::Tcp: _core.onConnectFailed(now, MqttFail::Tcp); return;
-    case ConnectJob::Tls: _core.onConnectFailed(now, MqttFail::Tls); return;
-    case ConnectJob::Pin: _core.onConnectFailed(now, MqttFail::Pin); return;
-    case ConnectJob::Ws: _core.onConnectFailed(now, MqttFail::Ws); return;
-    case ConnectJob::Auth: _core.onConnectFailed(now, MqttFail::Auth); return;
-    case ConnectJob::Timeout: _core.onConnectFailed(now, MqttFail::Timeout); return;
+    case ConnectJob::Dns: connectFailed(now, MqttFail::Dns); return;
+    case ConnectJob::Tcp: connectFailed(now, MqttFail::Tcp, j.code); return;
+    case ConnectJob::Tls: connectFailed(now, MqttFail::Tls); return;
+    case ConnectJob::Pin: connectFailed(now, MqttFail::Pin); return;
+    case ConnectJob::Ws: connectFailed(now, MqttFail::Ws); return;
+    case ConnectJob::Auth: connectFailed(now, MqttFail::Auth, j.code); return;
+    case ConnectJob::Timeout: connectFailed(now, MqttFail::Timeout); return;
     case ConnectJob::Cancelled: _core.onConnectCancelled(); return;
   }
   _cur_addr = j.addr;
   _cur_port = j.port;
   _core.onConnected(now, j.tls && j.has_anchor);
+  Debug::Rec(Debug::E_MQTT_SESSION).code(0).unum("profile", _job_profile).boolean("ok", true).unum("ms", now - _attempt_at);
+  _said_up = true;
+  _said_profile = _job_profile;
+  _drop_code = 0;
   _sessions++;
   if (_cli_fn) _psc.subscribe(_req_topic);
   if (_iface_fn) _psc.subscribe(_iface_req);
@@ -415,6 +459,7 @@ void MqttController::onMessage(const char* topic, const uint8_t* payload, unsign
 
 void MqttController::loop() {
   if (!_started) return;
+  noteSessionEnd();
   _profiles->stageTick(millis());   // a CA staging buffer left idle for 10 minutes is freed even when nobody types
   if (!_enabled) {
     // A finished attempt is taken even while disabled: a cancelled one must still have its transport closed.
@@ -442,6 +487,7 @@ void MqttController::loop() {
 
   if (_core.state() == MqttState::Connected) {
     if (!_psc.loop()) {
+      _drop_code = _psc.state();
       dropTransport();
       _core.onSessionLost(now, MqttFail::Dropped);
     } else if (_status_due ? (int32_t)(now - _cli_open_at) >= 0 : (int32_t)(now - _next_status) >= 0) {
@@ -463,6 +509,7 @@ void MqttController::loop() {
   // While a cancelled job is still winding down, nothing new starts: its transport is not free yet.
   if (_job_active && _job_cancel) return;
   _core.setProbeHold(_hold_fn && _hold_fn(_hold_user));
+  noteSessionEnd();   // before a new attempt says it connects
   MqttAction a = _core.poll(now);
   switch (a.kind) {
     case MqttAction::Browse:
