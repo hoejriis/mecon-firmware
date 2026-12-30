@@ -16,7 +16,7 @@ Release assets (images, manifests, `update-set.json`) exist only on the forge's 
 
 | Job | What it does |
 |---|---|
-| `changes` | Decides whether the heavy jobs may run (`ci/heavy_gate.py`, see below). Decides from the changed paths which workflows have work (`ci/ci_paths.py`), whether a push to `main` inherits its pull request's full run (`ci/main_inherit.py`), and checks the documentation links (`ci/doc_links.py`). |
+| `changes` | Decides whether the heavy jobs may run (`ci/heavy_gate.py`, see below). Decides from the changed paths which workflows have work (`ci/ci_paths.py`), whether a push to `main` runs the full set or the gate subset (`ci/main_inherit.py`, below), and checks the documentation links (`ci/doc_links.py`). |
 | `unit` | `run-unit-tests.yml`: the native unit tests, the generated-file checks and the release-key tool tests. |
 | `floor` | `floor-layout.yml`: every nRF52 build with a security floor page ends its image below it (`ci/floor_layout.py`). |
 | `sim` | `sim-tests.yml`: the simulated-board suite (`docs/SIMULATION.md`), planned by `ci/sim_plan.py` from the source areas in `ci/sim_areas.py`. |
@@ -34,7 +34,7 @@ Release assets (images, manifests, `update-set.json`) exist only on the forge's 
 
 A documentation-only change starts no build or test job, only `changes` and `gate`.
 
-A push to `main` whose tree its pull request's passed `gate` already tested runs the unit tests only, and only when the `gate` of `main`'s previous commit passed. After a red run, or one still running, the push runs every job in full, whatever it changes: a job that failed on `main` runs again there before `main` turns green.
+A push to `main` runs the gate subset (the unit tests, no simulator shard, board build or mutant) when its tree is exactly the one its pull request's passed `gate` tested, which is the case when `main` did not move under the pull request. It runs the full set (every simulator test and every target board) when `main` moved, when the gate on the pull request's head did not pass, when the gate of `main`'s previous commit did not pass, or when the pull request cannot be read. After a red `main` run, or one still running, a job that failed there therefore runs again before `main` turns green. `PR Build Check` follows the same rule. The `changes` job decides it in the step "Main run: full set or gate subset" and writes the reason to the run summary. Size budgets are checked by the pull request's board builds, and a tag builds its own release artefacts.
 
 A change to `ci/size-budget.txt` builds the pull request set and the environments whose rows it changes, and a change to `ci/size_check.py` builds every environment, so the pull request measures the rows itself.
 
@@ -43,7 +43,7 @@ A change to `ci/size-budget.txt` builds the pull request set and the environment
 | Workflow | Trigger | What it does |
 |---|---|---|
 | `all-boards.yml` | Nightly, by hand | Compiles every PlatformIO environment in the repository, in shards, against `ci/known-upstream-failures.txt`. `ci/nightly_plan.py` packs the shards by family (platform and IDF library set) and estimated minutes, so a toolchain or library rebuild is paid in as few shards as fit and each shard stays under about 35 minutes. `ci/drift_envs.py` picks the environments for a rebuild of an unchanged commit, and `ci/core_dir.py` gives each shard its PlatformIO core directory. Compiling is not a hardware-support claim. |
-| `pr-build-check.yml` | Push to `main` | The upstream pull-request build check. |
+| `pr-build-check.yml` | Push to `main` | The upstream pull-request build check; builds nothing when the push runs the gate subset. |
 | `forge-watch.yml` | Every two hours | Runs `ci/forge_alarm.py watch`: raises one tracking Issue for a release left as a draft too long (`tools/draft_releases.py` decides which) or a nightly that did not start. |
 | `signed-release.yml` | A `vX.Y.Z` tag | Builds a release; see below. |
 

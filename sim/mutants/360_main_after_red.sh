@@ -5,8 +5,8 @@ MI_T=sim/tests/test_main_inherit.py
 CP_T=sim/tests/test_called_plan.py
 BP=ci/board_plan.py
 BP_T=sim/tests/test_board_plan.py
-mutate main_after_red_inherits $MI 'if gate_state != "success" or parent_state != "success":' 'if gate_state != "success":' $MI_T::test_the_push_after_a_red_main_runs_the_full_set
-mutate main_after_pending_inherits $MI 'or parent_state != "success":' 'or parent_state == "failure":' $MI_T::test_the_push_after_a_main_run_not_finished_or_not_found_runs_the_full_set
+mutate main_after_red_inherits $MI '    if parent_state != "success":' '    if False:' $MI_T::test_the_push_after_a_red_main_runs_the_full_set
+mutate main_after_pending_inherits $MI '    if parent_state != "success":' '    if parent_state == "failure":' $MI_T::test_the_push_after_a_main_run_not_finished_or_not_found_runs_the_full_set
 mutate main_after_red_reads_the_pr_gate $MI 'parent, token), MAIN_GATE_CONTEXT)' 'parent, token), GATE_CONTEXT)' $MI_T::test_the_push_after_a_main_run_not_finished_or_not_found_runs_the_full_set
 mutate main_after_red_reads_its_own_commit $MI '"HEAD^1")' '"HEAD")' $MI_T::test_the_push_after_a_red_main_runs_the_full_set
 mutate main_after_red_plans_no_work ci/called_plan.py 'inherited, note = main_inherit.evaluate(event, server_url, repo, sha, token)' 'inherited, note = True, ""' $CP_T::test_main_runs_the_simulator_and_the_boards_on_the_push_after_a_red_main

@@ -1,5 +1,8 @@
 """ci/called_plan.py: a workflow called by CI decides its own work, since the caller's needs never reach it (Issue #86)."""
+import json
 import os
+import re
+import subprocess
 import sys
 
 import yaml
@@ -166,6 +169,38 @@ def test_the_called_plan_jobs_decide_their_own_work():
         assert "python3 ci/called_plan.py " in run["run"], name
         assert "grep -qx" in run["run"], name   # and its answer is used
         assert run["env"].get("FORGE_TOKEN") == "${{ github.token }}", name
+
+
+def test_ci_decides_the_main_run_in_one_step_of_its_own():
+    steps = _wf("ci.yml")["jobs"]["changes"]["steps"]
+    deciding = [i for i, s in enumerate(steps) if "ci/main_inherit.py" in s.get("run", "")]
+    assert len(deciding) == 1
+    step = steps[deciding[0]]
+    assert step["name"] == "Main run: full set or gate subset"
+    assert step["env"]["FORGE_TOKEN"] == "${{ github.token }}"
+    paths = next(i for i, s in enumerate(steps) if s.get("id") == "paths")
+    assert deciding[0] < paths and "cat inherit.txt >> plan.txt" in steps[paths]["run"]
+
+
+def _pr_build_plan(tmp_path, inherited):
+    """Runs the plan step of PR Build Check with a stand-in for ci/main_inherit.py; returns its envs."""
+    step = next(s for s in _wf("pr-build-check.yml")["jobs"]["plan"]["steps"] if s.get("id") == "plan")
+    assert step["env"]["FORGE_TOKEN"] == "${{ github.token }}"
+    (tmp_path / "ci").mkdir(exist_ok=True)
+    (tmp_path / "ci" / "main_inherit.py").write_text("print('inherited=%s')\n" % inherited)
+    out = tmp_path / "out"
+    out.write_text("")
+    subprocess.run(["bash", "-e", "-c", re.sub(r"\$\{\{.*?\}\}", "x", step["run"])], check=True, cwd=tmp_path,
+                   env=dict(os.environ, FULL="true", GITHUB_OUTPUT=str(out)))
+    return json.loads(out.read_text().split("envs=", 1)[1])
+
+
+def test_pr_build_check_builds_nothing_for_an_inherited_push_and_everything_else_in_full(tmp_path):
+    assert _pr_build_plan(tmp_path, "true") == []
+    assert len(_pr_build_plan(tmp_path, "false")) == 15
+    build = _wf("pr-build-check.yml")["jobs"]["build"]
+    assert build["if"] == "needs.plan.outputs.envs != '[]'"
+    assert "'[\"none\"]'" in build["strategy"]["matrix"]["environment"]   # never an empty matrix
 
 
 def test_every_checkout_of_a_run_that_a_review_started_takes_the_pull_requests_head():
