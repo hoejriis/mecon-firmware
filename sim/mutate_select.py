@@ -13,7 +13,7 @@ and `full` stays for a run by hand and the `full-ci` label. `spot` is the mutant
   mutant of a changed topic file counts as edited.
 A changed test alone selects nothing: the weekly full run and the `full-ci` label cover a weakened test.
 
-A change to a large shared file touches many mutants, and every open PR then queues for the same hosted runners. So the
+A change to a large shared file touches many mutants, and every open PR then queues for the same runners. So the
 mutants the change adds or edits always run, and the rest of the spot set is thinned to SPOT_MAX in all, an even spread.
 The weekly full run still runs every one.
 
