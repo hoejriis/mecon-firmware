@@ -166,6 +166,8 @@
 # 2,016 B of RAM, plus about 20 B of state, in every Wi-Fi build (the Companion standalone and Wi-Fi builds, the Repeater and
 # Room server Wi-Fi builds); flash is the operation and the scan's extra fields, estimated at 2 to 3 KB. Not measured: written
 # without a board build, so the cells CI's memory job finds over are raised then, to the measured use rounded up to a whole KB.
+# Measured: CI's memory job found WioTrackerL1_repeater at 731,156 B, 20 B over (the shared operation table, no Wi-Fi of its own);
+# raised to 732,160 B. A build after merging main measures the same.
 Heltec_v3_companion_radio_ble           1477632     128000
 Heltec_v3_companion_radio_standalone    1891328     152576
 Heltec_v3_companion_radio_usb            732160      41984
@@ -184,7 +186,7 @@ t1000e_repeater                          603136      50176
 t1000e_room_server                       575488      53248
 WioTrackerL1_companion_radio_ble         701440      100352
 WioTrackerL1_companion_radio_usb         705536      96256
-WioTrackerL1_repeater                    731136      57344
+WioTrackerL1_repeater                    732160      57344
 WioTrackerL1_room_server                 703488      60416
 WioTrackerL1_loader                       15360       4096
 # NimBLE twins (Issue #68, docs/NIMBLE_EVALUATION.md) and the LilyGo T-LoRa Bluedroid build they are compared with.
