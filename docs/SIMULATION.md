@@ -191,7 +191,8 @@ start_after=0)`, which puts both the `ether` fixture and every node made by `nod
   drives the broker's physics without nodes (on real time, or on a lock-step clock the test sets
   itself for exact start times).
 * **Writing a lock-step test.** Wait on broker time (`Ether.wait_until_us()`), not on `time.sleep()`: an absence
-  check such as "no login success" then holds for a fixed span of virtual time however slowly the host runs. Two
+  check such as "no login success" then holds for a fixed span of virtual time however slowly the host runs.
+  `wait_until_us()` gives up only when virtual time has stood still for `timeout` seconds. Two
   nodes started together join at the same broker instant, and each holds its first packet until the first 30 s
   duty-cycle bin has aged out, so their first packets start in the same quantum and collide, in every run rather
   than now and then: wait for a server's boot advert (`Ether.wait_tx()`) before sending it anything that needs an
