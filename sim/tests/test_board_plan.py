@@ -24,7 +24,7 @@ def in_order(envs):
 
 def test_nothing_that_is_firmware_builds_nothing():
     for path in ["docs/UI.md", "README.md", "ci/sim_plan.py", "tools/foo.py", "sim/tests/x.py",
-                 ".github/workflows/sim-tests.yml", "ci/all_green_gate.py"]:
+                 ".github/workflows/sim-tests.yml", "ci/forge_alarm.py"]:
         assert run([path]) == ([], False), path
 
 

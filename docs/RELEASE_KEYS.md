@@ -16,7 +16,7 @@ No private key is ever printed, logged, committed or sent. `tools/mecon_release_
 
 Releases are built and published on the forge ([CI and release](CI_AND_RELEASE.md)), and a person signs each one by hand. Release assets exist only on forge releases; the GitHub mirror carries no releases and no assets.
 
-Pushing a tag `vX.Y.Z` runs [`signed-release.yml`](https://github.com/hoejriis/mecon-firmware/blob/main/.github/workflows/signed-release.yml). On the forge it runs `build`, which builds every variant in `ci/release-variants.json`, and then `stage-for-hand-signing`, which leaves a draft pre-release with the unsigned images and nothing else. The forge's runners hold no key and have no job-started hook, so no job there signs. Then, on the signing host, in a checkout of the tag:
+Pushing a tag `vX.Y.Z` runs [`signed-release.yml`](https://github.com/hoejriis/mecon-firmware/blob/main/.github/workflows/signed-release.yml). It runs `build`, which builds every variant in `ci/release-variants.json`, and then `stage-for-hand-signing`, which leaves a draft pre-release with the unsigned images and nothing else. The forge's runners hold no key, so no job signs. Then, on the signing host, in a checkout of the tag:
 
 ```
 tools/sign_release_by_hand.sh vX.Y.Z <seed file> <token file>
@@ -26,17 +26,11 @@ It downloads the draft's images and writes a manifest for each image (for each E
 
 **What it does not cover.** Anyone who can push a version tag to this repository gets an unsigned draft of that tag's code, and a signature only if the person signing runs the script on it. Protecting tags is the repository's write access.
 
-### The GitHub-hosted flow (not what a forge tag runs)
-
-The same workflow also describes a flow for a GitHub-hosted repository. It runs only when `github.server_url` is github.com, which a push to the forge never is; the jobs `sign` and `publish` are skipped there. In that flow hosted runners build and hold no key, the job `sign` runs on a runner that holds key 1 and signs the manifests, and a hosted job checks every signature against the published keys and leaves the draft pre-release.
-
-**The runner's guard.** In a public repository a fork's workflow can name any runner label, so the label protects nothing. A signing runner therefore has a job-started hook, [`ci/signing-runner-hook.sh`](https://github.com/hoejriis/mecon-firmware/blob/main/ci/signing-runner-hook.sh), installed root-owned outside anything a job can write. It fails any job that is not `sign` in that workflow on a version tag, before any of the job's steps runs. Anyone who can push a version tag to a repository that uses this flow gets a signature on that tag's code.
-
 ## The drill
 
 ### Key 1 leaks, or may have
 
-1. Stop signing with it: `sudo systemctl disable --now mecon-sign` on the signing host, and move the seed aside.
+1. Stop signing with it: move the seed aside on the signing host.
 2. **Protect devices now.** A Deployment drops the key by a DAK-signed authority update that sets `allowed_release_keys` without it. Its devices refuse manifests signed by that key at once.
 3. **Remove it from builds.** Delete its entry from `docs/contract/release-keys.json`, run `python3 tools/gen_release_anchors.py`, and merge.
 4. **Release with key 2,** signing by hand on the laptop:
@@ -46,7 +40,7 @@ The same workflow also describes a flow for a GitHub-hosted repository. It runs 
    python3 tools/mecon_release_set.py index <images> vX.Y.Z <signed>
    python3 tools/mecon_release_set.py verify <signed>
    ```
-5. **Make a new key 1** on the signing host, publish it in the same way, and start the runner again. A device trusts it only once it runs a build carrying it.
+5. **Make a new key 1** on the signing host, and publish it in the same way. A device trusts it only once it runs a build carrying it.
 6. If a leaked key signed a higher version, the genuine fix goes on as a downgrade with `downgrade:true` and a Deployment-signed offer ([UPDATES](contract/UPDATES.md), section 3).
 
 ### Key 1 is lost

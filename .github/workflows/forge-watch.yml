@@ -5,7 +5,7 @@ name: Forge watch
 #   release up by tag cannot see a draft, tools/draft_releases.py decides which are stale);
 # - an All boards nightly that never started (no scheduled or by-hand run started within 26 h).
 # Each raises one tracking Issue, or comments on the open one. An error reading the forge fails the job.
-# An ordinary job: the forge fails a job that calls a workflow even when its `if` is false. On GitHub the job is skipped.
+# An ordinary job: the forge fails a job that calls a workflow even when its `if` is false.
 
 on:
   schedule:
@@ -17,7 +17,6 @@ permissions:
 
 jobs:
   watch:
-    if: github.server_url != 'https://github.com'
     runs-on: short
     timeout-minutes: 15
     permissions:
