@@ -66,7 +66,7 @@ unstash_missing() { for e in $ALL_ENVS; do [ -f ".pio/build/$e/program" ] || uns
 # included .inc, a platformio.ini, a build script such as bin/mecon_version.py), all
 envs_for() {
   case "$1" in
-    tools/*.py|sim/*.py|ci/*.py|docs/*.md) return 0 ;;
+    tools/*.py|sim/*.py|ci/*.py|docs/*.md|.github/workflows/*.yml) return 0 ;;
     *.c|*.cc|*.cpp)
       base=$(basename "$1"); obj="$(basename "$(dirname "$1")")/${base%.*}.o"; found=""
       for e in $ALL_ENVS; do

@@ -110,9 +110,14 @@ jobs:
           set -o pipefail   # a failed build must fail the step, not be hidden by tee
           # every env of the group builds even when one fails, so each gets its own verdict; the step fails at the end
           failed=''
+          # A job with an env of the stack gate builds all its envs with GCC's call-graph files (side files only, the code is
+          # the same). One set of flags for the whole job: PlatformIO empties .pio/build when the flags change, so one env
+          # built without them deleted every build before it, and the gate checked nothing (Issue #251)
+          flags=''
           for env in $ENVS; do
-            # The stack gate's envs build with GCC's call-graph files: side files only, the code is the same
-            flags=''; if jq -e --arg e "$env" 'index($e) != null' <<<"$STACK_ENVS" >/dev/null; then flags='-fstack-usage -fcallgraph-info=su'; fi
+            if jq -e --arg e "$env" 'index($e) != null' <<<"$STACK_ENVS" >/dev/null; then flags='-fstack-usage -fcallgraph-info=su'; fi
+          done
+          for env in $ENVS; do
             PLATFORMIO_BUILD_FLAGS="$flags" pio run ${PIO_JOBS:+-j $PIO_JOBS} -e "$env" | tee "build-$env.log" || failed="$failed $env"
           done
           if [ -n "$failed" ]; then echo "::error::build failed:$failed"; exit 1; fi
@@ -162,9 +167,9 @@ jobs:
           W='Adafruit_LittleFS_Namespace::File::(write|read|flush)\('
           failed=''
           for env in $ENVS; do
-            # only the envs of the stack gate (STACK_ENVS) are checked, and only one that built (its build failed the job already)
+            # only the envs of the stack gate (STACK_ENVS) are checked; one without a build fails, so the gate cannot pass unseen
             jq -e --arg e "$env" 'index($e) != null' <<<"$STACK_ENVS" >/dev/null || continue
-            [ -f ".pio/build/$env/firmware.elf" ] || { echo "$env: not built, no stack check"; continue; }
+            [ -f ".pio/build/$env/firmware.elf" ] || { echo "$env: no build to check"; failed="$failed $env"; continue; }
             LOOPBACK=()   # a Companion also feeds an imported contact's advert in as if received (BaseChatMesh::feedLoopback)
             case "$env" in *companion*) LOOPBACK=(--require 'BaseChatMesh::feedLoopback=NrfWorker::run') ;; esac
             # a Companion with the device interface recovers a cut identity rotation at boot on the worker (#172)
