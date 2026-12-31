@@ -175,10 +175,12 @@
 # 1,634,304 B with RAM 94,228 B, heltec_v4_room_server 1,614,288 B. Rounded up to a whole KB, one more where that left no room.
 # WioTrackerL1_companion_radio_ble compiles its own sources at -Os (Issue #90): 587,912 B of flash measured, rounded up to a whole KB, and
 # one more for hello's build members (Issue #203, +864 B at -Os). RAM unchanged.
+# A change of duty band starts the hour again (Issue #223): main CI (9ef3ac89) measured Heltec_v3_companion_radio_wifi flash
+# 1,465,400 B, 56 B over; PR CI does not build that env. Raised to the measured use rounded up to a whole KB; RAM unchanged.
 Heltec_v3_companion_radio_ble           1478656     128000
 Heltec_v3_companion_radio_standalone    1891328     150528
 Heltec_v3_companion_radio_usb            732160      41984
-Heltec_v3_companion_radio_wifi          1465344     124928
+Heltec_v3_companion_radio_wifi          1466368     124928
 Heltec_v3_repeater                      1646592      95232
 Heltec_v3_room_server                   1627136      98304
 heltec_v4_companion_radio_ble           1498112     128000
