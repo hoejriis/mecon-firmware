@@ -78,7 +78,7 @@ def all_statuses(server_url, repo, sha, token):
     """Every status row of a commit: they come out of id order, 50 to a page. Raises on any failure."""
     rows = []
     for page in range(1, 21):
-        part = api(server_url, repo, "/commits/%s/statuses?limit=50&page=%d" % (sha, page), token)
+        part = api(server_url, repo, "/commits/%s/statuses?limit=50&page=%d" % (sha, page), token) or []   # past the end: null
         rows += part
         if len(part) < 50:
             break

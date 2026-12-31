@@ -164,14 +164,15 @@ def test_health_events_come_back_as_console_lines(nodes):
     assert not late, "no event after sub.stop"
 
 
-def test_every_request_fixture_against_the_repeater(nodes):
+@pytest.mark.parametrize("kind,role", ROLES)
+def test_every_request_fixture_against_a_server(nodes, kind, role):
     with open(os.path.join(FIXTURES, "requests.json")) as f:
         cases = json.load(f)["cases"]
-    n, (cli, i) = start(nodes, "repeater", "fx")
+    n, (cli, i) = start(nodes, kind, "fx")
     import mecon_fixture
     keys = mecon_fixture.schema_keys(lambda op, args: i.request(op, args))
     for case in cases:
-        if "repeater" not in case.get("roles", ["repeater"]) or not mecon_fixture.applicable(case, keys)[0]:
+        if role not in case.get("roles", [role]) or not mecon_fixture.applicable(case, keys)[0]:
             continue
         if "raw" in case:
             if "\n" in case["raw"] or "\r" in case["raw"]:

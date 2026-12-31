@@ -98,8 +98,9 @@ def test_a_keeping_instruction_keeps_signed_reports_nobody_heard(ether, nodes, k
 
 
 @pytest.mark.timescale(600)
-def test_report_ack_releases_what_was_listed_and_a_reboot_keeps_the_rest(ether, nodes):
-    d = target(nodes, ether, "repeater", "kpa")
+@pytest.mark.parametrize("kind", ["repeater", "companion_standalone", "room_server"])
+def test_report_ack_releases_what_was_listed_and_a_reboot_keeps_the_rest(ether, nodes, kind):
+    d = target(nodes, ether, kind, "kpa")
     key = rq(d, "hello")["result"]["node_key"]
     assert rq(d, "standing.put", {"id": "k", "fields": ["health"], "every_s": 900, "to": NOBODY, "keep": True})["status"] == "ok"
     got = wait_for(d, 4)

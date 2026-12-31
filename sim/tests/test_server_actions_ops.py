@@ -127,6 +127,20 @@ def test_the_room_server_posts(ether, nodes):
     assert d.send(wrap(d.node_key, "room.post", {"text": "signed"}, job=next_job(d)))["status"] == "ok"
 
 
+@pytest.mark.parametrize("kind", KINDS)
+def test_an_enrolled_server_refuses_each_unsigned_write(ether, nodes, kind):
+    d = target(nodes, ether, kind, "uw" + kind[:2])
+    assert d.provision()["status"] == "ok"
+    writes = [("log.start", None), ("log.stop", None), ("log.erase", None), ("clock.reset", None), ("stats.clear", None),
+              ("radio.temp", {"radio": "869.618,62.5,8,8", "minutes": 5})]
+    writes += [("neighbour.discover", None)] if kind == "repeater" else [("room.post", {"text": "unsigned"})]
+    for op, args in writes:
+        r = d.i.request(op, args)
+        assert (r["status"], r.get("error")) == ("refused", "unauthenticated"), (op, r)
+    time.sleep(2)
+    assert d.n.proc.poll() is None, "clock.reset would have rebooted it"
+
+
 @pytest.mark.timescale(10)
 def test_the_log_is_not_read_over_the_broker(nodes, tmp_path, brokers):
     from test_server_mqtt import boot as srv_boot, dev_of, tls_broker, up, verified

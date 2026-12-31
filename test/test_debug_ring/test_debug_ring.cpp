@@ -4,6 +4,7 @@
 #include <gtest/gtest.h>
 #include <string>
 #include <string.h>
+#include "helpers/BleEvents.h"
 #include "helpers/DebugRing.h"
 
 using namespace Debug;
@@ -205,6 +206,110 @@ TEST_F(DebugRingTest, TheWidestEntryFormats) {
 TEST_F(DebugRingTest, ASixCharacterCodeIsWhole) {
   Rec(E_WIFI_DROP).code(-32640);
   EXPECT_NE(fmt(*at(0)).find("\"code\":-32640}"), std::string::npos) << fmt(*at(0));
+}
+
+// ---- the BLE stack's notes (src/helpers/BleEvents.h)
+
+namespace {
+class BleEventsTest : public DebugRingTest {
+protected:
+  void SetUp() override {
+    DebugRingTest::SetUp();
+    BleEvents::drain(_now = 1000000);   // whatever an earlier test left, and a full allowance
+    BleEvents::state().skipped = 0;
+    BleEvents::state().lost_told = BleEvents::state().lost.load();
+    BleEvents::state().tokens = BleEvents::RATE_BURST;
+    bootForTests(false);
+  }
+  uint32_t _now = 0;
+};
+}  // namespace
+
+TEST_F(BleEventsTest, NothingReachesTheRingBeforeTheLoopDrains) {
+  BleEvents::note(BleEvents::CONNECT);
+  EXPECT_EQ(written(), 0u);
+  BleEvents::drain(_now);
+  ASSERT_EQ(written(), 1u);
+  EXPECT_EQ(fmt(*at(0)), "{\"seq\":0,\"up_ms\":0,\"ts\":null,\"sub\":\"ble\",\"ev\":\"connect\"}");
+  BleEvents::drain(_now);
+  EXPECT_EQ(written(), 1u);   // each once
+}
+
+TEST_F(BleEventsTest, APairingAndItsEndInTheirOrderWithTheRawCodes) {
+  BleEvents::note(BleEvents::CONNECT);
+  BleEvents::noteCode(BleEvents::AUTH_FAILED, BleEvents::nimbleWhy(0x504), 0x504);
+  BleEvents::noteCode(BleEvents::DISCONNECT, BleEvents::nimbleWhy(0x216), 0x216);
+  BleEvents::note(BleEvents::AUTHENTICATED);
+  BleEvents::drain(_now);
+  ASSERT_EQ(written(), 4u);
+  EXPECT_NE(fmt(*at(1)).find("\"ev\":\"auth-failed\",\"code\":1284,\"name\":\"pin\"}"), std::string::npos) << fmt(*at(1));
+  EXPECT_NE(fmt(*at(2)).find("\"ev\":\"disconnect\",\"code\":534,\"name\":\"local\"}"), std::string::npos) << fmt(*at(2));
+  EXPECT_NE(fmt(*at(3)).find("\"ev\":\"authenticated\"}"), std::string::npos) << fmt(*at(3));
+}
+
+TEST_F(BleEventsTest, NotesThatFindNoRoomAreCounted) {
+  for (int i = 0; i < BleEvents::SLOTS + 3; i++) BleEvents::note(BleEvents::CONNECT);
+  BleEvents::drain(_now);
+  ASSERT_EQ(written(), (uint32_t)BleEvents::SLOTS);
+  EXPECT_NE(fmt(*at(0)).find("\"skipped\":3}"), std::string::npos) << fmt(*at(0));
+  EXPECT_EQ(fmt(*at(1)).find("skipped"), std::string::npos) << fmt(*at(1));   // told once
+}
+
+TEST_F(BleEventsTest, AFloodIsHeldToTheRateAndTheNextEventSaysHowManyWereLeftOut) {
+  for (int i = 0; i < 40; i++) { BleEvents::note(BleEvents::CONNECT); BleEvents::drain(_now); }
+  EXPECT_EQ(written(), BleEvents::RATE_BURST);
+  BleEvents::note(BleEvents::DISCONNECT, BleEvents::W_PEER);
+  BleEvents::drain(_now + BleEvents::RATE_MS);
+  ASSERT_EQ(written(), BleEvents::RATE_BURST + 1);
+  const std::string s = fmt(*at(BleEvents::RATE_BURST));
+  EXPECT_NE(s.find("\"name\":\"peer\",\"skipped\":28}"), std::string::npos) << s;
+  for (int i = 0; i < 40; i++) { BleEvents::note(BleEvents::CONNECT); BleEvents::drain(_now + 100 * BleEvents::RATE_MS); }
+  EXPECT_EQ(written(), 2 * BleEvents::RATE_BURST + 1);   // a long quiet gives one burst, not a hundred
+}
+
+TEST(BleReasons, EachStacksCodesByTheirMeaning) {
+  using namespace BleEvents;
+  EXPECT_EQ(hciWhy(0x08), W_TIMEOUT);
+  EXPECT_EQ(hciWhy(0x13), W_PEER);
+  EXPECT_EQ(hciWhy(0x16), W_LOCAL);
+  EXPECT_EQ(hciWhy(0x06), W_KEY_MISSING);
+  EXPECT_EQ(hciWhy(0x3e), W_OTHER);
+  // NimBLE: the base names the layer, so 0x04 is a wrong PIN only from a Security Manager
+  EXPECT_EQ(nimbleWhy(0x404), W_PIN);
+  EXPECT_EQ(nimbleWhy(0x504), W_PIN);
+  EXPECT_EQ(nimbleWhy(0x204), W_OTHER);
+  EXPECT_EQ(nimbleWhy(0x213), W_PEER);
+  EXPECT_EQ(nimbleWhy(0x206), W_KEY_MISSING);
+  EXPECT_EQ(nimbleWhy(13), W_TIMEOUT);
+  EXPECT_EQ(nimbleWhy(7), W_OTHER);
+  // the SoftDevice: BLE_GAP_SEC_STATUS_*
+  EXPECT_EQ(nrfWhy(0x01), W_TIMEOUT);
+  EXPECT_EQ(nrfWhy(0x84), W_PIN);
+  EXPECT_EQ(nrfWhy(0x81), W_PIN);
+  EXPECT_EQ(nrfWhy(0x85), W_OTHER);
+  EXPECT_EQ(nrfWhy(0x02), W_OTHER);
+  EXPECT_EQ(whyName(W_NONE), nullptr);
+  EXPECT_STREQ(whyName(W_COUNT), "other");
+}
+
+TEST_F(DebugRingTest, TheLongestUpdateFailureFitsItsEntry) {
+  // a signed job's id at its longest (Job::ID_CAP) and the longest reason an update gives (UpdService.cpp, 27 characters kept)
+  Rec(E_UPDATE_FAILED).str("job", std::string(32, 'j').c_str()).str("why", "download-connect");
+  EXPECT_EQ(fmt(*at(0)).find("cut"), std::string::npos) << fmt(*at(0));
+  EXPECT_NE(fmt(*at(0)).find("download-connect"), std::string::npos) << fmt(*at(0));
+}
+
+TEST_F(DebugRingTest, TheNumbersOfTheEventsBeforeAreKept) {
+  // the boot before may have run the last release: a new event goes at the end of the enum
+  EXPECT_EQ((int)E_BOOT_RESET, 0);
+  EXPECT_EQ((int)E_WIFI_BACKOFF, 5);
+  EXPECT_STREQ(evDef(E_WIFI_BACKOFF).ev, "backoff");
+  EXPECT_EQ((int)E_BLE_CONNECT, 6);
+  EXPECT_EQ((int)E_UPDATE_FAILED, 22);
+  EXPECT_STREQ(evDef(E_UPDATE_FAILED).sub, "update");
+  EXPECT_STREQ(evDef(E_UPDATE_FAILED).ev, "failed");
+  EXPECT_STREQ(evDef(E_MQTT_DROP).ev, "drop");
+  EXPECT_STREQ(evDef(E_CONFIG_WRITE).sub, "config");
 }
 
 int main(int argc, char** argv) {

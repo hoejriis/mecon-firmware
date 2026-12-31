@@ -6,6 +6,7 @@ threshold stronger (link SNR) survives; a later, stronger one only if it starts 
 earlier one's preamble. And channel activity: every node that can hear a transmission is told at its start, with its
 airtime, which is what its radio reports to the firmware's listen-before-talk check."""
 import struct
+import threading
 import time
 
 from sim.ether import CAPTURE_DB, Ether, _Conn, lock_window_us
@@ -145,3 +146,50 @@ def test_every_node_that_can_hear_a_transmission_is_told_it_is_busy():
     sent.clear()
     e._deliver_due(250_000)
     assert [(n, typ) for n, typ, _ in sent] == [("n", "R")], sent
+
+
+def _advance(e, steps, step_us, every_s):
+    """A thread that moves the lock-step clock as slow nodes would."""
+    def run():
+        for _ in range(steps):
+            time.sleep(every_s)
+            e._vnow += step_us
+    t = threading.Thread(target=run, daemon=True)
+    t.start()
+    return t
+
+
+def test_a_wait_for_broker_time_outlasts_its_timeout_while_that_time_moves():
+    """A busy host only runs lock-step time slower (281 s in 120 s, run 1198): that is no reason to give up."""
+    e = _ether("a", lockstep=True)
+    t = _advance(e, 30, 1000, 0.05)            # 1.5 s in all, three times the limit
+    assert e.wait_until_us(30_000, timeout=0.5)
+    t.join()
+
+
+def test_a_wait_for_broker_time_ends_when_that_time_stands_still():
+    e = _ether("a", lockstep=True)
+    _advance(e, 3, 1000, 0.05).join()
+    got = []
+    t = threading.Thread(target=lambda: got.append(e.wait_until_us(30_000, timeout=0.3)), daemon=True)
+    t.start()
+    t.join(0.1)
+    assert not got, "it waits for the whole limit first"
+    t.join(5)
+    assert got == [False], "a wait that never gives up would hang the suite"
+
+
+def test_on_real_time_the_timeout_limits_the_whole_wait():
+    e = _ether("a")
+    assert not e.wait_until_us(e.now_us() + 3e6, timeout=0.2)
+    assert e.wait_until_us(e.now_us() + 0.1e6, timeout=5)
+
+
+def test_a_short_packet_does_not_overtake_the_long_one_sent_before_it():
+    """Read by the broker at nearly the same time on a busy host, as frames 9 and 10 of a block in run 1198."""
+    sent = []
+    e = _ether("a", "r", sent=sent)
+    _tx(e, "a", 80_000, b"long")
+    _tx(e, "a", 20_000, b"short")
+    _deliver_all(e, 0.12)
+    assert [p[8:] for name, typ, p in sent if name == "r" and typ == "R"] == [b"long", b"short"]

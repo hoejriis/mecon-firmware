@@ -35,6 +35,9 @@ class SerialNimBLEInterface : public BaseSerialInterface, NimBLEServerCallbacks,
   Frame send_queue[FRAME_QUEUE_SIZE];
 
   void clearBuffers();
+  // For the debug ring (helpers/BleEvents.h): the last encryption change's status, on the stack's task only.
+  static int _enc_status;
+  static int onGapEvent(ble_gap_event* event, void* arg);
 
 protected:
   // NimBLEServerCallbacks methods (NimBLE folds Bluedroid's BLESecurityCallbacks into the server callbacks)
