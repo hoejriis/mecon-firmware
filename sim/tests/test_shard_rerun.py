@@ -160,9 +160,9 @@ def test_the_plan_gives_each_shard_a_name_the_gate_finds():
     script = next(s for s in job["plan"]["steps"] if s.get("id") == "plan")["run"]
     tail = script[script.index('case "$p" in'):]
     for p, count in (("full", 6), ("none", 1), ("files sim/tests/test_x.py", 1)):
-        out = subprocess.run(["bash", "-e", "-c", 'GITHUB_OUTPUT=/dev/stdout; p="%s"\n%s' % (p, tail)], check=True, capture_output=True, text=True).stdout
+        out = subprocess.run(["bash", "-e", "-c", 'GITHUB_OUTPUT=/dev/stdout; NIGHTLY=false; p="%s"\n%s' % (p, tail)], check=True, capture_output=True, text=True).stdout
         got = json.loads(dict(l.split("=", 1) for l in out.splitlines())["shards"])
-        assert got == [{"id": i, "of": count} for i in range(count)]
+        assert got == [{"id": i, "of": count, "nightly": False} for i in range(count)]
         for s in got:
             assert sr.SHARD.fullmatch("sim (%(id)d of %(of)d)" % s) and sr.SHARD.fullmatch(_name(s["id"], s["of"]))
 
