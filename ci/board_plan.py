@@ -3,7 +3,9 @@
 A pull request that changes no firmware input builds nothing. One that changes only files inside variants/<dir>/ builds
 that directory's envs. One that changes other firmware inputs builds the PR set plus the envs of any changed variants
 directory. One that changes what every build shares (platformio.ini, boards/, the build-input files under ci/, this
-module, the workflow) builds every env, as does main, a tag, a manual run and a ready pull request labelled full-ci.
+module, the workflow) builds every env, as does a tag, a manual run, a ready pull request labelled full-ci and a push to
+main that is neither of the two below. A push to main whose pull request's run tested its exact tree builds nothing; one
+where only main moved under that pull request is planned like a pull request (ci/main_inherit.py).
 
 ci/size-budget.txt is the exception among the ci/ files (Issue #30): each row is one env's budget, so a change to it builds
 the PR set plus the envs whose row changed, was added or was removed, compared with the base's copy (budget-base.txt, written
@@ -13,6 +15,7 @@ import glob
 import json
 import os
 import re
+import sys
 
 ALL = [
     "Heltec_v3_companion_radio_usb", "Heltec_v3_companion_radio_ble", "Heltec_v3_companion_radio_wifi",
@@ -38,14 +41,14 @@ PR_EXTRA = ["WioTrackerL1_loader",
 FIRMWARE_DIRS = ("src/", "include/", "lib/", "examples/", "variants/", "boards/", "arch/", "bin/")
 FIRMWARE_FILES = ("platformio.ini", "ci/lib-lock.json", "ci/release-variants.json", "ci/size-budget.txt",
                   "ci/known-upstream-failures.txt", ".github/workflows/target-boards.yml", "ci/board_plan.py",
-                  "ci/called_plan.py", "ci/size_check.py", "tools/lib_lock.py", "tools/pio_fetch.py", "tools/stack_callgraph.py")
+                  "ci/called_plan.py", "ci/main_inherit.py", "ci/size_check.py", "tools/lib_lock.py", "tools/pio_fetch.py", "tools/stack_callgraph.py")
 # What every build shares: a change to any of these builds every env
 SHARED_DIRS = ("boards/",)
 # the tools the workflow's build job runs: a change to one can change or break every build
 BUILD_TOOLS = ("tools/lib_lock.py", "tools/pio_fetch.py", "tools/stack_callgraph.py")
 BUDGET = "ci/size-budget.txt"
 SHARED_FILES = ("platformio.ini", "ci/lib-lock.json", "ci/release-variants.json",
-                "ci/known-upstream-failures.txt", "ci/board_plan.py", "ci/called_plan.py", "ci/size_check.py",
+                "ci/known-upstream-failures.txt", "ci/board_plan.py", "ci/called_plan.py", "ci/main_inherit.py", "ci/size_check.py",
                 ".github/workflows/target-boards.yml") + BUILD_TOOLS
 
 
@@ -163,6 +166,16 @@ def group(envs):
     return out
 
 
+WORKFLOW = "target-boards.yml"
+
+
+def tested(runs, sha):
+    """Whether a finished scheduled run of the target boards tested sha. A red run counts: it has already raised its alarm,
+    and the same builds of the same commit only repeat it. A cancelled run does not."""
+    return any(r.get("workflow_id") == WORKFLOW and r.get("trigger_event") == "schedule" and r.get("commit_sha") == sha
+               and r.get("status") in ("success", "failure") for r in runs)
+
+
 def main():
     changed = [l.strip() for l in open("changed.txt") if l.strip()]
     pr_set = json.loads(os.environ["STACK_ENVS"]) + PR_EXTRA
@@ -177,13 +190,23 @@ def main():
             extra |= extra_scripts_of(open(ini).read())
     budget_envs = None
     if BUDGET in changed and os.path.exists("budget-base.txt") and os.path.exists(BUDGET):
-        budget_envs = budget_changed_envs(open("budget-base.txt").read(), open(BUDGET).read())
+        # a scoped push to main has a second base (ci/main_inherit.py): the rows that differ from either one
+        budget_envs = set()
+        for base in ("budget-base.txt", "budget-base-2.txt"):
+            if os.path.exists(base):
+                budget_envs |= budget_changed_envs(open(base).read(), open(BUDGET).read())
         print("size-budget rows changed: %s" % (", ".join(sorted(budget_envs)) or "none"))
     out, full = plan(changed, os.environ["FULL"] == "true", ALL, pr_set, variant_envs, extra, budget_envs)
     print("%s: %d of %d envs" % ("full" if full else "pull request", len(out), len(ALL)))
+    groups = group(out)
+    if os.environ.get("NIGHTLY") == "true":
+        groups = [dict(g, nightly=True) for g in groups]   # the build job's runs-on reads it
     with open(os.environ["GITHUB_OUTPUT"], "a") as f:
-        f.write("envs=%s\ngroups=%s\nfull=%s\n" % (json.dumps(out), json.dumps(group(out)), "true" if full else "false"))
+        f.write("envs=%s\ngroups=%s\nfull=%s\n" % (json.dumps(out), json.dumps(groups), "true" if full else "false"))
 
 
 if __name__ == "__main__":
-    main()
+    if sys.argv[1:2] == ["tested"]:   # board_plan.py tested <commit sha>, the forge's run list on stdin
+        print("true" if tested(json.load(sys.stdin).get("workflow_runs", []), sys.argv[2]) else "false")
+    else:
+        main()

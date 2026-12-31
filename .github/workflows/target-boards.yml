@@ -7,6 +7,12 @@ on:
   # Called by the CI workflow (ci.yml). The plan job decides itself whether this run has work (ci/called_plan.py): the
   # caller's needs outputs never reach a called workflow on the forge (Issue #86).
   workflow_call:
+  schedule:
+    # Nightly, every env on main with its size budget: a push to main may build only a part of them (ci/main_inherit.py), so
+    # this run is the backstop. Inside the nightly window (22:30-02:00 UTC), in a slot no other nightly of the forge starts
+    # in, before All boards (23:30). Its builds run on the nightly runners. Advisory: a failed run opens or comments on one
+    # tracking Issue; nothing waits for it.
+    - cron: '35 22 * * *'
   workflow_dispatch:
 
 permissions:
@@ -24,10 +30,11 @@ jobs:
     # no firmware input (src/, include/, lib/, examples/, variants/, boards/, arch/, bin/, platformio.ini, a script named on an
     # extra_scripts line, the build-input files under ci/, this workflow) builds nothing. One that changes only files inside
     # variants/<dir>/ builds that directory's envs. One that changes any other firmware input builds the PR set below, plus
-    # the envs of every variants directory it changes. Every env builds on main, on a tag, by hand, on a ready pull request
-    # labelled full-ci, and on any pull request that changes what every build shares (platformio.ini, boards/, the build-input
+    # the envs of every variants directory it changes. Every env builds on a tag, by hand, on a ready pull request
+    # labelled full-ci, on a push to main that needs the full set (ci/main_inherit.py), and on any pull request that changes what every build shares (platformio.ini, boards/, the build-input
     # files under ci/, ci/board_plan.py, this workflow). A change to ci/size-budget.txt builds the PR set plus the envs whose
-    # row changed (against the base's copy; every env if that cannot be read). The rest are built when the change reaches main.
+    # row changed (against the base's copy; every env if that cannot be read). A push to main where only main moved under
+    # its pull request is planned like a pull request; the nightly All boards run covers the rest.
     # a short job: the short lane (one slot, 15 min at most) keeps it from queueing behind multi-hour builds (Issue #48)
     runs-on: short
     timeout-minutes: 15
@@ -35,6 +42,7 @@ jobs:
       envs: ${{ steps.plan.outputs.envs }}
       groups: ${{ steps.plan.outputs.groups }}
       full: ${{ steps.plan.outputs.full }}
+      nightly: ${{ steps.plan.outputs.nightly }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -55,9 +63,27 @@ jobs:
               "${HEAD_SHA:-${{ github.sha }}}" "$BASE_SHA" > called.txt
             if grep -qx skip=true called.txt; then SKIP=true; fi ;;
           esac
-          if [ "$SKIP" = true ]; then echo 'envs=[]' >> "$GITHUB_OUTPUT"; echo 'groups=[]' >> "$GITHUB_OUTPUT"; echo 'full=false' >> "$GITHUB_OUTPUT"; echo 'no work for this run (ci/called_plan.py)'; exit 0; fi
+          # The nightly: every env on the nightly runners, unless a finished scheduled run already tested this commit. An
+          # unreadable run list builds.
+          NIGHTLY=false
+          if [ "$EVENT" = schedule ]; then
+            if [ "$(curl -fsS --max-time 30 -H "Authorization: token $FORGE_TOKEN" "$GITHUB_SERVER_URL/api/v1/repos/${{ github.repository }}/actions/runs?workflow_id=target-boards.yml&limit=50" | python3 ci/board_plan.py tested "${{ github.sha }}")" = true ]; then
+              SKIP=true; echo "main has not moved: a finished scheduled run already tested ${{ github.sha }}"
+            else
+              NIGHTLY=true
+            fi
+          fi
+          export NIGHTLY
+          echo "nightly=$NIGHTLY" >> "$GITHUB_OUTPUT"
+          if [ "$SKIP" = true ]; then echo 'envs=[]' >> "$GITHUB_OUTPUT"; echo 'groups=[]' >> "$GITHUB_OUTPUT"; echo 'full=false' >> "$GITHUB_OUTPUT"; echo 'no work for this run'; exit 0; fi
           # from where the PR left its base: no base found: every env
           : > changed.txt
+          # A push to main where only main moved under its pull request is planned like a pull request, from the files
+          # ci/main_inherit.py lists (it writes changed.txt and the budget bases)
+          if [ "$EVENT" = push ]; then
+            python3 ci/main_inherit.py scope push "$GITHUB_SERVER_URL" "${{ github.repository }}" "${{ github.sha }}" > scope.txt
+            if grep -qx scope=scoped scope.txt; then FULL=false; fi
+          fi
           if [ "$EVENT" = pull_request ]; then
             if BASE=$(git merge-base "$BASE_SHA" HEAD); then git diff --name-only --no-renames "$BASE" HEAD > changed.txt
               # the base's size budgets, so a budget change builds only the envs whose row changed (ci/board_plan.py)
@@ -84,7 +110,9 @@ jobs:
     # targets; the tool lists the rest, so the number is a lower bound on what it cannot see. The worker root follows the
     # receive job and, through NrfWorker::run's inline call, any job nested in it, so the gate checks their combined depth.
     # Every build runs in the CI image.
-    runs-on: ${{ matrix.group.name == 'none' && 'short' || 'mecon-fw-ci' }}   # no work: skipped on the short lane, not queued behind builds
+    # No work: skipped on the short lane, not queued behind builds. The nightly's builds go to the nightly runners, as each
+    # group says: the forge evaluates runs-on itself, where a scheduled run's event reads as push (Issue #102).
+    runs-on: ${{ matrix.group.name == 'none' && 'short' || (matrix.group.nightly && fromJSON('["mecon-fw-ci", "nightly"]') || 'mecon-fw-ci') }}
     strategy:
       fail-fast: false
       matrix:
@@ -282,3 +310,29 @@ jobs:
         run: |
           set -o pipefail   # an over-budget exit must fail the step, not be hidden by tee
           python3 src/ci/size_check.py src/ci/size-budget.txt now '${{ needs.plan.outputs.full }}' | tee -a "$GITHUB_STEP_SUMMARY"
+
+  alarm:
+    # A nightly that did not pass: one tracking Issue on the forge, opened or commented on (ci/forge_alarm.py, through the
+    # job's token). An ordinary job, skipped in a run called by CI. A failed plan sets no output, so it is let in by its
+    # result, and the step leaves every run but a scheduled one alone.
+    needs: [plan, build, memory]
+    if: >-
+      always() && (needs.plan.result == 'failure' ||
+      (needs.plan.outputs.nightly == 'true' && (contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled'))))
+    runs-on: short
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.review && github.event.pull_request.head.sha || '' }}
+      - name: Open or comment on the tracking Issue
+        env:
+          FORGE_TOKEN: ${{ github.token }}
+        run: |
+          ctx=$(python3 ci/called_plan.py context)
+          eval "$ctx"
+          if [ "$EVENT" != schedule ]; then echo "not the nightly ($EVENT): no Issue"; exit 0; fi
+          python3 ci/forge_alarm.py alarm --title "Nightly target boards failed" --message "The nightly target board builds on ${GITHUB_REF_NAME} did not pass (plan ${{ needs.plan.result }}, build ${{ needs.build.result }}, size budget ${{ needs.memory.result }})."
