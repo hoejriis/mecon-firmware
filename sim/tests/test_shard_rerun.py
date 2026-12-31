@@ -11,6 +11,8 @@ ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..")
 sys.path.insert(0, os.path.join(ROOT, "ci"))
 import main_inherit  # noqa: E402
 import shard_rerun as sr  # noqa: E402
+import sim_pack  # noqa: E402
+from sim_pack import shard  # noqa: E402
 
 RUN = 1070
 ENV = {"GITHUB_SERVER_URL": "https://forge.example", "GITHUB_REPOSITORY": "o/r", "GITHUB_RUN_NUMBER": str(RUN), "FORGE_TOKEN": "t"}
@@ -154,30 +156,37 @@ def _wf(name):
         return yaml.safe_load(f)
 
 
-def test_the_plan_gives_each_shard_a_name_the_gate_finds():
+def test_the_plan_gives_each_shard_a_name_the_gate_finds(tmp_path):
     job = _wf("sim-tests.yml")["jobs"]
     assert job["sim"]["name"] == "sim (${{ matrix.shard.id }} of ${{ matrix.shard.of }})"
     script = next(s for s in job["plan"]["steps"] if s.get("id") == "plan")["run"]
-    tail = script[script.index('case "$p" in'):]
-    for p, count in (("full", 6), ("none", 1), ("files sim/tests/test_x.py", 1)):
-        out = subprocess.run(["bash", "-e", "-c", 'GITHUB_OUTPUT=/dev/stdout; NIGHTLY=false; p="%s"\n%s' % (p, tail)], check=True, capture_output=True, text=True).stdout
-        got = json.loads(dict(l.split("=", 1) for l in out.splitlines())["shards"])
+    tail = script[script.index('echo "plan: $p"'):].replace("ci/sim_pack.py", os.path.join(ROOT, "ci", "sim_pack.py"))
+    full = sim_pack.shard_count(shard.load_times())
+    assert full > 1
+    for p, count in (("full", full), ("none", 1), ("files sim/tests/test_x.py", 1), ("args", 1)):
+        out = tmp_path / "out"
+        out.write_text("")
+        subprocess.run(["bash", "-e", "-c", 'NIGHTLY=false; p="%s"\n%s' % (p, tail)], check=True, cwd=tmp_path,
+                       env=dict(os.environ, GITHUB_OUTPUT=str(out)))
+        got = json.loads(dict(l.split("=", 1) for l in out.read_text().splitlines())["shards"])
         assert got == [{"id": i, "of": count, "nightly": False} for i in range(count)]
         for s in got:
             assert sr.SHARD.fullmatch("sim (%(id)d of %(of)d)" % s) and sr.SHARD.fullmatch(_name(s["id"], s["of"]))
 
 
-@pytest.mark.parametrize("records,passed", [(6, True), (5, False), (0, False)])
+@pytest.mark.parametrize("records,passed", [(5, True), (4, False), (6, False), (0, False)])
 def test_the_matrix_job_runs_after_a_failed_shard_and_fails_without_its_record(tmp_path, records, passed):
     """A failed job can be rerun on the forge, a skipped or a passed one cannot."""
     job = _wf("sim-tests.yml")["jobs"][sr.MATRIX]
     assert "name" not in job and "!cancelled()" in job["if"]
     (tmp_path / "ci").mkdir()
-    (tmp_path / "ci" / "matrix_check.py").write_text("import sys; assert len(sys.argv) == 8\n")
+    (tmp_path / "ci" / "matrix_check.py").write_text("import sys; assert len(sys.argv) == 7\n")
     for i in range(records):
         (tmp_path / "records" / str(i)).mkdir(parents=True)
         (tmp_path / "records" / str(i) / "r.json").write_text("{}")
-    done = subprocess.run(["bash", "-e", "-c", job["steps"][-1]["run"]], cwd=tmp_path, capture_output=True, text=True)
+    done = subprocess.run(["bash", "-e", "-c", job["steps"][-1]["run"]], cwd=tmp_path, capture_output=True, text=True,
+                          env=dict(os.environ, COUNT="5"))   # as the plan says (ci/sim_pack.py)
+    assert job["steps"][-1]["env"] == {"COUNT": "${{ needs.plan.outputs.count }}"}
     assert (done.returncode == 0) == passed, done.stdout + done.stderr
 
 

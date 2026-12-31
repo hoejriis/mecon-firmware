@@ -42,7 +42,7 @@ A push to `main` runs the gate subset (the unit tests, no simulator shard, board
 Do not push again to retry a shard. When its failure is not caused by the change:
 
 1. Save the failed shard's log: the rerun replaces it.
-2. On the run's page, rerun that one job, `sim (4 of 6)` for example. It takes about half an hour, not a full run. The simulator programs it needs are kept for three days.
+2. On the run's page, rerun that one job, `sim (4 of 5)` for example. It takes about 40 minutes, not a full run. The simulator programs it needs are kept for three days (a run of one job builds its own).
 3. When it has passed, rerun the `matrix` job, which failed for want of that shard's record. It checks the conformance matrix against what every shard did, and takes seconds.
 4. Then rerun the `gate` job. The forge starts neither again by itself. The gate passes when the newest attempt of every shard passed, and `matrix` after them.
 
@@ -53,7 +53,7 @@ The `sim` line of the run keeps its first result; the gate's log says which atte
 | Workflow | Trigger | What it does |
 |---|---|---|
 | `all-boards.yml` | Nightly, by hand | Compiles every PlatformIO environment in the repository, in shards, against `ci/known-upstream-failures.txt`. `ci/nightly_plan.py` packs the shards by family (platform and IDF library set) and estimated minutes, so a toolchain or library rebuild is paid in as few shards as fit and each shard stays under about 35 minutes. `ci/drift_envs.py` picks the environments for a rebuild of an unchanged commit, and `ci/core_dir.py` gives each shard its PlatformIO core directory. Compiling is not a hardware-support claim. |
-| `sim-tests.yml` | Nightly (00:10 UTC), by hand, and called by `ci.yml` | Nightly, runs the whole simulator suite on `main` in six shards, two at a time, on the nightly runners. It skips a commit that a finished scheduled run already tested. `ci/night_sim.py` posts the commit status `nightly / sim` and, when a test, a shard or the conformance matrix fails, opens or comments on one Issue naming each shard and its failed tests. The result is advisory. A run by hand with `report` posts `nightly / sim (by hand)` and prints the Issue text instead. |
+| `sim-tests.yml` | Nightly (00:10 UTC), by hand, and called by `ci.yml` | Nightly, runs the whole simulator suite on `main` in shards (`ci/sim_pack.py` decides how many), two at a time, on the nightly runners. It skips a commit that a finished scheduled run already tested. `ci/night_sim.py` posts the commit status `nightly / sim` and, when a test, a shard or the conformance matrix fails, opens or comments on one Issue naming each shard and its failed tests. The result is advisory. A run by hand with `report` posts `nightly / sim (by hand)` and prints the Issue text instead. |
 | `pr-build-check.yml` | Push to `main` | The upstream pull-request build check; builds nothing when the push runs the gate subset. |
 | `forge-watch.yml` | Every two hours | Runs `ci/forge_alarm.py watch`: raises one tracking Issue for a release left as a draft too long (`tools/draft_releases.py` decides which) or a nightly that did not start. |
 | `signed-release.yml` | A `vX.Y.Z` tag | Builds a release; see below. |

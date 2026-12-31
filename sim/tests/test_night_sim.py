@@ -12,6 +12,7 @@ ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..")
 sys.path.insert(0, os.path.join(ROOT, "ci"))
 import forge_alarm  # noqa: E402
 import night_sim as ns  # noqa: E402
+import sim_pack  # noqa: E402
 
 NOW = datetime(2026, 12, 30, 3, 0, tzinfo=timezone.utc)
 SHA = "a" * 40
@@ -152,7 +153,7 @@ def _wf():
         return yaml.safe_load(f)
 
 
-def _plan(tmp_path, event, runs, report=""):
+def _plan(tmp_path, event, runs, report="", pytest_args=""):
     """The plan step's outputs, with curl answering the run list (None: it fails)."""
     step = next(s for s in _wf()["jobs"]["plan"]["steps"] if s.get("id") == "plan")
     script = step["run"].replace("${{ github.repository }}", "o/r")
@@ -167,10 +168,14 @@ def _plan(tmp_path, event, runs, report=""):
     out.write_text("")
     env = dict(os.environ, PATH="%s:%s" % (curl.parent, os.environ["PATH"]), GITHUB_OUTPUT=str(out), SKIP="false",
                GITHUB_EVENT_NAME=event, GITHUB_REF="refs/heads/main", GITHUB_EVENT_PATH="/nonexistent", REPORT=report,
+               PYTEST_ARGS=pytest_args,
                FORGE_TOKEN="t", GITHUB_SERVER_URL="https://forge.example")
     subprocess.run(["bash", "-e", "-c", script], env=env, cwd=ROOT, check=True, capture_output=True)
     got = dict(l.split("=", 1) for l in out.read_text().splitlines())
     return got["mode"], got["report"], json.loads(got["shards"])
+
+
+FULL = sim_pack.shard_count(sim_pack.shard.load_times())   # a full run's shards (ci/sim_pack.py)
 
 
 def _ids(n, nightly):
@@ -178,11 +183,11 @@ def _ids(n, nightly):
 
 
 def test_the_night_runs_every_shard_on_the_nightly_lane(tmp_path):
-    assert _plan(tmp_path, "schedule", [_run(sha="b" * 40)]) == ("full", "true", _ids(6, True))
+    assert _plan(tmp_path, "schedule", [_run(sha="b" * 40)]) == ("full", "true", _ids(FULL, True))
 
 
 def test_the_night_runs_when_the_run_list_cannot_be_read(tmp_path):
-    assert _plan(tmp_path, "schedule", None) == ("full", "true", _ids(6, True))
+    assert _plan(tmp_path, "schedule", None) == ("full", "true", _ids(FULL, True))
 
 
 def test_the_night_skips_a_tested_commit_and_reports_nothing(tmp_path):
@@ -190,8 +195,8 @@ def test_the_night_skips_a_tested_commit_and_reports_nothing(tmp_path):
 
 
 def test_a_run_by_hand_runs_every_shard_off_the_nightly_lane_and_reports_only_when_asked(tmp_path):
-    assert _plan(tmp_path, "workflow_dispatch", [_run()]) == ("full", "false", _ids(6, False))
-    assert _plan(tmp_path, "workflow_dispatch", [_run()], report="true") == ("full", "true", _ids(6, False))
+    assert _plan(tmp_path, "workflow_dispatch", [_run()]) == ("full", "false", _ids(FULL, False))
+    assert _plan(tmp_path, "workflow_dispatch", [_run()], report="true") == ("full", "true", _ids(FULL, False))
 
 
 def test_the_shards_take_their_lane_from_the_matrix():
@@ -205,3 +210,24 @@ def test_the_report_waits_for_the_matrix_and_passes_its_result_on():
     report = _wf()["jobs"]["report"]
     assert report["needs"] == ["plan", "build", "sim", "matrix"]
     assert "--matrix ${{ needs.matrix.result }}" in report["steps"][-1]["run"]
+
+
+def test_a_run_by_hand_with_arguments_is_one_job(tmp_path):
+    got = _plan(tmp_path, "workflow_dispatch", [_run()], report="true", pytest_args="sim/tests/test_x.py -k a")
+    assert got == ("args", "true", _ids(1, False))
+
+
+@pytest.mark.parametrize("mode,count,build,matrix,want", [
+    ("full", "5", "success", "success", "--results night --shards 5 --plan success --sim success --build success --matrix success"),
+    ("args", "1", "skipped", "skipped", "--results night --shards 1 --plan success --sim success"),   # one job: no build, no matrix
+    ("", "", "skipped", "skipped", "--results night --shards 1 --plan success --sim success --build skipped --matrix skipped")])
+def test_the_report_step_names_the_jobs_the_run_has(tmp_path, mode, count, build, matrix, want):
+    script = _wf()["jobs"]["report"]["steps"][-1]["run"]
+    for job, result in (("plan", "success"), ("build", build), ("sim", "success"), ("matrix", matrix)):
+        script = script.replace("${{ needs.%s.result }}" % job, result)
+    assert "${{" not in script
+    (tmp_path / "ci").mkdir()
+    (tmp_path / "ci" / "night_sim.py").write_text("import sys; print(' '.join(sys.argv[1:]))\n")
+    out = subprocess.run(["bash", "-e", "-c", script], cwd=tmp_path, env=dict(os.environ, MODE=mode, COUNT=count), check=True,
+                         capture_output=True, text=True).stdout
+    assert out.strip() == "report " + want

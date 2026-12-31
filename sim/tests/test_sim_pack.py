@@ -1,0 +1,117 @@
+"""ci/sim_pack.py: a simulator run takes as few jobs as keep each between 2 and 45 minutes, from the measured times (Issue
+#249). Uses only time tables and the workflow's text: no simulated board is started."""
+import json
+import os
+import subprocess
+import sys
+
+import pytest
+
+yaml = pytest.importorskip("yaml")
+ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..")
+sys.path.insert(0, os.path.join(ROOT, "ci"))
+import sim_pack  # noqa: E402
+from sim_pack import FLOOR_S, LIMIT_S, OWN_BUILD_S, TARGET_S, shard  # noqa: E402
+
+SLOW_HOST = 1.2   # the most a shard ran over its measured time on a busy host (runs 1077-1283)
+
+
+def _loads(times):
+    return shard.assign(list(times), sim_pack.shard_count(times), times)[1]
+
+
+def _table(*seconds):
+    return {"test_x.py::t%d" % i: s for i, s in enumerate(seconds)}
+
+
+def test_the_full_suite_stays_within_the_limits_on_a_busy_host():
+    times = shard.load_times()
+    loads = _loads(times)
+    assert len(loads) > 1
+    assert FLOOR_S < min(loads) and max(loads) * SLOW_HOST < LIMIT_S, loads
+    # and one shard fewer would not
+    assert max(shard.assign(list(times), len(loads) - 1, times)[1]) > TARGET_S
+
+
+@pytest.mark.parametrize("minutes,count", [(1, 1), (36, 1), (37, 2), (72, 2), (73, 3), (180, 5), (181, 6)])
+def test_a_suite_that_grows_gets_another_shard(minutes, count):
+    assert sim_pack.shard_count(_table(*[10.0] * (6 * minutes))) == count
+
+
+def test_a_test_longer_than_the_target_does_not_split_the_rest_ever_finer():
+    # nothing makes the longest job shorter than its one test: the others share as few jobs as fit beside it
+    loads = _loads(_table(50 * 60.0, *[60.0] * 40))
+    assert sorted(loads) == [40 * 60.0, 50 * 60.0]
+
+
+def test_what_is_left_beside_a_long_test_joins_it_when_it_is_too_little_for_a_job():
+    assert _loads(_table(50 * 60.0, 30.0, 30.0)) == [51 * 60.0]
+    assert sorted(_loads(_table(50 * 60.0, *[30.0] * 6))) == [3 * 60.0, 50 * 60.0]
+
+
+def test_no_measured_test_is_one_shard():
+    assert sim_pack.shard_count({}) == 1
+
+
+def test_a_small_selection_is_one_job_that_builds_for_itself():
+    got = sim_pack.pack("files sim/tests/test_a.py sim/tests/test_b.py", shard.load_times())
+    assert (got["mode"], got["files"], got["build"], got["count"]) == ("files", "sim/tests/test_a.py sim/tests/test_b.py", "none", 1)
+    assert json.loads(got["shards"]) == [{"id": 0, "of": 1, "nightly": False}]
+    # with the longest list a pull request can plan (ci/sim_plan.py, capped) and the slowest build seen
+    assert 13.4 * 60 + OWN_BUILD_S * SLOW_HOST < LIMIT_S
+
+
+def test_a_full_run_shares_one_build_and_carries_its_lane():
+    got = sim_pack.pack("full", _table(*[60.0] * 100), nightly=True)
+    assert (got["mode"], got["build"], got["count"]) == ("full", "shared", 3)
+    assert json.loads(got["shards"]) == [{"id": i, "of": 3, "nightly": True} for i in range(3)]
+
+
+def test_no_work_still_names_one_shard():
+    got = sim_pack.pack("none", shard.load_times())
+    assert (got["mode"], got["build"], got["count"]) == ("none", "none", 1)
+    assert json.loads(got["shards"]) == [{"id": 0, "of": 1, "nightly": False}]
+
+
+@pytest.mark.parametrize("plan", ["", "files", "files ", "full sim/tests/test_a.py", "half"])
+def test_an_unknown_plan_is_refused(plan):
+    with pytest.raises(ValueError):
+        sim_pack.pack(plan, {})
+    done = subprocess.run([sys.executable, os.path.join(ROOT, "ci", "sim_pack.py"), plan], capture_output=True, text=True)
+    assert done.returncode != 0 and done.stdout == ""   # and the plan job with it
+
+
+# -- sim-tests.yml --
+
+def _jobs():
+    with open(os.path.join(ROOT, ".github", "workflows", "sim-tests.yml")) as f:
+        return yaml.safe_load(f)["jobs"]
+
+
+def test_every_output_of_the_packing_leaves_the_plan_job():
+    outputs = _jobs()["plan"]["outputs"]
+    for name in sim_pack.pack("full", _table(1.0)):
+        assert outputs[name] == "${{ steps.plan.outputs.%s }}" % name
+
+
+def test_the_programs_are_built_once_either_in_the_build_job_or_in_the_one_shard():
+    jobs = _jobs()
+    assert jobs["build"]["if"] == "needs.plan.outputs.build != 'none'"
+    # a skipped build job must not skip the shard that builds for itself, and a failed one must stop the shards
+    cond = jobs["sim"]["if"]
+    assert "!cancelled()" in cond and "needs.plan.result == 'success'" in cond
+    assert "(needs.build.result == 'success' || needs.plan.outputs.build == 'none')" in cond
+    steps = [s for s in jobs["sim"]["steps"] if "sim-programs" in str(s) or "build_all" in str(s)]
+    assert [s["if"] for s in steps] == ["needs.plan.outputs.build == 'none'"] + ["needs.plan.outputs.build != 'none'"] * 2
+    assert steps[0]["run"] == "sim/build_all.sh" and "sim/build_all.sh" in jobs["build"]["steps"][1]["run"]
+
+
+def test_the_build_script_builds_every_sim_environment_and_fails_with_the_build(tmp_path):
+    pio = tmp_path / "pio"
+    pio.write_text('#!/bin/sh\nif [ "$1" = project ]; then echo \'[["env:sim_a", []], ["env:board", []], ["env:sim_b", []]]\'; exit; fi\n'
+                   'echo "pio $*"; exit $PIO_EXIT\n')
+    pio.chmod(0o755)
+    for code in (0, 3):
+        done = subprocess.run([os.path.join(ROOT, "sim", "build_all.sh")], capture_output=True, text=True,
+                              env=dict(os.environ, PATH="%s:%s" % (tmp_path, os.environ["PATH"]), PIO_JOBS="2", PIO_EXIT=str(code)))
+        assert done.returncode == code and "pio run -j 2 -e sim_a -e sim_b\n" in done.stdout

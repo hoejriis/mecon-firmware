@@ -4,7 +4,7 @@
   night_sim.py tested <commit sha>    (the forge's run list of sim-tests.yml on stdin)
       prints true when a finished scheduled run already tested that commit, else false. A red run counts: it has already
       raised its alarm, and the same tests on the same commit only repeat it. A cancelled run does not count.
-  night_sim.py report --results DIR --shards N --plan RESULT --build RESULT --sim RESULT [--matrix RESULT]
+  night_sim.py report --results DIR --shards N --plan RESULT --sim RESULT [--build RESULT] [--matrix RESULT]
       reads each shard's JUnit file (DIR/**/night-<shard>.xml), posts one commit status and, when the run did not pass,
       opens or comments on one tracking Issue that names each shard and its failed tests.
 
@@ -115,9 +115,10 @@ def main(argv=None):
     r = sub.add_parser("report")
     r.add_argument("--results", required=True)
     r.add_argument("--shards", type=int, required=True)
-    for job in ("plan", "build", "sim"):
+    for job in ("plan", "sim"):
         r.add_argument("--" + job, required=True)
-    r.add_argument("--matrix")   # the conformance matrix; not given when the run makes none
+    for job in ("build", "matrix"):   # not given when the run has none (one job builds for itself, and makes no matrix)
+        r.add_argument("--" + job)
     args = ap.parse_args(argv)
     if args.cmd == "tested":
         print("true" if tested(json.load(sys.stdin).get("workflow_runs", []), args.sha) else "false")
@@ -128,9 +129,7 @@ def main(argv=None):
         return 0
     server, repo, token, link = forge_alarm._env()
     results = read_results(args.results, args.shards)
-    jobs = {"plan": args.plan, "build": args.build, "sim": args.sim}
-    if args.matrix:
-        jobs["matrix"] = args.matrix
+    jobs = {job: getattr(args, job) for job in ("plan", "build", "sim", "matrix") if getattr(args, job)}
     state, description, message = verdict(results, jobs)
     try:
         print("\n".join(report(forge_alarm.Forge(server, repo, token), event, os.environ["GITHUB_SHA"], link, state,

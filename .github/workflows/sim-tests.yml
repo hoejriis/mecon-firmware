@@ -44,6 +44,8 @@ jobs:
     outputs:
       mode: ${{ steps.plan.outputs.mode }}
       files: ${{ steps.plan.outputs.files }}
+      build: ${{ steps.plan.outputs.build }}
+      count: ${{ steps.plan.outputs.count }}
       shards: ${{ steps.plan.outputs.shards }}
       report: ${{ steps.plan.outputs.report }}
     steps:
@@ -56,12 +58,13 @@ jobs:
           SKIP: 'false'
           FORGE_TOKEN: ${{ github.token }}
           REPORT: ${{ inputs.report }}
+          PYTEST_ARGS: ${{ inputs.pytest_args }}
         run: |
           # The event as this called workflow can know it (ci/called_plan.py context; Issue #86): here github.event_name is not the caller's.
           ctx=$(python3 ci/called_plan.py context)   # a failure stops the step (bash -e), not a silent empty eval
           eval "$ctx"
           PR=false; if [ "$EVENT" = pull_request ] && [ "$FULL_CI" != true ]; then PR=true; fi
-          p=full
+          p=full; if [ -n "${PYTEST_ARGS:-}" ]; then p=args; fi
           # Called by CI (a pull_request or push event): decide here whether there is work, since the caller's needs
           # outputs never reach a called workflow on the forge (Issue #86): no code change, an inherited push, or a
           # failed unit run plans none.
@@ -92,24 +95,17 @@ jobs:
             if BASE=$(git merge-base "$BASE_SHA" HEAD); then git diff --name-only --no-renames "$BASE" HEAD > changed.txt; p=$(python3 ci/sim_plan.py changed.txt); fi
           fi
           echo "plan: $p"
-          case "$p" in
-            full)  echo "mode=full" >> "$GITHUB_OUTPUT"; ids='0 1 2 3 4 5' ;;
-            # never an empty matrix: the sim job's `if` skips it, and an empty vector can fail instead of skipping
-            none)  echo "mode=none" >> "$GITHUB_OUTPUT"; ids=0 ;;
-            files\ *) echo "mode=files" >> "$GITHUB_OUTPUT"; echo "files=${p#files }" >> "$GITHUB_OUTPUT"; ids=0 ;;
-            *) echo "unexpected plan: $p"; exit 1 ;;
-          esac
-          # Each shard carries the number of shards into its job's name: the gate reads it there (ci/shard_rerun.py, Issue #177).
-          # And its lane: the forge evaluates runs-on itself, where a scheduled run's event reads as push (Issue #102).
-          n=$(echo $ids | wc -w)
-          shards=""; for i in $ids; do shards="$shards${shards:+, }{\"id\": $i, \"of\": $n, \"nightly\": $NIGHTLY}"; done
-          echo "shards=[$shards]" >> "$GITHUB_OUTPUT"
+          # The jobs it takes, from the tests' measured times (ci/sim_pack.py, Issue #249)
+          jobs=$(python3 ci/sim_pack.py "$p" --nightly "$NIGHTLY")   # a failure stops the step
+          echo "$jobs" | tee -a "$GITHUB_OUTPUT"
 
   build:
-    # The sim_* environments, built once for every shard: the shards take the programs from here.
+    # The sim_* environments, built once for every shard: the shards take the programs from here. A run of one job builds
+    # them in that job instead (ci/sim_pack.py).
     needs: plan
-    if: needs.plan.outputs.mode != 'none'
-    runs-on: ${{ needs.plan.outputs.mode == 'none' && 'short' || 'mecon-fw-ci' }}   # no work: skipped on the short lane, not queued behind builds
+    if: needs.plan.outputs.build != 'none'
+    # no work: skipped on the short lane, not queued behind builds
+    runs-on: ${{ needs.plan.outputs.build == 'none' && 'short' || 'mecon-fw-ci' }}
     timeout-minutes: 90   # one build of every sim env; slow on a loaded 2-CPU runner
     steps:
       - uses: actions/checkout@v4
@@ -117,9 +113,7 @@ jobs:
           ref: ${{ github.event.review && github.event.pull_request.head.sha || '' }}
       - name: Build every sim_* environment
         run: |
-          envs=$(pio project config --json-output | python3 -c "import json,sys; print(' '.join('-e '+s[0][4:] for s in json.load(sys.stdin) if s[0].startswith('env:sim_')))")
-          echo "$envs"
-          pio run ${PIO_JOBS:+-j $PIO_JOBS} $envs
+          sim/build_all.sh
           # an artifact drops the executable bit: the programs travel in a tar
           tar -cf sim-programs.tar .pio/build/sim_*/program
           tar -tf sim-programs.tar | wc -l
@@ -135,21 +129,21 @@ jobs:
     # A failed shard is rerun alone (docs/CI_AND_RELEASE.md, "A failed simulator shard"); the gate finds the shards by this name.
     name: sim (${{ matrix.shard.id }} of ${{ matrix.shard.of }})
     needs: [plan, build]
-    if: needs.plan.outputs.mode != 'none'
+    # A skipped build is no failure here: a run of one job builds for itself.
+    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.mode != 'none' && (needs.build.result == 'success' || needs.plan.outputs.build == 'none') }}
     # No work: skipped on the short lane, not queued behind builds. The nightly's shards go to the nightly runners.
     runs-on: ${{ needs.plan.outputs.mode == 'none' && 'short' || (matrix.shard.nightly && fromJSON('["mecon-fw-ci", "nightly"]') || 'mecon-fw-ci') }}
-    # The suite takes about 2.5 hours of tests in one job, so it runs in six shards split by test on measured times
-    # (sim/shard.py, sim/shard_times.json): about 25 minutes of tests each. sim/tests/test_shard.py fails if a test could
-    # be dropped. Lock-step nodes wait on a broker barrier, so a deadlock would otherwise hold the runner for hours
+    # The suite takes about 3 hours of tests in one job, so it runs in shards split by test on measured times (sim/shard.py,
+    # sim/shard_times.json): as few as keep each at about 36 minutes of tests (ci/sim_pack.py). sim/tests/test_shard.py fails if
+    # a test could be dropped. Lock-step nodes wait on a broker barrier, so a deadlock would otherwise hold the runner for hours
     # before anyone saw a result. A pull request whose plan is a list of files runs them in one job.
-    # a shard runs about 25 to 30 min of tests (2026-12-08); on a shared runner with 2 CPUs under load a shard ran
-    # past 75 min with no test hung (2026-12-16), so the limit covers a slow host, not only drift
+    # On a shared runner with 2 CPUs under load a shard of 25 min ran past 75 min with no test hung (2026-12-16), so the limit
+    # covers a slow host, not only drift
     timeout-minutes: 120
     strategy:
       fail-fast: false   # a failure in one shard says nothing about the others
-      # Two shards at a time: runners from other runs share the host, and six shards of one run starting together
+      # Two shards at a time: runners from other runs share the host, and all shards of one run starting together
       # put a load average of 22 to 30 on 8 cores, where frames collide in simulated time and real-time waits time out (#28).
-      # Six shards in pairs take three rounds of about 25 minutes of tests each; each shard keeps its own time limit.
       max-parallel: 2
       matrix:
         shard: ${{ fromJSON(needs.plan.outputs.shards) }}
@@ -157,11 +151,16 @@ jobs:
       - uses: actions/checkout@v4
         with:
           ref: ${{ github.event.review && github.event.pull_request.head.sha || '' }}
-      - uses: forgejo/download-artifact@v4
+      - if: needs.plan.outputs.build == 'none'
+        name: Build every sim_* environment
+        run: sim/build_all.sh
+      - if: needs.plan.outputs.build != 'none'
+        uses: forgejo/download-artifact@v4
         with:
           name: sim-programs
-      - run: tar -xf sim-programs.tar && ls .pio/build/*/program | wc -l
-      - name: Run this shard, the planned files, or on a dispatch with arguments those arguments on the first shard only
+      - if: needs.plan.outputs.build != 'none'
+        run: tar -xf sim-programs.tar && ls .pio/build/*/program | wc -l
+      - name: Run this shard, the planned files, or on a dispatch with arguments those arguments
         env:
           PYTEST_ARGS: ${{ github.event.inputs.pytest_args }}
           MODE: ${{ needs.plan.outputs.mode }}
@@ -171,15 +170,15 @@ jobs:
         run: |
           echo "host at start: $(nproc) CPUs, load $(cut -d' ' -f1-3 /proc/loadavg 2>/dev/null || echo unknown)"
           trap 'echo "host at end: $(nproc) CPUs, load $(cut -d" " -f1-3 /proc/loadavg 2>/dev/null || echo unknown)"' EXIT
-          if [ -n "$PYTEST_ARGS" ]; then
-            if [ "${{ matrix.shard.id }}" = 0 ]; then python3 -m pytest $PYTEST_ARGS -v $JUNIT; fi
+          if [ "$MODE" = args ]; then
+            python3 -m pytest $PYTEST_ARGS -v $JUNIT
           elif [ "$MODE" = files ]; then
             python3 -m pytest $FILES -v $JUNIT
           else
-            python3 -m pytest sim/tests --shard ${{ matrix.shard.id }}/6 -v --record record-${{ matrix.shard.id }}.json $JUNIT
+            python3 -m pytest sim/tests --shard ${{ matrix.shard.id }}/${{ matrix.shard.of }} -v --record record-${{ matrix.shard.id }}.json $JUNIT
           fi
       - name: What this shard's tests did, for the matrix job
-        if: needs.plan.outputs.mode == 'full' && github.event.inputs.pytest_args == ''
+        if: needs.plan.outputs.mode == 'full'
         uses: forgejo/upload-artifact@v4
         with:
           name: sim-record-${{ matrix.shard.id }}
@@ -190,7 +189,7 @@ jobs:
         with:
           name: night-${{ matrix.shard.id }}
           path: night-${{ matrix.shard.id }}.xml
-          if-no-files-found: ignore   # a dispatch with arguments runs them on shard 0 only
+          if-no-files-found: ignore   # a shard whose build failed has none
           retention-days: 3
 
   matrix:
@@ -199,7 +198,7 @@ jobs:
     # It also runs after a failed shard, and fails there for want of that shard's record: a failed job can be rerun once the
     # shard has passed, a skipped one cannot, and the gate asks for it (ci/shard_rerun.py).
     needs: [plan, sim]
-    if: ${{ !cancelled() && needs.plan.outputs.mode == 'full' && github.event.inputs.pytest_args == '' }}
+    if: ${{ !cancelled() && needs.plan.outputs.mode == 'full' }}
     runs-on: short
     timeout-minutes: 15
     steps:
@@ -210,9 +209,11 @@ jobs:
         with:
           pattern: sim-record-*
           path: records
-      - run: |
+      - env:
+          COUNT: ${{ needs.plan.outputs.count }}
+        run: |
           n=$(ls records/*/*.json 2>/dev/null | wc -l)
-          if [ "$n" -ne 6 ]; then echo "::error::$n of 6 shards left a record; rerun this job when the failed shard has passed"; exit 1; fi
+          if [ "$n" -ne "$COUNT" ]; then echo "::error::$n of $COUNT shards left a record; rerun this job when the failed shard has passed"; exit 1; fi
           python3 ci/matrix_check.py --results records/*/*.json
 
   report:
@@ -238,9 +239,10 @@ jobs:
       - name: Post the commit status, and the tracking Issue when the run did not pass
         env:
           FORGE_TOKEN: ${{ github.token }}
-          PYTEST_ARGS: ${{ github.event.inputs.pytest_args }}
+          MODE: ${{ needs.plan.outputs.mode }}
+          COUNT: ${{ needs.plan.outputs.count }}
         run: |
-          shards=6; if [ -n "$PYTEST_ARGS" ]; then shards=1; fi   # arguments run on the first shard only
-          matrix="--matrix ${{ needs.matrix.result }}"; if [ -n "$PYTEST_ARGS" ]; then matrix=""; fi   # and make no matrix
-          python3 ci/night_sim.py report --results night --shards "$shards" --plan "${{ needs.plan.result }}" \
-            --build "${{ needs.build.result }}" --sim "${{ needs.sim.result }}" $matrix
+          # A run of one job has no build job, and makes no matrix. A failed plan names no count.
+          jobs="--build ${{ needs.build.result }} --matrix ${{ needs.matrix.result }}"; if [ "$MODE" = args ]; then jobs=""; fi
+          python3 ci/night_sim.py report --results night --shards "${COUNT:-1}" --plan "${{ needs.plan.result }}" \
+            --sim "${{ needs.sim.result }}" $jobs
