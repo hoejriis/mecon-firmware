@@ -172,8 +172,9 @@ def test_a_store_that_cannot_be_written_answers_io_error(nodes):
     assert floor_entries(d) == []
 
 
-def test_the_repeater_recovers_on_a_signed_request(nodes):
-    n = nodes("repeater", "frp", seed=99, rtc=RTC)
+@pytest.mark.parametrize("kind", ["repeater", "room_server"])
+def test_a_server_recovers_on_a_signed_request(nodes, kind):
+    n = nodes(kind, "frp", seed=99, rtc=RTC)
     tear(n)
     s = Srv(n.start())
     assert s.provision()["status"] == "ok"
