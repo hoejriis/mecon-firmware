@@ -34,6 +34,12 @@ TEST(DepReplay, TheReservationNeverReachesTheBlockedValue) {
   EXPECT_TRUE(markAccepted(&w, MARK_BLOCKED - 2));
   EXPECT_EQ(MARK_BLOCKED - 1, w.reserved);
   EXPECT_FALSE(markAccepted(&w, MARK_BLOCKED - 1));
+  // The first id whose full reservation would be the blocked value itself, and the last whose is not.
+  Watermark at = { 0, 0 }, below = { 0, 0 };
+  EXPECT_TRUE(markAccepted(&at, MARK_BLOCKED - MARK_RESERVE));
+  EXPECT_EQ(MARK_BLOCKED - 1, at.reserved);
+  EXPECT_TRUE(markAccepted(&below, MARK_BLOCKED - MARK_RESERVE - 1));
+  EXPECT_EQ(MARK_BLOCKED - 1, below.reserved);
 }
 
 TEST(DepReplay, TheMarkIsADuplicate) {

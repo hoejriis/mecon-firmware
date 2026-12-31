@@ -134,6 +134,12 @@ TEST(MarkerPage, DataAfterAnErasedSlotReadsPresent) {
   ASSERT_TRUE(markerPageWrite(p, false));
   p.b[4000] = 0x00;   // something far down the page, after the log's end
   EXPECT_EQ(MK_PRESENT, markerPageRead(p));
+  RamPage q, clear;   // a whole clear slot does not count there either
+  ASSERT_TRUE(markerPageWrite(q, true));
+  ASSERT_TRUE(markerPageWrite(clear, true));
+  ASSERT_TRUE(markerPageWrite(clear, false));
+  memcpy(&q.b[2 * MARKER_SLOT], &clear.b[MARKER_SLOT], MARKER_SLOT);
+  EXPECT_EQ(MK_PRESENT, markerPageRead(q));
 }
 
 TEST(MarkerPage, FailuresAreReportedAndFailClosed) {
@@ -160,6 +166,47 @@ TEST(MarkerPage, AWriteThatDoesNotStickIsAFailure) {
 
 TEST(MarkerPage, TheCrcIsTheStandardCrc32) {
   EXPECT_EQ(0xCBF43926u, markerCrc32(reinterpret_cast<const uint8_t*>("123456789"), 9));
+}
+
+TEST(MarkerPage, EverySlotOfThePageIsUsedBeforeAnErase) {
+  RamPage p;
+  const size_t slots = p.size() / MARKER_SLOT;
+  for (size_t i = 0; i < slots; i++) ASSERT_TRUE(markerPageWrite(p, i % 2 == 0)) << i;
+  EXPECT_EQ(0, p.erases);
+  EXPECT_EQ((int)slots, p.writes);
+  EXPECT_EQ(MK_ABSENT, markerPageRead(p)) << "the last slot is the state";
+  ASSERT_TRUE(markerPageWrite(p, true));
+  EXPECT_EQ(1, p.erases);
+}
+
+// Garbage reads present, but it is not a marker: a set writes a real one, so the next read does not rest on the garbage.
+TEST(MarkerPage, ASetOverWhatIsNotOursWritesARealMarker) {
+  RamPage p;
+  std::fill(p.b.begin(), p.b.begin() + 64, 0x00);
+  ASSERT_TRUE(markerPageWrite(p, true));
+  EXPECT_EQ(1, p.erases);
+  EXPECT_EQ(1, p.writes);
+  EXPECT_TRUE(markerScan(p).clean);
+  RamPage q;   // the same for a page that cannot be read
+  q.fail_read = true;
+  markerPageWrite(q, true);
+  EXPECT_EQ(1, q.writes);
+}
+
+// A slot right in all but one word, under a CRC that matches it: none may count as a clear, which would reopen a first provisioning.
+TEST(MarkerPage, ASlotWithOneWrongWordIsNotOurs) {
+  const auto read = [](uint32_t magic, uint32_t state, uint32_t inverse, uint32_t crc_flip = 0) {
+    RamPage p;
+    uint32_t w[4] = {magic, state, inverse, 0};
+    w[3] = markerCrc32(reinterpret_cast<const uint8_t*>(w), 12) ^ crc_flip;
+    memcpy(p.b.data(), w, sizeof(w));
+    return markerPageRead(p);
+  };
+  EXPECT_EQ(MK_ABSENT, read(MARKER_MAGIC, MARKER_CLEAR, ~MARKER_CLEAR)) << "the control";
+  EXPECT_EQ(MK_PRESENT, read(MARKER_MAGIC ^ 1u, MARKER_CLEAR, ~MARKER_CLEAR)) << "another magic";
+  EXPECT_EQ(MK_PRESENT, read(MARKER_MAGIC, 7, ~7u)) << "a state this firmware does not know";
+  EXPECT_EQ(MK_PRESENT, read(MARKER_MAGIC, MARKER_CLEAR, MARKER_CLEAR)) << "a wrong inverse";
+  EXPECT_EQ(MK_PRESENT, read(MARKER_MAGIC, MARKER_CLEAR, ~MARKER_CLEAR, 1)) << "a CRC that does not match";
 }
 
 int main(int argc, char** argv) {

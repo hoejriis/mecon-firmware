@@ -1,6 +1,9 @@
 #include <gtest/gtest.h>
+#include <string.h>
+#include <string>
 #include <vector>
 #include "helpers/deployment/DepContinuity.h"
+#include "helpers/deployment/DepHmac.h"
 
 using namespace Dep;
 
@@ -78,6 +81,76 @@ TEST(DepContinuity, AFreshNonceGivesOtherBytesAndTheBoundsHold) {
   uint32_t gen;
   EXPECT_FALSE(contOpen(KEY, a, la - 1, out, sizeof(out), &m, &gen)) << "a cut file";
   EXPECT_FALSE(contOpen(KEY, a, la, out, p.size() - 1, &m, &gen)) << "an out buffer too small";
+}
+
+static std::string hexOf(const uint8_t* b, size_t n) {
+  static const char H[] = "0123456789abcdef";
+  std::string s;
+  for (size_t i = 0; i < n; i++) { s += H[b[i] >> 4]; s += H[b[i] & 15]; }
+  return s;
+}
+
+// The tag a holder of the key would put on body: a file with a good tag and a header the seal never writes.
+static std::vector<uint8_t> tagged(std::vector<uint8_t> body) {
+  static const char LABEL[] = "mecon continuity mac v1";
+  uint8_t k_mac[32], tag[32];
+  hmacSha256(KEY, sizeof(KEY), reinterpret_cast<const uint8_t*>(LABEL), strlen(LABEL), k_mac);
+  hmacSha256(k_mac, 32, body.data(), body.size(), tag);
+  body.insert(body.end(), tag, tag + 32);
+  return body;
+}
+
+// A stored package must open after an update, so the format is fixed: the tag covers every other byte. The value is
+// computed with another HMAC implementation.
+TEST(DepContinuity, TheStoredFormatIsFixed) {
+  const auto p = pkg(300);
+  uint8_t sealed[CONT_SEALED_MAX], out[CONT_MAX];
+  const size_t len = contSeal(KEY, NONCE, 0x87654321u, p.data(), p.size(), sealed, sizeof(sealed));
+  ASSERT_EQ(CONT_HDR + p.size() + CONT_TAG, len);
+  EXPECT_EQ("4d43433121436587" "2c01", hexOf(sealed, 10));   // magic, generation and length, low byte first
+  EXPECT_EQ("d6a9da63e1bf6d3499f2cbcf1f29d3b4800b38490ce88c5ad092833cbf33db71", hexOf(sealed + len - CONT_TAG, CONT_TAG));
+  size_t m = 0;
+  uint32_t gen = 0;
+  ASSERT_TRUE(contOpen(KEY, sealed, len, out, sizeof(out), &m, &gen));
+  EXPECT_EQ(0x87654321u, gen);
+}
+
+TEST(DepContinuity, NothingIsWrittenPastThePackage) {
+  const auto p = pkg(33);
+  uint8_t sealed[CONT_SEALED_MAX], out[CONT_MAX];
+  const size_t len = contSeal(KEY, NONCE, 1, p.data(), p.size(), sealed, sizeof(sealed));
+  memset(out, 0xEE, sizeof(out));
+  size_t m = 0;
+  uint32_t gen = 0;
+  ASSERT_TRUE(contOpen(KEY, sealed, len, out, p.size(), &m, &gen));
+  for (size_t i = p.size(); i < sizeof(out); i++) ASSERT_EQ(0xEE, out[i]) << i;
+}
+
+TEST(DepContinuity, AGoodTagDoesNotCoverForAWrongHeader) {
+  const auto file = [](const char* magic, size_t m) {
+    std::vector<uint8_t> b(magic, magic + 4);
+    b.insert(b.end(), {1, 0, 0, 0, (uint8_t)m, (uint8_t)(m >> 8)});
+    b.insert(b.end(), NONCE, NONCE + CONT_NONCE);
+    b.resize(CONT_HDR + m, 0x5a);
+    return tagged(b);
+  };
+  uint8_t out[CONT_MAX + 8];
+  size_t m = 0;
+  uint32_t gen = 0;
+  const auto good = file("MCC1", CONT_MAX), other = file("MCC2", CONT_MAX), big = file("MCC1", CONT_MAX + 1);
+  EXPECT_TRUE(contOpen(KEY, good.data(), good.size(), out, sizeof(out), &m, &gen)) << "the control";
+  EXPECT_FALSE(contOpen(KEY, other.data(), other.size(), out, sizeof(out), &m, &gen)) << "another format's magic";
+  EXPECT_FALSE(contOpen(KEY, big.data(), big.size(), out, sizeof(out), &m, &gen)) << "one byte past the bound";
+}
+
+TEST(DepContinuity, NoInputAndAPackagePastTheBoundAreRefused) {
+  uint8_t sealed[CONT_SEALED_MAX + 8], out[CONT_MAX];
+  size_t m = 0;
+  uint32_t gen = 0;
+  EXPECT_EQ(0u, contSeal(KEY, NONCE, 1, nullptr, 10, sealed, sizeof(sealed)));
+  EXPECT_FALSE(contOpen(KEY, nullptr, CONT_HDR + 10 + CONT_TAG, out, sizeof(out), &m, &gen));
+  const auto big = pkg(CONT_MAX + 1);
+  EXPECT_EQ(0u, contSeal(KEY, NONCE, 1, big.data(), big.size(), sealed, sizeof(sealed))) << "there is room for it";
 }
 
 int main(int argc, char** argv) {

@@ -1,6 +1,7 @@
 // Signed interface requests: checks 1 to 6b, the job-id and channel-nonce rules (docs/contract/AUTHORITY.md
 // section 7), against the public iface vector and wrappers this test signs with the vectors' seeds.
 #include <gtest/gtest.h>
+#include <stdlib.h>
 #include <string.h>
 #include <string>
 #include <vector>
@@ -9,6 +10,13 @@
 #include "../test_deployment_vectors/vectors.h"
 
 using namespace Dep;
+
+#ifdef __GLIBC__
+// The n-th allocation from now fails (0: none), so a test can take the memory away at one place.
+static int g_fail_malloc = 0;
+extern "C" void* __libc_malloc(size_t);
+extern "C" void* malloc(size_t n) { return g_fail_malloc > 0 && --g_fail_malloc == 0 ? nullptr : __libc_malloc(n); }
+#endif
 
 static std::vector<uint8_t> hex(const char* s) {
   std::vector<uint8_t> out(strlen(s) / 2);
@@ -247,7 +255,97 @@ TEST_F(Fx, SetUnlockIsSensitiveAndNeedsAJobAndThisLinksNonce) {
 TEST_F(Fx, Oversize) {
   std::string big(MAX_WRAPPED + 1, ' ');
   EXPECT_EQ(WR_PAYLOAD_TOO_LARGE, check(big));
+  EXPECT_EQ(WR_MALFORMED, check(std::string(MAX_WRAPPED, ' '))) << "the bound itself is read";
 }
+
+static std::string with(std::string s, const std::string& from, const std::string& to) {
+  const size_t at = s.find(from);
+  EXPECT_NE(std::string::npos, at) << from;
+  return at == std::string::npos ? s : s.replace(at, from.size(), to);
+}
+
+// What each operation needs, by name (contract section 7.1), so none moves to a weaker class unseen.
+TEST_F(Fx, EveryOperationHasItsClass) {
+  const char* const nonce_only = ",\"channel_nonce\":\"n0nce-for-this-link\"";
+  for (const char* op : {"hello", "status.get", "config.schema", "config.get", "deployment.get", "identity.get",
+                         "identity.rotation", "clock.get", "job.get", "job.list", "region.list"}) {
+    EXPECT_EQ(WR_OK, checkOp(op, "{}", "")) << op;
+    EXPECT_EQ(OPC_PLAIN, v.cls) << op;
+  }
+  for (const char* op : {"identity.key.export", "ble.pin.get", "deployment.set_unlock", "deployment.continuity.put",
+                         "identity.rotate", "identity.delegate.put", "debug.list"}) {
+    EXPECT_EQ(WR_MALFORMED, checkOp(op, "{}", nonce_only)) << op << " without a job id";
+    EXPECT_EQ(WR_BAD_CHANNEL_NONCE, checkOp(op, "{}", ",\"job_id\":8")) << op;
+    EXPECT_EQ(OPC_SENSITIVE, v.cls) << op;
+  }
+  for (const char* stream : {"screen", "location", "logs", "inventory", "rf", "debug"}) {
+    const std::string args = std::string("{\"stream\":\"") + stream + "\"}";
+    EXPECT_EQ(WR_BAD_CHANNEL_NONCE, checkOp("sub.start", args.c_str(), "")) << stream;
+    EXPECT_EQ(WR_OK, checkOp("sub.stop", args.c_str(), ",\"job_id\":8")) << stream;
+    EXPECT_EQ(OPC_JOB, v.cls) << stream;
+  }
+  for (const char* args : {"{\"stream\":\"health\"}", "{\"stream\":\"x\"}"})
+    for (const char* op : {"sub.start", "sub.stop"}) {
+      EXPECT_EQ(WR_OK, checkOp(op, args, "")) << op << args;
+      EXPECT_EQ(OPC_PLAIN, v.cls) << op << args;
+    }
+}
+
+TEST_F(Fx, TheShortestNamesAreRead) {
+  EXPECT_EQ(WR_OK, checkOp("x", "{}", ",\"job_id\":7"));
+  EXPECT_STREQ("x", v.op);
+  nonce = "n";
+  EXPECT_EQ(WR_OK, checkOp("ble.pin.get", "{}", ",\"job_id\":8,\"channel_nonce\":\"n\""));
+  // The shortest body is still one whose signature is checked before it is read.
+  EXPECT_EQ(WR_BAD_SIGNATURE, check(wrap("[]", SEED_INSTANCE_A, INSTANCE_IDS_B)));
+}
+
+TEST_F(Fx, AuthVersionBounds) {
+  const std::string w = wrap(bodyText(), SEED_INSTANCE_B, INSTANCE_IDS_B);
+  const auto version = [&](const char* n) { return check(with(w, "\"mecon_auth\":1,", std::string("\"mecon_auth\":") + n + ",")); };
+  EXPECT_EQ(WR_UNSUPPORTED_AUTH_VERSION, version("0"));
+  EXPECT_EQ(WR_UNSUPPORTED_AUTH_VERSION, version("4294967295"));
+  EXPECT_EQ(WR_MALFORMED, version("4294967296"));
+  EXPECT_EQ(WR_MALFORMED, version("-1"));
+}
+
+// An id longer than its field is refused, not cut to a member's.
+TEST_F(Fx, AnIdWithMoreDigitsIsNotAMembers) {
+  const std::string w = wrap(bodyText(), SEED_INSTANCE_B, INSTANCE_IDS_B);
+  EXPECT_EQ(WR_MALFORMED, check(with(w, INSTANCE_IDS_B, std::string(INSTANCE_IDS_B) + "0")));
+  EXPECT_EQ(WR_MALFORMED, check(with(w, INSTANCE_IDS_B, std::string(INSTANCE_IDS_B) + "00")));
+}
+
+TEST_F(Fx, TheStampedRevisionIsAWholeUnsignedNumber) {
+  const auto stamped = [&](const char* n) {
+    return check(wrap(with(bodyText(), "\"authority_revision\":2", std::string("\"authority_revision\":") + n), SEED_INSTANCE_B,
+                      INSTANCE_IDS_B));
+  };
+  EXPECT_EQ(WR_OK, stamped("2"));
+  EXPECT_EQ(WR_STALE_AUTHORITY, stamped("0"));
+  EXPECT_EQ(WR_AUTHORITY_REVISION_AHEAD, stamped("4294967295"));
+  EXPECT_EQ(WR_MALFORMED, stamped("4294967296")) << "never read as 0";
+  v.stamped_revision = 2;   // what an earlier request left behind
+  EXPECT_EQ(WR_MALFORMED, stamped("\"2\""));
+}
+
+#ifdef __GLIBC__
+// Without memory to check a request, it is refused: never run unchecked.
+TEST_F(Fx, NoMemoryRefuses) {
+  const std::string w = wrap(bodyText(), SEED_INSTANCE_B, INSTANCE_IDS_B);
+  g_fail_malloc = 1;   // the parsed wrapper
+  WrapErr e = check(w);
+  g_fail_malloc = 0;
+  EXPECT_EQ(WR_MALFORMED, e);
+  g_fail_malloc = 2;   // the bytes the signature covers
+  e = check(w);
+  const int left = g_fail_malloc;
+  g_fail_malloc = 0;
+  EXPECT_EQ(0, left);
+  EXPECT_EQ(WR_BAD_SIGNATURE, e);
+  EXPECT_EQ(WR_OK, check(w));
+}
+#endif
 
 int main(int argc, char** argv) {
   ::testing::InitGoogleTest(&argc, argv);

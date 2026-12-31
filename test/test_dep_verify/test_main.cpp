@@ -69,6 +69,12 @@ TEST(DepVerify, EncodingBoundsAreExact) {
   EXPECT_FALSE(Dep::canonicalPoint(r));
   r[31] = 0x7e;
   EXPECT_TRUE(Dep::canonicalPoint(r));
+  for (int i = 1; i <= 30; i++) {   // any byte between that is not all ones puts y below p
+    memset(r, 0xff, 32);
+    r[31] = 0x7f;
+    r[i] = 0xfe;
+    EXPECT_TRUE(Dep::canonicalPoint(r)) << i;
+  }
 }
 
 int main(int argc, char** argv) {

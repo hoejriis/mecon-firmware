@@ -1,6 +1,8 @@
 // Loading the Deployment state from its two copies, and the status.deployment object.
 #include <gtest/gtest.h>
+#include <stdlib.h>
 #include <string.h>
+#include <new>
 #include <string>
 #include <vector>
 #include "helpers/deployment/DepMarker.h"
@@ -8,6 +10,29 @@
 #include "../test_deployment_vectors/vectors.h"
 
 using namespace Dep;
+
+// The n-th allocation from now that may fail (new (std::nothrow)) does: 0 is none.
+static int g_fail_new = 0;
+// The loaded states given back, and how many of them still held a run of SECRET bytes.
+static const uint8_t SECRET = 0xC7;
+static int g_freed = 0, g_leaked = 0;
+void* operator new(size_t n) {
+  if (void* p = malloc(n ? n : 1)) return p;
+  throw std::bad_alloc();
+}
+void* operator new(size_t n, const std::nothrow_t&) noexcept {
+  return g_fail_new > 0 && --g_fail_new == 0 ? nullptr : malloc(n ? n : 1);
+}
+void operator delete(void* p) noexcept { free(p); }
+void operator delete(void* p, size_t n) noexcept {
+  if (p && n == sizeof(DepState)) {
+    g_freed++;
+    const uint8_t* b = static_cast<const uint8_t*>(p);
+    for (size_t i = 0, run = 0; i < n; i++)
+      if ((run = b[i] == SECRET ? run + 1 : 0) == UNLOCK_LEN) { g_leaked++; break; }
+  }
+  free(p);
+}
 
 static std::vector<uint8_t> hex(const char* s) {
   std::vector<uint8_t> out(strlen(s) / 2);
@@ -278,6 +303,160 @@ TEST_F(Fx, FallingBackToTheOlderCopyIsFlagged) {
   ASSERT_EQ(LS_OK, depLoad(of(a), Copy{ nullptr, 0 }, &s));
   EXPECT_FALSE(s->other_damaged);   // an absent copy is not a damaged one
   depFree(s);
+}
+
+TEST_F(Fx, ALoneCopyLoadsFromEitherSlot) {
+  auto a = frame(rec(3), 0);   // generation 0 is a generation like any other
+  const Copy none = { nullptr, 0 };
+  DepState* s = nullptr;
+  ASSERT_EQ(LS_OK, depLoad(of(a), none, &s));
+  EXPECT_EQ(0, s->slot);
+  EXPECT_EQ(3u, s->rec.provision_revision);
+  depFree(s);
+  ASSERT_EQ(LS_OK, depLoad(none, of(a), &s));
+  EXPECT_EQ(1, s->slot);
+  EXPECT_EQ(3u, s->rec.provision_revision);
+  depFree(s);
+}
+
+TEST_F(Fx, TwoCopiesOfOneGenerationGiveTheFirst) {
+  auto a = frame(rec(1), 5), b = frame(rec(2), 5);
+  DepState* s = nullptr;
+  ASSERT_EQ(LS_OK, depLoad(of(a), of(b), &s));
+  EXPECT_EQ(0, s->slot);
+  EXPECT_EQ(1u, s->rec.provision_revision);
+  depFree(s);
+}
+
+TEST_F(Fx, ADamagedFirstCopyIsFlaggedToo) {
+  auto b = frame(rec(1), 1);
+  std::vector<uint8_t> junk(40, 0xAB);
+  DepState* s = nullptr;
+  ASSERT_EQ(LS_OK, depLoad(of(junk), of(b), &s));
+  EXPECT_EQ(1, s->slot);
+  EXPECT_TRUE(s->other_damaged);
+  depFree(s);
+}
+
+// A copy exists and there is no memory to check it: corrupt, never absent, which would reopen a first provisioning.
+TEST_F(Fx, NoMemoryIsCorruptNeverAbsent) {
+  auto a = frame(rec(1), 1);
+  for (int nth : {1, 2}) {
+    DepState* s = (DepState*)1;
+    g_fail_new = nth;
+    const LoadState st = depLoad(of(a), Copy{ nullptr, 0 }, &s);
+    g_fail_new = 0;
+    EXPECT_EQ(LS_CORRUPT, st) << nth;
+    EXPECT_EQ(nullptr, s) << nth;
+  }
+}
+
+// Which copy's unlock secret a corrupt record keeps: the newest, wherever it is, and the first of two that tie.
+TEST_F(Fx, TheSalvagedSecretIsTheNewestCopysWhereverItIs) {
+  const auto corrupt = [&](uint8_t secret, uint32_t gen) {
+    Record r = rec();
+    r.has_unlock = true;
+    memset(r.unlock_secret, secret, UNLOCK_LEN);
+    r.set_sig[3] ^= 1;
+    return frame(r, gen);
+  };
+  const auto kept = [&](const std::vector<uint8_t>& a, const std::vector<uint8_t>& b) {
+    DepState* s = nullptr;
+    EXPECT_EQ(LS_CORRUPT, depLoad(of(a), of(b), &s));
+    EXPECT_EQ(-1, s->slot) << "a corrupt record came from neither copy";
+    const int k = s->has_salvage ? s->salvage[0] : -1;
+    depFree(s);
+    return k;
+  };
+  const std::vector<uint8_t> junk(40, 0xAB);
+  EXPECT_EQ(0x22, kept(corrupt(0x11, 1), corrupt(0x22, 2)));
+  EXPECT_EQ(0x22, kept(corrupt(0x22, 2), corrupt(0x11, 1)));
+  EXPECT_EQ(0x11, kept(corrupt(0x11, 2), corrupt(0x22, 2)));
+  EXPECT_EQ(0x11, kept(corrupt(0x11, 0), junk)) << "generation 0";
+}
+
+// The unlock secret is wiped from every state before its memory is given back, the one used while loading included.
+TEST_F(Fx, NoFreedStateHoldsTheUnlockSecret) {
+  Record r = rec();
+  r.has_unlock = true;
+  memset(r.unlock_secret, SECRET, UNLOCK_LEN);
+  auto a = frame(r, 1);
+  g_freed = g_leaked = 0;
+  DepState* s = nullptr;
+  ASSERT_EQ(LS_OK, depLoad(of(a), Copy{ nullptr, 0 }, &s));
+  ASSERT_EQ(SECRET, s->rec.unlock_secret[0]);
+  EXPECT_EQ(1, g_freed);
+  depFree(s);
+  EXPECT_EQ(2, g_freed);
+  EXPECT_EQ(0, g_leaked);
+  depFree(nullptr);   // no Deployment: nothing to free
+}
+
+TEST_F(Fx, MarksAreLoadedForAnIntactRecordOnly) {
+  auto m = marksFrame(1, 1, 33, 4);
+  depLoadMarks(nullptr, of(m), Copy{ nullptr, 0 });   // no state: nothing happens
+  Record r = rec();
+  r.set_sig[3] ^= 1;
+  auto bad = frame(r, 1);
+  DepState* s = nullptr;
+  ASSERT_EQ(LS_CORRUPT, depLoad(of(bad), Copy{ nullptr, 0 }, &s));
+  depLoadMarks(s, of(m), Copy{ nullptr, 0 });
+  EXPECT_EQ(0u, s->marks_generation);
+  EXPECT_FALSE(s->marks_dirty) << "nothing may be written back for a record that cannot be read";
+  depFree(s);
+}
+
+TEST_F(Fx, LostMarksComeFromNoCopy) {
+  auto a = frame(rec(1), 1);
+  DepState* s = nullptr;
+  ASSERT_EQ(LS_OK, depLoad(of(a), Copy{ nullptr, 0 }, &s));
+  const std::vector<uint8_t> junk(20, 0x55);
+  depLoadMarks(s, of(junk), of(junk));
+  EXPECT_TRUE(s->marks_lost);
+  EXPECT_FALSE(s->marks_fallback) << "neither is intact, so there is none to fall back to";
+  EXPECT_EQ(-1, s->marks_slot);
+  EXPECT_EQ(0u, s->marks_generation);
+  depFree(s);
+}
+
+// When the marks must be written back: always after damage, and whenever the record's set changed them.
+TEST_F(Fx, MarksAreWrittenBackAfterDamageAndAfterAChange) {
+  auto a = frame(rec(1), 1);
+  DepState* s = nullptr;
+  ASSERT_EQ(LS_OK, depLoad(of(a), Copy{ nullptr, 0 }, &s));
+  const std::vector<uint8_t> junk(40, 0xAB);
+  auto blocked = marksFrame(1, 1, MARK_BLOCKED, 4);
+  depLoadMarks(s, of(blocked), of(junk));
+  EXPECT_TRUE(s->marks_dirty) << "the damaged copy is replaced even when nothing else changes";
+  auto older = marksFrame(0, 0, 33, 4);   // the marks of a set before the record's
+  depLoadMarks(s, of(older), Copy{ nullptr, 0 });
+  EXPECT_FALSE(s->marks_lost || s->marks_fallback);
+  EXPECT_TRUE(s->marks_dirty);
+  EXPECT_EQ(0u, s->marks.m[0].wm.mark) << "admitted again since: its sequence starts over";
+  depFree(s);
+}
+
+TEST_F(Fx, TheStatusObjectWhole) {
+  auto a = frame(rec(2), 1);
+  DepState* s = nullptr;
+  ASSERT_EQ(LS_OK, depLoad(of(a), Copy{ nullptr, 0 }, &s));
+  s->auth_rejections = 6;
+  EXPECT_EQ(std::string("{\"deployment\":{\"contract_version\":1,\"deployment_id\":\"") + DEPLOYMENT_ID +
+                "\",\"authority_epoch\":1,\"authority_revision\":1,\"provision_revision\":2,\"sync_key_generation\":4,"
+                "\"posture\":\"normal\",\"fallback\":false,\"marks_fallback\":false,\"blocked_members\":0,"
+                "\"auth_rejections\":6}}",
+            status(s));
+  depFree(s);
+  // Corrupt with no state to read from (no memory while loading), and a caller that claims a record it does not hold.
+  for (LoadState st : {LS_CORRUPT, LS_OK}) {
+    char buf[256];
+    Iface::JsonWriter w(buf, sizeof(buf));
+    w.beginObject();
+    depWriteStatus(w, st, nullptr, false);
+    w.endObject();
+    ASSERT_TRUE(w.ok());
+    EXPECT_EQ("{\"deployment\":{\"contract_version\":1,\"state\":\"corrupt\",\"auth_rejections\":0}}", std::string(buf, w.size()));
+  }
 }
 
 TEST(ProvisionedMarker, NoCopyAndTheMarkerPresentIsCorruptNeverAbsent) {

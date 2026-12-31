@@ -1,6 +1,7 @@
 // SHA-256 (FIPS 180-4) and HMAC-SHA-256 (RFC 4231) for the local unlock challenge (docs/contract/AUTHORITY.md section 10).
 #include <gtest/gtest.h>
 #include <string.h>
+#include <algorithm>
 #include <string>
 #include <vector>
 #include "helpers/deployment/DepHmac.h"
@@ -38,7 +39,6 @@ TEST(Sha256, EveryPaddingBoundary) {
   // 55, 56, 63, 64 and 65 bytes straddle the length field; compared with the one-shot value of a message built in pieces.
   for (size_t n : {55u, 56u, 63u, 64u, 65u, 119u, 120u}) {
     std::string m(n, 'x');
-    EXPECT_EQ(sha(m).size(), 64u);
     std::string other = m;
     other[n - 1] = 'y';
     EXPECT_NE(sha(m), sha(other)) << n;
@@ -87,6 +87,34 @@ TEST(ConstTimeEqual, ComparesEveryByte) {
     b[i] ^= 0x80;
   }
   EXPECT_TRUE(constTimeEqual(a, b, 0));
+}
+
+// The same lengths against another implementation's answers: two wrong digests differ from each other too.
+TEST(Sha256, EveryPaddingBoundaryHasItsKnownAnswer) {
+  EXPECT_EQ(sha(std::string(55, 'x')), "d5e285683cd4efc02d021a5c62014694958901005d6f71e89e0989fac77e4072");
+  EXPECT_EQ(sha(std::string(56, 'x')), "04c26261370ee7541549d16dee320c723e3fd14671e66a099afe0a377c16888e");
+  EXPECT_EQ(sha(std::string(63, 'x')), "75220b47218278e656f2013bb8f0c455a25eaf01e86c64924e9d48d89776d6f2");
+  EXPECT_EQ(sha(std::string(64, 'x')), "7ce100971f64e7001e8fe5a51973ecdfe1ced42befe7ee8d5fd6219506b5393c");
+  EXPECT_EQ(sha(std::string(65, 'x')), "9537c5fdf120482f7d58d25e9ed583f52c02b4e304ea814db1633ad565aed7e9");
+  EXPECT_EQ(sha(std::string(119, 'x')), "000b48d4edf0fa7bee3c6236ecd2785baa5db4eeb8bb54341b029e0d9fa5fb0c");
+  EXPECT_EQ(sha(std::string(120, 'x')), "13f05a0b594787f5ecd315edc96141bd3243203d1b7d4f0836f37308b276ba98");
+}
+
+TEST(Sha256, AMessageInPiecesGivesTheOneShotDigest) {
+  const std::string m(150, 'q');
+  Sha256Ctx c;
+  sha256Init(&c);
+  for (size_t at = 0; at < m.size(); at += 7)
+    sha256Update(&c, reinterpret_cast<const uint8_t*>(m.data()) + at, std::min((size_t)7, m.size() - at));
+  uint8_t out[32] = {0};
+  sha256Finish(&c, out);
+  EXPECT_EQ(sha(m), hexOf(out, 32));
+}
+
+// A key of one block is used as it is, one byte more is hashed first (RFC 2104).
+TEST(HmacSha256, AKeyIsHashedOnlyWhenItIsLongerThanABlock) {
+  EXPECT_EQ(mac(std::vector<uint8_t>(64, 0x5a), "key bound"), "44b5ddf49609b3efc10507b4dbf49fa22f0fba1846ea8494ae2009bfc448391e");
+  EXPECT_EQ(mac(std::vector<uint8_t>(65, 0x5a), "key bound"), "cd19d5177631f1a1519394b56fdf862b26cf7fb7731ab619b96d5b847616a0e8");
 }
 
 int main(int argc, char** argv) {

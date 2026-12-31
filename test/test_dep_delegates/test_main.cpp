@@ -1,8 +1,10 @@
 #include <gtest/gtest.h>
 #include <string.h>
+#include <string>
 #include <vector>
 #include "helpers/deployment/DepContinuity.h"
 #include "helpers/deployment/DepDelegates.h"
+#include "helpers/deployment/DepHmac.h"
 
 using namespace Dep;
 
@@ -92,6 +94,79 @@ TEST(DepDelegates, TheContinuityPackagesBytesNeverOpenAsTheTableAndTheOtherWayRo
   const size_t cl = contSeal(KEY, NONCE, 1, p.data(), p.size(), cs, sizeof(cs));
   ASSERT_GT(cl, 0u);
   EXPECT_FALSE(dlgOpen(KEY, cs, cl, out, sizeof(out), &m));
+}
+
+static std::string hexOf(const uint8_t* b, size_t n) {
+  static const char H[] = "0123456789abcdef";
+  std::string s;
+  for (size_t i = 0; i < n; i++) { s += H[b[i] >> 4]; s += H[b[i] & 15]; }
+  return s;
+}
+
+// The tag a holder of the key would put on body: a file with a good tag and a header the seal never writes.
+static std::vector<uint8_t> tagged(std::vector<uint8_t> body) {
+  static const char LABEL[] = "mecon delegates mac v1";
+  uint8_t k_mac[32], tag[32];
+  hmacSha256(KEY, sizeof(KEY), reinterpret_cast<const uint8_t*>(LABEL), strlen(LABEL), k_mac);
+  hmacSha256(k_mac, 32, body.data(), body.size(), tag);
+  body.insert(body.end(), tag, tag + 32);
+  return body;
+}
+
+// The stored table must open after an update, so the format is fixed: the tag covers every other byte. The value is
+// computed with another HMAC implementation.
+TEST(DepDelegates, TheStoredFormatIsFixed) {
+  const auto p = records(DLG_SLOTS);
+  uint8_t sealed[DLG_SEALED_MAX];
+  const size_t len = dlgSeal(KEY, NONCE, p.data(), p.size(), sealed, sizeof(sealed));
+  ASSERT_EQ(DLG_HDR + p.size() + DLG_TAG, len);
+  EXPECT_EQ("4d4447318401", hexOf(sealed, 6));   // magic, then the length, low byte first
+  EXPECT_EQ("d56c2db8d5b3c4c9d0c1337673e86bbedc963572dbdaacfd72a1da99b9798d99", hexOf(sealed + len - DLG_TAG, DLG_TAG));
+}
+
+TEST(DepDelegates, AFreshNonceGivesOtherBytes) {
+  const auto p = records(1);
+  uint8_t a[DLG_SEALED_MAX], b[DLG_SEALED_MAX], nonce2[DLG_NONCE];
+  memcpy(nonce2, NONCE, sizeof(nonce2));
+  nonce2[DLG_NONCE - 1] ^= 1;
+  ASSERT_GT(dlgSeal(KEY, NONCE, p.data(), p.size(), a, sizeof(a)), 0u);
+  ASSERT_GT(dlgSeal(KEY, nonce2, p.data(), p.size(), b, sizeof(b)), 0u);
+  EXPECT_NE(0, memcmp(a + DLG_HDR, b + DLG_HDR, p.size())) << "one key stream for two tables gives both away";
+}
+
+TEST(DepDelegates, NothingIsWrittenPastTheRecords) {
+  const auto p = records(1);
+  uint8_t sealed[DLG_SEALED_MAX], out[DLG_PLAIN_MAX];
+  const size_t len = dlgSeal(KEY, NONCE, p.data(), p.size(), sealed, sizeof(sealed));
+  memset(out, 0xEE, sizeof(out));
+  size_t m = 0;
+  ASSERT_TRUE(dlgOpen(KEY, sealed, len, out, p.size(), &m));
+  for (size_t i = p.size(); i < sizeof(out); i++) ASSERT_EQ(0xEE, out[i]) << i;
+}
+
+TEST(DepDelegates, AGoodTagDoesNotCoverForAWrongHeader) {
+  const auto file = [](const char* magic, size_t m) {
+    std::vector<uint8_t> b(magic, magic + 4);
+    b.insert(b.end(), {(uint8_t)m, (uint8_t)(m >> 8)});
+    b.insert(b.end(), NONCE, NONCE + DLG_NONCE);
+    b.resize(DLG_HDR + m, 0x5a);
+    return tagged(b);
+  };
+  uint8_t out[DLG_PLAIN_MAX + DLG_REC];
+  size_t m = 0;
+  const auto good = file("MDG1", 2 * DLG_REC), other = file("MDG2", 2 * DLG_REC), part = file("MDG1", 2 * DLG_REC - 1),
+             big = file("MDG1", DLG_PLAIN_MAX + DLG_REC);
+  EXPECT_TRUE(dlgOpen(KEY, good.data(), good.size(), out, sizeof(out), &m)) << "the control";
+  EXPECT_FALSE(dlgOpen(KEY, other.data(), other.size(), out, sizeof(out), &m)) << "another format's magic";
+  EXPECT_FALSE(dlgOpen(KEY, part.data(), part.size(), out, sizeof(out), &m)) << "a part of a record";
+  EXPECT_FALSE(dlgOpen(KEY, big.data(), big.size(), out, sizeof(out), &m)) << "a fifth record";
+}
+
+TEST(DepDelegates, NoInputIsRefused) {
+  uint8_t sealed[DLG_SEALED_MAX], out[DLG_PLAIN_MAX];
+  size_t m = 0;
+  EXPECT_EQ(0u, dlgSeal(KEY, NONCE, nullptr, DLG_REC, sealed, sizeof(sealed)));
+  EXPECT_FALSE(dlgOpen(KEY, nullptr, DLG_HDR + DLG_REC + DLG_TAG, out, sizeof(out), &m));
 }
 
 int main(int argc, char** argv) {

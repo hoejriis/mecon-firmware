@@ -399,6 +399,194 @@ TEST_F(Fx, AWeakKeyIsNeverPinned) {
   EXPECT_EQ(P_UNTRUSTED_AUTHORITY_KEY, run(p));
 }
 
+// text signed under domain by seed. other is another good signature of the same bytes: only the secret nonce differs.
+static std::vector<uint8_t> signAs(const char* domain, const std::string& text, const uint8_t seed[32], bool other = false) {
+  uint8_t pub[32], prv[64];
+  ed25519_create_keypair(pub, prv, seed);
+  if (other) prv[63] ^= 1;
+  const std::string m = std::string(domain) + '\0' + text;
+  std::vector<uint8_t> sig(64);
+  ed25519_sign(sig.data(), (const uint8_t*)m.data(), m.size(), pub, prv);
+  return sig;
+}
+
+static std::string hexOf(const uint8_t* b, size_t n) {
+  static const char H[] = "0123456789abcdef";
+  std::string s;
+  for (size_t i = 0; i < n; i++) { s += H[b[i] >> 4]; s += H[b[i] & 15]; }
+  return s;
+}
+
+TEST_F(Fx, AProvisioningWithNoRecordObjectAtAllIsAFirstOne) {
+  const ProvisionPayload p = first();
+  ProvisionContext c = { nullptr, node.data(), profiles, nullptr };
+  EXPECT_EQ(P_OK, checkProvision(p, c, &rec, &set));
+}
+
+// Everything the device commits comes from the payload, field by field.
+TEST_F(Fx, TheRecordHoldsWhatWasProvisioned) {
+  ProvisionPayload p = first();
+  p.n_roles = 2;
+  p.roles[0] = { 3, ROLE_SECONDARY };
+  p.roles[1] = { 1, ROLE_LOCAL };
+  ASSERT_EQ(P_OK, run(p));
+  EXPECT_EQ(1, rec.contract_version);
+  EXPECT_EQ(DEPLOYMENT_ID, hexOf(rec.deployment_id, ID_LEN));
+  EXPECT_EQ(0, memcmp(p.set_sig, rec.set_sig, SIG_LEN));
+  EXPECT_EQ(p.set_len, rec.set_len);
+  ASSERT_EQ(2, rec.n_roles);
+  EXPECT_EQ(3, rec.roles[0].profile);
+  EXPECT_EQ(ROLE_SECONDARY, rec.roles[0].role);
+  EXPECT_EQ(1, rec.roles[1].profile);
+  EXPECT_EQ(ROLE_LOCAL, rec.roles[1].role);
+}
+
+static bool anyProfile(void*, uint8_t) { return true; }
+
+TEST_F(Fx, BrokerRolesUpToTheirLimit) {
+  ProvisionPayload p = first();
+  ProvisionContext c = { &cur, node.data(), anyProfile, nullptr };
+  p.n_roles = MAX_ROLES;
+  for (int i = 0; i < MAX_ROLES; i++) p.roles[i] = { (uint8_t)(i + 2), ROLE_LOCAL };
+  EXPECT_EQ(P_OK, checkProvision(p, c, &rec, &set));
+  p.n_roles = MAX_ROLES + 1;   // refused by its count: the bytes after the last role would pass for one more
+  p.has_unlock = true;
+  p.unlock_secret[0] = ROLE_PRIMARY;
+  EXPECT_EQ(P_BAD_BROKER_ROLES, checkProvision(p, c, &rec, &set));
+}
+
+TEST_F(Fx, ANameIsOneByteOrMoreAndHoldsNoNul) {
+  ProvisionPayload p = first();
+  p.name = "x";
+  p.name_len = 1;
+  EXPECT_EQ(P_OK, run(p));
+  p.name = "a\0b";
+  p.name_len = 3;
+  EXPECT_EQ(P_BAD_DEPLOYMENT_NAME, run(p)) << "it would be stored cut";
+}
+
+// The same revision is a duplicate only when nothing differs; every field that may differ is a stale revision.
+TEST_F(Fx, AResendWithAnyDifferenceIsStale) {
+  ProvisionPayload p = first();
+  p.n_roles = 2;
+  p.roles[0] = { 0, ROLE_PRIMARY };
+  p.roles[1] = { 1, ROLE_LOCAL };
+  ASSERT_EQ(P_OK, run(p));
+  commit(p);
+  ASSERT_EQ(P_DUPLICATE, run(p));
+  ProvisionPayload q = p;
+  q.roles[2] = { 3, ROLE_SECONDARY };   // past the count: not part of what was sent
+  EXPECT_EQ(P_DUPLICATE, run(q));
+  q = p; q.name_len--;                                      EXPECT_EQ(P_STALE_REVISION, run(q)) << "a shorter name";
+  q = p; q.name = "Example mesj";                           EXPECT_EQ(P_STALE_REVISION, run(q)) << "a name as long";
+  q = p; q.n_roles = 1;                                     EXPECT_EQ(P_STALE_REVISION, run(q)) << "a role less";
+  q = p; q.roles[0].profile = 2;                            EXPECT_EQ(P_STALE_REVISION, run(q)) << "the first profile";
+  q = p; q.roles[0].role = ROLE_SECONDARY;                  EXPECT_EQ(P_STALE_REVISION, run(q)) << "the first role";
+  q = p; q.roles[1].role = ROLE_SECONDARY;                  EXPECT_EQ(P_STALE_REVISION, run(q)) << "the last role";
+  const std::string newer = setOf(2, {mem(INSTANCE_IDS_A, PUB_INSTANCE_A, 1)});
+  const auto sig = signDak1(newer);
+  q = p;
+  q.set_text = newer.data();
+  q.set_len = newer.size();
+  memcpy(q.set_sig, sig.data(), SIG_LEN);
+  EXPECT_EQ(P_STALE_REVISION, run(q)) << "a newer set under the same revision";
+  q.provision_revision = 2;
+  EXPECT_EQ(P_OK, run(q)) << "and with its own revision it applies";
+  EXPECT_EQ(2u, rec.authority_revision);
+}
+
+TEST_F(Fx, AnotherKeyOrEpochThanTheStoredOneIsUntrusted) {
+  ProvisionPayload p = first();
+  ASSERT_EQ(P_OK, run(p));
+  commit(p);
+  ProvisionPayload q = first();
+  q.provision_revision = 2;
+  hexToBytes(PUB_DAK_EPOCH_2, 64, q.dak, KEY_LEN);
+  EXPECT_EQ(P_UNTRUSTED_AUTHORITY_KEY, run(q)) << "another key at the same epoch";
+  q = first();
+  q.provision_revision = 2;
+  q.authority_epoch = 2;
+  EXPECT_EQ(P_UNTRUSTED_AUTHORITY_KEY, run(q)) << "the same key at another epoch";
+}
+
+// The stored set, signed anew: the same bytes under a signature that is not the stored one are not the set held.
+TEST_F(Fx, TheStoredSetUnderAnotherGoodSignatureIsRefused) {
+  ProvisionPayload p = first();
+  ASSERT_EQ(P_OK, run(p));
+  commit(p);
+  const auto seed = hex(SEED_DAK_EPOCH_1);
+  const auto again = signAs("MECON-AUTHSET-v1", set1, seed.data(), true);
+  ASSERT_NE(0, memcmp(again.data(), p.set_sig, SIG_LEN));
+  EXPECT_EQ(P_BAD_AUTHORITY_SET, checkAuthorityUpdate(cur, nullptr, 0, set1.data(), set1.size(), again.data(), &rec, &set));
+  ProvisionPayload q = first();
+  q.provision_revision = 2;
+  memcpy(q.set_sig, again.data(), SIG_LEN);
+  EXPECT_EQ(P_BAD_AUTHORITY_SET, run(q));
+}
+
+// A chain of rotations: as many as the contract allows, each signed by the key before it.
+TEST_F(Fx, ARotationChainUpToItsLimit) {
+  ProvisionPayload p = first();
+  ASSERT_EQ(P_OK, run(p));
+  commit(p);
+  const int N = MAX_ROTATIONS + 1;
+  std::vector<std::vector<uint8_t>> seeds(1, hex(SEED_DAK_EPOCH_1));
+  std::vector<std::string> texts;
+  Rotation r[N];
+  uint8_t pub[32], prv[64];
+  for (int i = 0; i < N; i++) {
+    seeds.push_back(std::vector<uint8_t>(32, (uint8_t)(i + 1)));
+    ed25519_create_keypair(pub, prv, seeds.back().data());
+    texts.push_back(std::string("{\"v\":1,\"deployment_id\":\"") + DEPLOYMENT_ID + "\",\"from_epoch\":" + std::to_string(i + 1) +
+                    ",\"to_epoch\":" + std::to_string(i + 2) + ",\"new_public_key\":\"" + hexOf(pub, 32) + "\",\"issued_at\":1}");
+  }
+  for (int i = 0; i < N; i++) {
+    r[i].text = texts[i].data();
+    r[i].len = texts[i].size();
+    memcpy(r[i].sig, signAs("MECON-DAKROT-v1", texts[i], seeds[i].data()).data(), SIG_LEN);
+  }
+  const auto update = [&](int n) {
+    std::string t = setOf(2, {mem(INSTANCE_IDS_A, PUB_INSTANCE_A, 1)});
+    const std::string epoch = "\"authority_epoch\":1,";
+    t.replace(t.find(epoch), epoch.size(), "\"authority_epoch\":" + std::to_string(n + 1) + ",");
+    const auto sig = signAs("MECON-AUTHSET-v1", t, seeds[n].data());
+    const ProvErr e = checkAuthorityUpdate(cur, r, (uint8_t)n, t.data(), t.size(), sig.data(), &rec, &set);
+    if (e == P_OK) {
+      ed25519_create_keypair(pub, prv, seeds[n].data());
+      EXPECT_EQ(0, memcmp(pub, rec.dak, KEY_LEN)) << "the key the chain ends at is the one stored";
+      EXPECT_EQ(0, memcmp(sig.data(), rec.set_sig, SIG_LEN));
+      EXPECT_EQ((uint32_t)n + 1, rec.authority_epoch);
+      EXPECT_EQ(t.size(), rec.set_len);
+    }
+    return e;
+  };
+  EXPECT_EQ(P_OK, update(1));
+  EXPECT_EQ(P_OK, update(MAX_ROTATIONS));
+  EXPECT_EQ(P_UNTRUSTED_AUTHORITY_KEY, update(MAX_ROTATIONS + 1));
+}
+
+// A bad rotation is refused beside a set that is good under the stored key, and one of another Deployment says so.
+TEST_F(Fx, ABadRotationInAnUpdateIsNeverSkipped) {
+  ProvisionPayload p = first();
+  ASSERT_EQ(P_OK, run(p));
+  commit(p);
+  const std::string t = setOf(2, {mem(INSTANCE_IDS_A, PUB_INSTANCE_A, 1)});
+  const auto sig = signDak1(t);
+  Rotation r;
+  r.text = rot.data();
+  r.len = rot.size();
+  base64ToSig(ROTATION_1_TO_2_SIG, 88, r.sig);
+  r.sig[0] ^= 1;
+  EXPECT_EQ(P_UNTRUSTED_AUTHORITY_KEY, checkAuthorityUpdate(cur, &r, 1, t.data(), t.size(), sig.data(), &rec, &set));
+  std::string other = rot;
+  const size_t at = other.find(DEPLOYMENT_ID);
+  ASSERT_NE(std::string::npos, at);
+  other[at] = other[at] == '0' ? '1' : '0';
+  r.text = other.data();
+  memcpy(r.sig, signAs("MECON-DAKROT-v1", other, hex(SEED_DAK_EPOCH_1).data()).data(), SIG_LEN);
+  EXPECT_EQ(P_WRONG_DEPLOYMENT, checkAuthorityUpdate(cur, &r, 1, t.data(), t.size(), sig.data(), &rec, &set));
+}
+
 int main(int argc, char** argv) {
   ::testing::InitGoogleTest(&argc, argv);
   return RUN_ALL_TESTS();
