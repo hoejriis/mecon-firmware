@@ -65,7 +65,9 @@ The `sim` line of the run keeps its first result; the gate's log says which atte
 | `forge-watch.yml` | Every two hours | Runs `ci/forge_alarm.py watch`: raises one tracking Issue for a release left as a draft too long (`tools/draft_releases.py` decides which) or a nightly that did not start. |
 | `signed-release.yml` | A `vX.Y.Z` tag | Builds a release; see below. |
 
-`ci/forge_alarm.py alarm` opens or comments on one Issue per cause, and the nightly and weekly workflows call it when they fail. `ci/release-variants.json` lists the release variants, and `ci/size-budget.txt` the size budget the board builds check.
+`ci/forge_alarm.py alarm` opens or comments on one Issue per cause, and the nightly and weekly workflows call it when they fail. `ci/release-variants.json` lists the release variants.
+
+`ci/size-budget.txt` holds each build's size when it was last measured. A pull request fails when a build is over its row by more than the margin of its family (`ci/size_check.py`): 8 KB of flash on ESP32, 6 KB on nRF52, and 1 KB of static RAM on both. The message names the build, its growth and what is left of the part. `all-boards.yml` measures its builds every night, and `ci/size_baseline.py` opens one pull request that updates the rows when a size has moved by more than a quarter of its margin. The release variants are measured every night and the other rows once a week. If CI has not started on that pull request, an approving review starts it.
 
 ## A release
 

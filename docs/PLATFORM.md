@@ -60,7 +60,7 @@ On ESP-IDF 5.3, Bluedroid against NimBLE for the same build (before the switch):
 | `Heltec_v3_companion_radio_ble` | 1,949,024 B | 1,506,932 B | 132,512 B | 118,956 B |
 | `Heltec_v3_companion_radio_standalone` | 2,092,836 B | 1,651,028 B | 138,632 B | 125,084 B |
 
-The size budgets in `ci/size-budget.txt` were seeded from the "after" column (use + 4 KB). Each has since been raised in the PR that needed it, by the same rule, so the file, not this table, is the current budget.
+The size budgets in `ci/size-budget.txt` were seeded from the "after" column (use + 4 KB). They were then raised in the PRs that needed it. The nightly now sets them to the measured sizes, and the check adds a margin ([CI](CI_AND_RELEASE.md#other-workflows)), so the file, not this table, is current.
 
 ### nRF52 flash layout: the image stays below the floor and marker pages
 
