@@ -30,7 +30,8 @@ Release assets (images, manifests, `update-set.json`) exist only on the forge's 
 - So push freely and ask for review; the heavy jobs follow the approval. The approval starts a run by itself. A push makes the approval stale, and the new head needs its own.
 - An approval counts when it names the head commit, is official (from somebody who may approve a merge), is not dismissed, and is that reviewer's newest approval or change request on that commit.
 - To run them on a head without an approval, set the `full-ci` label on a ready pull request. It runs the full sets, and it takes effect on the next run: a push, or a re-run from the run's page.
-- A second approval of a head whose gate is green starts nothing. When the reviews cannot be read, the heavy jobs run. Pushes to `main` and runs by hand do not look at reviews.
+- One run does the heavy jobs of a head. A second run of the same head, started by an approval or by reopening the pull request, starts none while the first is going, nor after it passed or failed. So a new approval does not retry a failed job: rerun that job in the run that has it (below), or that whole run. A cancelled run, or one whose unit tests failed, does not count, and the next approval starts the jobs.
+- When the reviews cannot be read, the heavy jobs run. Pushes to `main` and runs by hand do not look at reviews.
 
 A documentation-only change starts no build or test job, only `changes` and `gate`.
 
