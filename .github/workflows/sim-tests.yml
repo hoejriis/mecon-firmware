@@ -29,7 +29,7 @@ jobs:
     # (ci/sim_areas.py); a shared or unplaced source, or a change to what the simulated boards are built from or run on, runs
     # every test; anything else runs the test files that name a changed file, or none.
     # a short job: the short lane (one slot, 15 min at most) keeps it from queueing behind multi-hour builds (Issue #48)
-    runs-on: ${{ github.server_url == 'https://github.com' && 'ubuntu-latest' || 'short' }}
+    runs-on: short
     timeout-minutes: 15
     outputs:
       mode: ${{ steps.plan.outputs.mode }}
@@ -38,6 +38,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
+          ref: ${{ github.event.review && github.event.pull_request.head.sha || '' }}
           fetch-depth: 0   # the pull request's changes against its base
       - id: plan
         env:
@@ -53,14 +54,14 @@ jobs:
           # outputs never reach a called workflow on the forge (Issue #86): no code change, an inherited push, or a
           # failed unit run plans none.
           case "$EVENT" in pull_request|push)
-            python3 ci/called_plan.py "$EVENT" "${{ github.server_url }}" "${{ github.repository }}" \
-              "${{ github.sha }}" "$BASE_SHA" > called.txt
+            python3 ci/called_plan.py "$EVENT" "$GITHUB_SERVER_URL" "${{ github.repository }}" \
+              "${HEAD_SHA:-${{ github.sha }}}" "$BASE_SHA" > called.txt
             if grep -qx skip=true called.txt; then SKIP=true; fi ;;
           esac
           if [ "$SKIP" = true ]; then p=none; fi
           if [ "$PR" = true ] && [ "$SKIP" != true ]; then
             # --no-renames: a file moved out of a FULL path lists its old path too
-            # from where the PR left its base (GitHub checks a PR out as its merge commit, Forgejo as its head)
+            # from where the PR left its base
             if BASE=$(git merge-base "$BASE_SHA" HEAD); then git diff --name-only --no-renames "$BASE" HEAD > changed.txt; p=$(python3 ci/sim_plan.py changed.txt); fi
           fi
           echo "plan: $p"
@@ -76,30 +77,12 @@ jobs:
     # The sim_* environments, built once for every shard: the shards take the programs from here.
     needs: plan
     if: needs.plan.outputs.mode != 'none'
-    runs-on: ${{ github.server_url == 'https://github.com' && 'ubuntu-latest' || 'mecon-fw-ci' }}
+    runs-on: ${{ needs.plan.outputs.mode == 'none' && 'short' || 'mecon-fw-ci' }}   # no work: skipped on the short lane, not queued behind builds
     timeout-minutes: 90   # one build of every sim env; slow on a loaded 2-CPU runner
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-python@v6
-        if: github.server_url == 'https://github.com'
         with:
-          python-version: '3.13'
-      - uses: actions/cache@v5
-        if: github.server_url == 'https://github.com'
-        with:
-          path: ~/.platformio
-          key: pio-6.2.0-sim-${{ hashFiles('platformio.ini', 'variants/sim/**') }}
-          restore-keys: pio-6.2.0-sim-
-      - name: libssl-dev, which the sim builds link
-        if: github.server_url == 'https://github.com'
-        timeout-minutes: 8
-        run: |
-          command -v openssl >/dev/null && dpkg -s libssl-dev >/dev/null 2>&1 && exit 0
-          sudo find /etc/apt/sources.list.d -maxdepth 1 \( -name '*.list' -o -name '*.sources' \) ! -name 'ubuntu*' -print -delete
-          APT="sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30"
-          timeout 180 $APT update && timeout 180 $APT install -y --no-install-recommends libssl-dev
-      - if: github.server_url == 'https://github.com'
-        run: pip install "platformio==6.2.0"
+          ref: ${{ github.event.review && github.event.pull_request.head.sha || '' }}
       - name: Build every sim_* environment
         run: |
           envs=$(pio project config --json-output | python3 -c "import json,sys; print(' '.join('-e '+s[0][4:] for s in json.load(sys.stdin) if s[0].startswith('env:sim_')))")
@@ -119,12 +102,12 @@ jobs:
   sim:
     needs: [plan, build]
     if: needs.plan.outputs.mode != 'none'
-    runs-on: ${{ github.server_url == 'https://github.com' && 'ubuntu-latest' || 'mecon-fw-ci' }}
+    runs-on: ${{ needs.plan.outputs.mode == 'none' && 'short' || 'mecon-fw-ci' }}   # no work: skipped on the short lane, not queued behind builds
     # The suite takes about 2.5 hours of tests in one job, so it runs in six shards split by test on measured times
     # (sim/shard.py, sim/shard_times.json): about 25 minutes of tests each. sim/tests/test_shard.py fails if a test could
-    # be dropped. Lock-step nodes wait on a broker barrier, so a deadlock would otherwise hold the runner for GitHub's 6 h
-    # default before anyone saw a result. A pull request whose plan is a list of files runs them in one job.
-    # a shard runs about 25 to 30 min of tests (2026-12-08); on a shared self-hosted runner with 2 CPUs under load a shard ran
+    # be dropped. Lock-step nodes wait on a broker barrier, so a deadlock would otherwise hold the runner for hours
+    # before anyone saw a result. A pull request whose plan is a list of files runs them in one job.
+    # a shard runs about 25 to 30 min of tests (2026-12-08); on a shared runner with 2 CPUs under load a shard ran
     # past 75 min with no test hung (2026-12-16), so the limit covers a slow host, not only drift
     timeout-minutes: 120
     strategy:
@@ -137,35 +120,8 @@ jobs:
         shard: ${{ fromJSON(needs.plan.outputs.shards) }}
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-python@v6
-        if: github.server_url == 'https://github.com'
         with:
-          python-version: '3.13'
-      - name: Broker and TLS tools for the MQTT tests
-        if: github.server_url == 'https://github.com'
-        # A hung Ubuntu mirror once held this step for the job's whole 30 min (#232): bound it, time apt out, retry once.
-        timeout-minutes: 8
-        run: |
-          APT="sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30"
-          # Only the Ubuntu archive is needed (mosquitto, openssl, libssl-dev). The runner image's third-party lists, among them
-          # packages.microsoft.com, can refuse an update (a 403 on 2026-11-27) and fail this step: drop them first.
-          sudo find /etc/apt/sources.list.d -maxdepth 1 \( -name '*.list' -o -name '*.sources' \) ! -name 'ubuntu*' -print -delete
-          for i in 1 2; do
-            timeout 180 $APT update && timeout 180 $APT install -y --no-install-recommends mosquitto mosquitto-clients openssl libssl-dev && break
-            [ "$i" = 2 ] && exit 1
-            echo "apt attempt $i failed or timed out; retrying on an HTTPS mirror"; sleep 10
-            # On 2026-11-11 the hosted runners lost plain HTTP to every Ubuntu archive for hours while HTTPS still worked.
-            echo "https://mirrors.edge.kernel.org/ubuntu/" | sudo tee /etc/apt/apt-mirrors.txt > /dev/null
-          done
-          sudo systemctl stop mosquitto || true   # the package starts a default broker; the tests start their own
-          # Ubuntu 26.04's AppArmor profile confines mosquitto to its system paths, so it cannot read a test broker's config
-          # under the pytest temporary folder and exits at once. The tests start their own brokers: unload the profile.
-          if [ -f /etc/apparmor.d/mosquitto ]; then
-            sudo ln -sf /etc/apparmor.d/mosquitto /etc/apparmor.d/disable/mosquitto
-            sudo apparmor_parser -R /etc/apparmor.d/mosquitto || true
-          fi
-      - if: github.server_url == 'https://github.com'
-        run: pip install pytest
+          ref: ${{ github.event.review && github.event.pull_request.head.sha || '' }}
       - uses: forgejo/download-artifact@v4
         with:
           name: sim-programs

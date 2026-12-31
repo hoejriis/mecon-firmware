@@ -224,3 +224,21 @@ def test_the_workflows_use_it():
         assert "mutant_gen.py check" in steps[-1]["run"]
     assert night["mutants"]["strategy"]["matrix"]["part"] == [0, 1, 2, 3, 4, 5]
     assert "NR % 6 == p" in str(night["mutants"]["steps"]) and night["report"]["needs"] == "mutants"
+
+
+def test_the_list_step_hands_over_the_ids_or_none(tmp_path):
+    # the generated job is skipped, and asks for the short lane, on exactly the word the step prints for an empty list
+    import subprocess
+    wf = yaml.safe_load(open(os.path.join(ROOT, ".github", "workflows", "mutation.yml")))["jobs"]
+    run = next(s for s in wf["list"]["steps"] if s.get("id") == "list")["run"]
+    line = next(l for l in run.splitlines() if l.strip().startswith('echo "generated='))
+    for text, want in (("", "generated=none"), ("a.cpp::F::g#negate1\nb.cpp::h#call2\n",
+                                                "generated=a.cpp::F::g#negate1 b.cpp::h#call2")):
+        (tmp_path / "generated.txt").write_text(text)
+        out = tmp_path / "out"
+        out.write_text("")
+        subprocess.run(["bash", "-e", "-c", line], cwd=tmp_path, env={**os.environ, "GITHUB_OUTPUT": str(out)}, check=True)
+        assert out.read_text().strip() == want
+    assert wf["generated"]["if"] == "needs.list.outputs.generated != 'none'"
+    assert "needs.list.outputs.generated == 'none' && 'short'" in wf["generated"]["runs-on"]
+    assert not [m.id for m in g.every() if " " in m.id]

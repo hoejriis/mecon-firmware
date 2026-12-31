@@ -191,8 +191,11 @@ def test_the_manager_moves_an_image_through_loss_reordering_a_lost_and_a_stale_a
         lacked = [8 + o for o in range(3) if not g_[2] >> o & 1]
         ok.append(lacked + ([] if 10 in lacked else [10]))
     assert all(s_ in ok for s_ in sent[5:]), (sent, ok)
-    # One answer is lost on purpose; each extra send above is one more lost to the air.
-    assert m.stats["stale"] == 1 and 1 <= m.stats["lost"] <= len(sent) - 5, m.stats
+    # One answer is lost on purpose (the first try's, replaced by the stale one), unless the target's own second answer to
+    # that try came through before the wait ended; then nothing is lost and the resend rests on that genuine answer. Each
+    # extra send above is one more lost to the air (CI run 1070 at host load 12 on 8 CPUs: lost 0, Issue #153).
+    assert m.stats["stale"] == 1 and m.stats["lost"] <= len(sent) - 5, m.stats
+    assert m.stats["lost"] >= 1 or genuine, ("nothing was lost, so a genuine answer for block 2 must have come", m.stats)
     assert m.stats["refused"] == 0 and m.stats["bad_answers"] == 0, m.stats
     # The image that boots hashes to the manifest's digest only if no frame was skipped on a stale answer's word.
     d2 = finish(n, m, img, UDev)

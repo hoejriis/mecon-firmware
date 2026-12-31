@@ -22,14 +22,15 @@ on:
     - cron: '40 0 * * 0'
   workflow_dispatch:
 
-# A run by hand finishes and gets a verdict (#146): a newer one waits, and GitHub keeps only the newest pending run in
-# the group. The weekly run is the exception (Issue #102): a newer scheduled run cancels an older one still going, so a
+# A run by hand finishes and gets a verdict (#146): a newer one waits, and only the newest pending run in the
+# group is kept. The weekly run is the exception (Issue #102): a newer scheduled run cancels an older one still going, so a
 # stuck week cannot hold the nightly runners into the next. A spot check called from the CI workflow is cancelled with its
 # caller, so it gets a group of its own run, by its pull request ref: inside a called workflow on the forge
 # github.event_name is not the caller's (Issue #86), so only a top-level scheduled run is ever cancelled. Scheduled runs
 # have a group of their own: the run a push to main calls has ref refs/heads/main too, and must not be cancelled by one.
 # The forge evaluates this group itself, and there a scheduled run's event reads as push: on the forge the weekly run
-# takes main's group and waits its turn, so it neither cancels nor is cancelled; the stuck-week cancel holds on GitHub.
+# takes main's group and waits its turn, so it neither cancels nor is
+# cancelled: the stuck-week cancel has no effect until the forge reads the event right.
 concurrency:
   group: ${{ github.event_name == 'schedule' && 'mutation-schedule' || (startsWith(github.ref, 'refs/pull/') && format('mutation-call-{0}', github.run_id) || format('mutation-{0}', github.ref)) }}
   cancel-in-progress: ${{ github.event_name == 'schedule' }}
@@ -46,7 +47,7 @@ jobs:
     # Every run but one that another label fired (adding a label other than full-ci changes no code).
     if: ${{ !(github.event_name == 'pull_request' && github.event.action == 'labeled' && github.event.label.name != 'full-ci') }}
     # a short job: the short lane (one slot, 15 min at most) keeps it from queueing behind multi-hour builds (Issue #48)
-    runs-on: ${{ github.server_url == 'https://github.com' && 'ubuntu-latest' || 'short' }}
+    runs-on: short
     timeout-minutes: 15
     outputs:
       mutants: ${{ steps.list.outputs.mutants }}
@@ -54,25 +55,16 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
+          ref: ${{ github.event.review && github.event.pull_request.head.sha || '' }}
           fetch-depth: 0   # the spot set diffs the change against its base
-      - uses: actions/setup-python@v6   # a job image's own Python may refuse pip installs (PEP 668)
-        if: github.server_url == 'https://github.com'
-        with:
-          python-version: '3.13'
       - name: Every mutant's target and test still exist
         # A spot run sees only the mutants a change selects, so a change that moved another's target stayed silent until the full run.
         # pytest collects the test ids the mutants name, so a renamed test or parameter id fails here, not in the weekly run.
         run: |
-          if [ "${{ github.server_url }}" = 'https://github.com' ]; then pip install -q pytest; fi
           sh sim/mutate.sh --dry
       - id: list
-        # Mutants run in batches: GitHub allows at most 256 jobs per matrix, and the suite has more mutants than that
-        # (a matrix that is too large makes the whole run fail before any mutant job starts).
+        # Mutants run in batches of at most 256 jobs to a matrix: the suite has more mutants than that.
         env:
-          # On GitHub, every third batch overflows to the project's self-hosted runners (no keys, the mecon-public label), never for a
-          # pull request from a fork. The repository variable SELF_HOSTED_OVERFLOW set to off keeps every batch on GitHub's runners.
-          # On the forge there is one runner pool, so one lane: every batch is "hosted" and runs on the forge's CI runners.
-          SELF_HOSTED_OK: ${{ github.server_url == 'https://github.com' && vars.SELF_HOSTED_OVERFLOW != 'off' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
           FORGE_TOKEN: ${{ github.token }}
         run: |
           # The event as this called workflow can know it (ci/called_plan.py context; Issue #86): here github.event_name is not the caller's.
@@ -84,9 +76,8 @@ jobs:
             if [ "$EVENT" = schedule ]; then mode=guarded; else mode=full; fi
             echo "mode: $mode"; python3 sim/mutate_select.py "$mode" > mutants.txt
           else
-            # a PR diffs from where it left its base: GitHub checks a PR out as its merge commit, Forgejo as its head, so
-            # HEAD^1 is the base only on GitHub (on Forgejo it was the PR's previous commit). A push to main runs no spot
-            # check (Issue #30): the pull request ran it on the same change.
+            # a PR diffs from where it left its base: the forge checks a PR out as its head, so HEAD^1 is the PR's
+            # previous commit, not the base. A push to main runs no spot check (Issue #30): the pull request ran it on the same change.
             BASE=$( [ -n "$BASE_SHA" ] && git merge-base "$BASE_SHA" HEAD || true)
             if [ -n "$BASE" ]; then git diff --name-only --no-renames "$BASE" HEAD > changed.txt
             else echo sim/mutate.sh > changed.txt; fi   # no usable base: the smoke set
@@ -102,17 +93,17 @@ jobs:
           # Called by CI: the spot check runs only for a pull request whose change reaches mutated code and whose unit
           # run did not fail. The caller cannot say so (its needs outputs never reach a called workflow; Issue #86).
           if [ "$FULL" != true ]; then case "$EVENT" in pull_request|push)
-            python3 ci/called_plan.py "$EVENT" "${{ github.server_url }}" "${{ github.repository }}" \
-              "${{ github.sha }}" "$BASE_SHA" > called.txt
+            python3 ci/called_plan.py "$EVENT" "$GITHUB_SERVER_URL" "${{ github.repository }}" \
+              "${HEAD_SHA:-${{ github.sha }}}" "$BASE_SHA" > called.txt
             if ! grep -qx mutation=true called.txt; then echo "no spot check for this change"; : > mutants.txt; : > generated.txt; fi ;;
           esac; fi
           sed -i '/^$/d' generated.txt; echo "$(wc -l < generated.txt) generated mutants"
-          echo "generated=$(jq -R -s -c 'split("\n") | map(select(length > 0)) | join(" ")' generated.txt)" >> "$GITHUB_OUTPUT"
+          echo "generated=$(if [ -s generated.txt ]; then paste -sd' ' generated.txt; else echo none; fi)" >> "$GITHUB_OUTPUT"   # ids hold no space
           # Issue #102: the weekly run on a commit that the last finished scheduled run (any result but cancelled) already
           # tested runs nothing: a red run has raised its alarm, and the same commit again only repeats it. A run by hand,
           # a spot check and any error asking the forge run as before.
-          if [ "$EVENT" = schedule ] && [ "${{ github.server_url }}" != 'https://github.com' ]; then
-            last=$(curl -fsS --max-time 30 -H "Authorization: token $FORGE_TOKEN" "${{ github.server_url }}/api/v1/repos/${{ github.repository }}/actions/runs?workflow_id=mutation.yml&limit=50" | python3 -c '
+          if [ "$EVENT" = schedule ]; then
+            last=$(curl -fsS --max-time 30 -H "Authorization: token $FORGE_TOKEN" "$GITHUB_SERVER_URL/api/v1/repos/${{ github.repository }}/actions/runs?workflow_id=mutation.yml&limit=50" | python3 -c '
           import json, sys
           runs = json.load(sys.stdin).get("workflow_runs", [])
           done = [r for r in runs if r.get("workflow_id") == "mutation.yml" and r.get("trigger_event") == "schedule"
@@ -126,14 +117,14 @@ jobs:
           # The weekly run and a run by hand go to the pool's nightly runners. Decided here, where EVENT is the caller's
           # real event, and carried in each batch: the forge evaluates runs-on itself, where a scheduled run's event reads
           # as push (Issue #102).
-          NIGHTLY=false; case "$EVENT" in schedule|workflow_dispatch) [ "${{ github.server_url }}" = 'https://github.com' ] || NIGHTLY=true ;; esac
+          NIGHTLY=false; case "$EVENT" in schedule|workflow_dispatch) NIGHTLY=true ;; esac
           sed -i '/^$/d' mutants.txt
           echo "$(wc -l < mutants.txt) mutants"
           # four to a batch, more once four would need over 240 jobs: the suite grows with every change
           # A pull request takes ten to a batch: about 25 minutes, under the 45-minute job limit, and far fewer jobs.
           min=4; [ "$EVENT" = pull_request ] && min=10
           size=$(( ($(wc -l < mutants.txt) + 239) / 240 )); [ "$size" -ge "$min" ] || size=$min
-          batches=$(jq -R -s -c --argjson size "$size" 'split("\n") | map(select(length > 0)) | [range(0; length; $size) as $i | .[$i:$i+$size] | join(" ")] | to_entries | map({m: .value, lane: (if $self and .key % 3 == 0 then "self-hosted" else "hosted" end), nightly: $nightly})' --argjson self "$SELF_HOSTED_OK" --argjson nightly "$NIGHTLY" mutants.txt)
+          batches=$(jq -R -s -c --argjson size "$size" 'split("\n") | map(select(length > 0)) | [range(0; length; $size) as $i | .[$i:$i+$size] | join(" ")] | map({m: ., nightly: $nightly})' --argjson nightly "$NIGHTLY" mutants.txt)
           n=$(echo "$batches" | jq length)
           echo "$n batches of up to $size"
           # fail loudly here (a visible check) rather than let an oversized matrix fail the run with no check at all
@@ -143,70 +134,29 @@ jobs:
   mutant:
     needs: list
     if: needs.list.outputs.mutants != '[]'   # a change that touches no mutant: nothing to run (the check shows skipped)
-    # on the forge every batch runs in the CI image (the self-hosted labels there map to a bare image with no tools)
+    # Every batch runs in the CI image.
     # The weekly run and a run by hand go to the pool's nightly runners (the image label first, then the lane); a called
     # spot check keeps the gating lane. The batch says which (the list step's NIGHTLY): github.event_name here is the
     # forge's own reading, push for a scheduled run, so it cannot tell (Issue #102).
     # The placeholder of an empty list (m: none) is skipped by the `if` above, but on the forge only once a runner takes it:
     # it asks for the short lane, so it is not queued behind sim and board jobs with the gate waiting on it (Issue #155).
-    runs-on: ${{ github.server_url != 'https://github.com' && (matrix.mutant.m == 'none' && 'short' || (matrix.mutant.nightly && fromJSON('["mecon-fw-ci", "nightly"]') || 'mecon-fw-ci')) || (matrix.mutant.lane == 'self-hosted' && fromJSON('["self-hosted", "mecon-public", "X64"]') || 'ubuntu-latest') }}
-    # A batch takes 4.5 min typically and 9.7 min at the most (198 batches on main, 2026-10-30). A job that runs
-    # three times that long is stuck or has lost its runner: it fails, and main's run goes red, rather than
-    # sitting with no result. Batches have grown since: a full run on 2026-12-06 took 11 to 29 min a batch on the hosted
-    # runners (median 17), and five batches of the run before were cut at 30. Hosted gets 45. A self-hosted overflow runner
-    # has 2 CPUs on a shared host, where a batch ran over 27 min that day, so it got 60. On Forgejo every runner is
-    # self-hosted with 2 CPUs per job on a shared host, and on 2026-12-16 a batch on a loaded host passed 60 min with nothing
-    # stuck (Issue #30): the forge's one lane gets 120, as a self-hosted runner does; GitHub's hosted runners get 90.
-    timeout-minutes: ${{ matrix.mutant.m == 'none' && 15 || ((matrix.mutant.lane == 'self-hosted' || github.server_url != 'https://github.com') && 120 || 90) }}
+    runs-on: ${{ matrix.mutant.m == 'none' && 'short' || (matrix.mutant.nightly && fromJSON('["mecon-fw-ci", "nightly"]') || 'mecon-fw-ci') }}
+    # A batch takes about 11 to 29 min (a full run on 2026-12-06, median 17). The runners have 2 CPUs per job on a shared
+    # host, and on 2026-12-16 a batch on a loaded host passed 60 min with nothing stuck (Issue #30), so the limit is 120: a
+    # job that runs longer is stuck or has lost its runner, and it fails rather than sitting with no result.
+    timeout-minutes: ${{ matrix.mutant.m == 'none' && 15 || 120 }}
     strategy:
       fail-fast: false
       matrix:
         # Never an empty matrix: on the forge a job whose matrix expands to nothing gets no task and stays blocked, and the
         # run with it (a change that reaches no mutant hung CI's gate). One placeholder entry lets the `if` above skip it.
-        mutant: ${{ fromJson(needs.list.outputs.mutants != '[]' && needs.list.outputs.mutants || '[{"m":"none","lane":"hosted","nightly":false}]') }}
+        mutant: ${{ fromJson(needs.list.outputs.mutants != '[]' && needs.list.outputs.mutants || '[{"m":"none","nightly":false}]') }}
     env:
       SIM_NO_DOCKER: '1'
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-python@v6
-        if: github.server_url == 'https://github.com'
         with:
-          python-version: '3.13'
-      - uses: actions/cache@v5
-        if: github.server_url == 'https://github.com' && runner.environment == 'github-hosted'   # a self-hosted runner keeps its PlatformIO directory on a volume
-        with:
-          path: ~/.platformio
-          key: pio-6.2.0-sim-${{ hashFiles('platformio.ini', 'variants/sim/**') }}
-          restore-keys: pio-6.2.0-sim-
-      - name: Broker and TLS tools for the MQTT tests
-        if: github.server_url == 'https://github.com'
-        # A hung Ubuntu mirror once held this step for the job's whole 30 min (#232): bound it, time apt out, retry once.
-        timeout-minutes: 8
-        run: |
-          # The self-hosted image carries these packages already (and allows sudo only for apt-get): nothing to do there.
-          if command -v mosquitto >/dev/null && command -v openssl >/dev/null && dpkg -s libssl-dev >/dev/null 2>&1; then
-            echo "mosquitto, openssl and libssl-dev are installed"; exit 0
-          fi
-          APT="sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30"
-          # Only the Ubuntu archive is needed (mosquitto, openssl, libssl-dev). The runner image's third-party lists, among them
-          # packages.microsoft.com, can refuse an update (a 403 on 2026-11-27) and fail this step: drop them first.
-          sudo find /etc/apt/sources.list.d -maxdepth 1 \( -name '*.list' -o -name '*.sources' \) ! -name 'ubuntu*' -print -delete
-          for i in 1 2; do
-            timeout 180 $APT update && timeout 180 $APT install -y --no-install-recommends mosquitto mosquitto-clients openssl libssl-dev && break
-            [ "$i" = 2 ] && exit 1
-            echo "apt attempt $i failed or timed out; retrying on an HTTPS mirror"; sleep 10
-            # On 2026-11-11 the hosted runners lost plain HTTP to every Ubuntu archive for hours while HTTPS still worked.
-            echo "https://mirrors.edge.kernel.org/ubuntu/" | sudo tee /etc/apt/apt-mirrors.txt > /dev/null
-          done
-          sudo systemctl stop mosquitto || true   # the package starts a default broker; the tests start their own
-          # Ubuntu 26.04's AppArmor profile confines mosquitto to its system paths, so it cannot read a test broker's config
-          # under the pytest temporary folder and exits at once. The tests start their own brokers: unload the profile.
-          if [ -f /etc/apparmor.d/mosquitto ]; then
-            sudo ln -sf /etc/apparmor.d/mosquitto /etc/apparmor.d/disable/mosquitto
-            sudo apparmor_parser -R /etc/apparmor.d/mosquitto || true
-          fi
-      - if: github.server_url == 'https://github.com'
-        run: pip install "platformio==6.2.0" pytest cryptography   # tools/tests sign a throwaway release set
+          ref: ${{ github.event.review && github.event.pull_request.head.sha || '' }}
       - name: PlatformIO packages, with retries
         # Before the first build, so a download outage fails here as infrastructure, not as "does not build" (#258).
         run: python3 tools/pio_fetch.py $(sim/build.sh --envs) native native_kiss_modem
@@ -224,22 +174,16 @@ jobs:
     # The generated mutants of the functions this change touches. It fails when a function has more
     # survivors than sim/mutant_survivors.txt records, and when the unit tests do not pass on the clean source.
     needs: list
-    if: needs.list.outputs.generated != '""'
-    runs-on: ${{ github.server_url == 'https://github.com' && 'ubuntu-latest' || (needs.list.outputs.generated == '""' && 'short' || 'mecon-fw-ci') }}
+    if: needs.list.outputs.generated != 'none'
+    runs-on: ${{ needs.list.outputs.generated == 'none' && 'short' || 'mecon-fw-ci' }}
     timeout-minutes: 120
     env:
       SIM_NO_DOCKER: '1'
-      IDS: ${{ fromJSON(needs.list.outputs.generated || '""') }}
+      IDS: ${{ needs.list.outputs.generated }}
     steps:
       - uses: actions/checkout@v4
         with:
           ref: ${{ github.event.review && github.event.pull_request.head.sha || '' }}
-      - uses: actions/setup-python@v6
-        if: github.server_url == 'https://github.com'
-        with:
-          python-version: '3.13'
-      - if: github.server_url == 'https://github.com'
-        run: pip install "platformio==6.2.0"
       - run: python3 tools/pio_fetch.py native
       - name: Each generated mutant against its module's unit tests
         run: python3 sim/mutant_gen.py run generated.jsonl $IDS
@@ -254,7 +198,7 @@ jobs:
     # workflow even when its `if` is false. Only the schedule: a pull request's spot run shows red on the pull request.
     needs: [list, mutant]
     if: >-
-      always() && github.server_url != 'https://github.com' && github.event_name == 'schedule' &&
+      always() && github.event_name == 'schedule' &&
       (contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled'))
     runs-on: short
     timeout-minutes: 15
@@ -263,6 +207,8 @@ jobs:
       issues: write
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.review && github.event.pull_request.head.sha || '' }}
       - name: Open or comment on the tracking Issue
         env:
           FORGE_TOKEN: ${{ github.token }}
