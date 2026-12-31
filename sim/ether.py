@@ -133,6 +133,7 @@ class Ether:
         self._ls = []                         # connected lock-step nodes
         self._ls_joined = 0
         self.joined_us = {}                   # lock-step: node name -> broker time of its latest join (its millis() 0)
+        self._lose = {}                       # (src, dst) -> [packets seen, numbers to lose] (lose())
         self._hold_us = None                  # lock-step: time advances no further than this (hold_at), None: free
 
     # ------------------------------------------------------------------ control API
@@ -151,6 +152,12 @@ class Ether:
             for k in ((a, b), (b, a)) if both else ((a, b),):
                 if k in self.links:
                     self.links[k].loss = loss
+
+    def lose(self, a, b, nth):
+        """Of the packets `a` sends from now on, `b` loses those numbered in `nth` (0: the next one). set_loss() picks its
+        losses at random; a test that needs a gap at a known place, and no other, uses this."""
+        with self.lock:
+            self._lose[(a, b)] = [0, set(nth)]
 
     def inject(self, dst, data, rssi=-80.0, snr=8.0):
         """Deliver raw bytes to node `dst` as if they had just been received over the air (no sender, no
@@ -450,6 +457,11 @@ class Ether:
                      lock_us=start + lock_window_us(sf, bw))
             if dst.tx_until_us > start:
                 r["corrupt"] = "dst transmitting"
+            chosen = self._lose.get((src.name, dst.name))
+            if chosen is not None:
+                if chosen[0] in chosen[1]:
+                    r["corrupt"] = r["corrupt"] or "loss"
+                chosen[0] += 1
             for other in dst.receptions:
                 # A node's own transmissions cannot overlap on air (the radio sends one at a time); an overlap with
                 # its previous one is clock jitter between the node and the broker, not a collision.

@@ -239,6 +239,28 @@ def test_an_answer_for_an_earlier_block_is_not_read_against_this_one():
     assert [c[0] for c in ifc.calls] == [[0, 1, 2, 3], [4, 5, 6, 7], [8, 9, 10]], "no frame is sent twice for it"
 
 
+def test_a_stale_answer_and_then_the_blocks_own_counts_no_lost_answer():
+    # The counts of CI run 1090 (Issue #210): block 0 heard backwards, frames 5 and 9 lost once, and block 2's first answer
+    # preceded by the old one to block 1. The target's own answer still came within the wait, so nothing was lost: "lost" counts
+    # waits that ended with no answer, not sends beyond a block's first.
+    m, t, ifc, ctl, logs = build(block=4)
+    m.start()
+    lost, heard = {5, 9}, []
+    ifc.drop = lambda idx, n: idx in lost and (lost.discard(idx) or True)
+    ifc.reorder = True
+
+    def answer(raw):
+        ifc.reorder = False   # only block 0's first try
+        heard.append(raw)
+        first_of_block_2 = len(heard) == 5
+        return [heard[3], raw] if first_of_block_2 else [raw]
+    ifc.on_answer = answer
+    assert m.run() == "complete"
+    assert [c[0] for c in ifc.calls] == [[0, 1, 2, 3], [0, 1, 2, 3], [4, 5, 6, 7], [5, 7], [8, 9, 10], [9, 10]]
+    got = {k: m.stats[k] for k in ("frames", "resent", "blocks", "answers", "stale", "lost")}
+    assert got == {"frames": 19, "resent": 5, "blocks": 3, "answers": 6, "stale": 1, "lost": 0}
+
+
 def test_a_bulk_frame_or_a_strangers_answer_is_not_an_answer():
     m, t, ifc, ctl, logs = build(block=4)
     stranger = bulk.answer(bulk.keys(b"x" * 16), t.no, 0, 4, 0xF)

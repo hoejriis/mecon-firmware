@@ -1,9 +1,12 @@
 # Headroom floor for nRF52 (ci/size_check.py): independent of the rows below, the workflow fails an nRF52 build that leaves under
 # 4,096 B of its flash part free and warns under 8,192 B. The part size is the one the build itself reports, so a row cannot
 # be raised past a full part to make the check pass; the build has to shrink.
-# Size budget per target environment: the most flash and static RAM a build may use, in bytes.
-# The target-boards workflow fails when a build goes over its budget. Raise a budget in the same PR that
-# needs it, and say why in the commit message. Seeded 2026-10-21 from main (dd5c9c44): use + 4 KB, rounded up
+# Size budget per target environment: the flash and static RAM the build used when last measured, in bytes.
+# The target-boards workflow fails when a build is over its row by more than its family's margin (MARGIN in ci/size_check.py:
+# 8 KB of flash on ESP32, 6 KB on nRF52, 1 KB of static RAM on both). The nightly measures the builds and opens a pull request that
+# sets the rows (ci/size_baseline.py), so a change within the margin does not edit this file. A change that needs more raises
+# the row to the measured use, rounded up to a whole KB, and says why in its commit message.
+# The notes below are the history of the rows from before that. Seeded 2026-10-21 from main (dd5c9c44): use + 4 KB, rounded up
 # to a whole KB. The Heltec V3 and V4 rows were set 2026-10-31 for the rebuilt IDF libraries (docs/PLATFORM.md), same rule.
 # The ESP32 Heltec rows that carry the LoRa update path (docs/contract/LORA_UPDATES.md, src/helpers/updates/UpdFeatures.h) were raised
 # to the measured use rounded up to a whole KB. The nRF52 builds do not carry it, and their rows are unchanged.
@@ -175,10 +178,12 @@
 # 1,634,304 B with RAM 94,228 B, heltec_v4_room_server 1,614,288 B. Rounded up to a whole KB, one more where that left no room.
 # WioTrackerL1_companion_radio_ble compiles its own sources at -Os (Issue #90): 587,912 B of flash measured, rounded up to a whole KB, and
 # one more for hello's build members (Issue #203, +864 B at -Os). RAM unchanged.
+# A change of duty band starts the hour again (Issue #223): main CI (9ef3ac89) measured Heltec_v3_companion_radio_wifi flash
+# 1,465,400 B, 56 B over; PR CI does not build that env. Raised to the measured use rounded up to a whole KB; RAM unchanged.
 Heltec_v3_companion_radio_ble           1478656     128000
 Heltec_v3_companion_radio_standalone    1891328     150528
 Heltec_v3_companion_radio_usb            732160      41984
-Heltec_v3_companion_radio_wifi          1465344     124928
+Heltec_v3_companion_radio_wifi          1466368     124928
 Heltec_v3_repeater                      1646592      95232
 Heltec_v3_room_server                   1627136      98304
 heltec_v4_companion_radio_ble           1498112     128000
