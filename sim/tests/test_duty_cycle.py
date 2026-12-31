@@ -157,6 +157,50 @@ def test_frequency_change_applies_without_reboot(ether, nodes):
     assert total <= 0.10
 
 
+def used_ms(cli):
+    m = BAND.match(cli.command("get dutycycle"))
+    assert m
+    return m.group(1), int(m.group(5))
+
+
+@pytest.mark.lockstep(quantum_us=10000)
+def test_a_band_change_starts_the_hour_again_at_the_new_limit(ether, nodes):
+    """Issue #223: the 10 % band's hour, seeded at 360 s, silenced a node in a 1 % band for most of an hour."""
+    e = ether
+    rep = nodes("repeater", "rp", ether_path=e.path, seed=3, rtc=RTC).start()
+    cli = CliClient(rep)
+    assert e.wait_until_us(e.now_us() + 60e6)
+    assert e.tx_of("rp"), "it sends in the 10 % band first"
+    band, used = used_ms(cli)
+    assert band == "869.400-869.650" and used > 300000
+    assert cli.command("tempradio 868.1,125,10,5,120").startswith("OK")
+    assert e.wait_until_us(e.now_us() + 3e6)
+    band, used = used_ms(cli)
+    assert band == "868.000-868.600" and used == 36000, (band, used)
+    # A 1.3 s advert needs five bins of the new seed to age out, 2.5 minutes; the next one was due within 2.
+    start = e.now_us()
+    assert e.wait_until_us(start + 330e6)
+    assert [t for t in e.tx_of("rp") if t.start_us >= start], "nothing sent in 5.5 minutes"
+    cli.close()
+
+
+@pytest.mark.lockstep(quantum_us=10000)
+def test_a_change_within_the_band_keeps_the_hour(ether, nodes):
+    e = ether
+    rep = nodes("repeater", "rp", ether_path=e.path, seed=3, rtc=RTC).start()
+    cli = CliClient(rep)
+    assert e.wait_until_us(e.now_us() + 300e6)
+    band, before = used_ms(cli)
+    assert band == "869.400-869.650" and before < 345000, "part of the seed has aged out: %d ms" % before
+    assert cli.command("tempradio 869.525,250,9,5,120").startswith("OK")
+    assert e.wait_until_us(e.now_us() + 3e6)
+    band, after = used_ms(cli)
+    assert band == "869.400-869.650" and after <= before + 2000, (before, after)
+    assert cli.command("set dutycycle 5").startswith("OK")     # the user's own limit
+    assert used_ms(cli)[1] <= before + 2000
+    cli.close()
+
+
 # ---------------------------------------------------------------------------------------------- room server
 @pytest.mark.lockstep()
 def test_room_server_gets_the_floor_too(ether, nodes):

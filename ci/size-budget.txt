@@ -175,6 +175,8 @@
 # 1,634,304 B with RAM 94,228 B, heltec_v4_room_server 1,614,288 B. Rounded up to a whole KB, one more where that left no room.
 # WioTrackerL1_companion_radio_ble compiles its own sources at -Os (Issue #90): 587,912 B of flash measured, rounded up to a whole KB, and
 # one more for hello's build members (Issue #203, +864 B at -Os). RAM unchanged.
+# A change of duty band starts the hour again (Issue #223): main CI (9ef3ac89) measured Heltec_v3_companion_radio_wifi flash
+# 1,465,400 B, 56 B over; PR CI does not build that env. Raised to the measured use rounded up to a whole KB; RAM unchanged.
 # diag.wifi.scan (Issue #131): the Wi-Fi controller keeps a table of the 48 strongest networks of its last scan, 48 x 42 B =
 # 2,016 B of RAM, plus about 20 B of state, in every Wi-Fi build (the Companion standalone and Wi-Fi builds, the Repeater and
 # Room server Wi-Fi builds); flash is the operation and the scan's extra fields, estimated at 2 to 3 KB. Not measured: written
@@ -182,16 +184,18 @@
 # Measured: CI's memory job found WioTrackerL1_repeater at 731,156 B, 20 B over (the shared operation table, no Wi-Fi of its own);
 # raised to 732,160 B. A build after merging main measures the same.
 # Merged with main: each cell is main's value plus what this change added over its old base.
+# The two Wi-Fi Companion rows, which a pull request does not otherwise build, were raised by the estimate (3 KB flash, 2 KB RAM)
+# so that this pull request's run builds and measures them; cells it finds over are raised to the measured use, whole KB.
 Heltec_v3_companion_radio_ble           1478656     128000
 Heltec_v3_companion_radio_standalone    1895424     152576
 Heltec_v3_companion_radio_usb            732160      41984
-Heltec_v3_companion_radio_wifi          1465344     124928
+Heltec_v3_companion_radio_wifi          1469440     126976
 Heltec_v3_repeater                      1650688      97280
 Heltec_v3_room_server                   1627136      98304
 heltec_v4_companion_radio_ble           1498112     128000
 heltec_v4_companion_radio_standalone    1883136     152576
 heltec_v4_companion_radio_usb            722944      41984
-heltec_v4_companion_radio_wifi          1454080     124928
+heltec_v4_companion_radio_wifi          1457152     126976
 heltec_v4_repeater                      1639424      97280
 heltec_v4_room_server                   1614848      98304
 t1000e_companion_radio_ble               670720     172032

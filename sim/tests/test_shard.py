@@ -69,3 +69,4 @@ def test_the_workflow_runs_every_shard():
     # a full run's plan (the plan job) lists every shard
     assert "ids='%s'" % " ".join(str(i) for i in range(SHARDS)) in wf
     assert re.search(r"pytest sim/tests --shard \$\{\{ matrix\.shard\.id \}\}/%d\b" % SHARDS, wf)
+    assert "shards=%d; if" % SHARDS in wf   # the nightly's report expects every shard
