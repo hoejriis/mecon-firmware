@@ -138,7 +138,8 @@ private:
     char pwd[MqttProfile::PWD_BUF];
     Result result;
     bool up;                            // the transport opened (with TLS: the handshake done and the anchor satisfied)
-    int32_t code;                       // the raw code of a failure: the TLS library's, or PubSubClient's state
+    int32_t code;                       // the raw code of a failure: the resolver's, the TLS library's, or PubSubClient's state
+    uint32_t dns_ms;                    // how long the lookup of `host` took
   };
   ConnectJob _job;
   MqttWsClient _ws;                  // PubSubClient's connection for a ws profile; it wraps MqttNet's
@@ -171,12 +172,14 @@ private:
   uint32_t _cli_open_at = 0;         // requests before this are ignored: a retained one is replayed to every new subscriber
   void attempt(const MqttAction& a);
   void takeResult();
-  // The debug ring's mqtt and tls events (docs/contract/DEBUG.md section 5).
+  // The debug ring's mqtt, dns, tls and mdns events (docs/contract/DEBUG.md section 5).
   void connectFailed(uint32_t now, MqttFail why, int code = 0);
   void noteSessionEnd();
+  void noteBrowse();
   uint32_t _attempt_at = 0;
   bool _said_up = false;             // a session was written down and its end was not yet
   uint8_t _said_profile = 0;
+  MqttCore::BrowseCounts _said_browse = {};   // the counts last written down
   int32_t _drop_code = 0;            // PubSubClient's state when it lost the session, 0 when it did not
   void cancelAttempt();
   void runConnect();                 // the job body, on the worker

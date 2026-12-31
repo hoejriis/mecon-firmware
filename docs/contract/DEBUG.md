@@ -1,6 +1,6 @@
 # Debugging a device over its link
 
-> **Status: version 1 (2026-12-25), partly built, on `main` and in no release yet.** Built: the ring, the `debug` stream, `debug.list`, the rules of section 1 and the `boot`, `wifi`, `ble`, `provision`, `config`, `mqtt`, `tls` and `update` events of section 5. Not built: `diag.wifi.scan`, and the `dns` and `mdns` events. Each part loses its mark when a release carries it.
+> **Status: version 1 (2026-12-25), partly built, on `main` and in no release yet.** Built: the ring, the `debug` stream, `debug.list`, the rules of section 1 and the `boot`, `wifi`, `ble`, `provision`, `config`, `mqtt`, `dns`, `tls`, `mdns` and `update` events of section 5. Not built: `diag.wifi.scan`. Each part loses its mark when a release carries it.
 
 A device that cannot join its Wi-Fi, reach its broker or finish an update often says no more than `backoff`, `last=other` or nothing at all. This page defines what a device reports, so that whoever holds a key to it can tell why: the Reader, an agent or a manager. It is reported over the USB cable or any other link the device answers on.
 
@@ -70,7 +70,6 @@ A device that cannot join its Wi-Fi, reach its broker or finish an update often 
 | `wifi` | `joined` | `profile`, `rssi`, `ip`, `ms` (from `join`) |
 | `wifi` | `drop` | `profile` (`null` when no join was under way), `code` (the ESP-IDF disconnect reason), `name` (`not-found`, `auth`, `timeout`, `other`, or `left` for the device's own leave) |
 | `wifi` | `backoff` | `ms` (until the next attempt), `why` (`none-heard`, `cooling`, `no-profile`) |
-| `dns` | `result` | `host`, `ok`, `code`, `ms` *(not built)* |
 | `ble` | `connect` | A central connected; it has not paired yet |
 | `ble` | `authenticated` | The link is encrypted with the device's PIN, now or when the bond was made |
 | `ble` | `auth-failed` | `code` (the stack's raw status), `name` (`pin`, `auth`, `key-missing`, `timeout`, `other`) |
@@ -80,10 +79,11 @@ A device that cannot join its Wi-Fi, reach its broker or finish an update often 
 | `provision` | `failed` | `why` (the operation's error code) |
 | `config` | `write` | `key`, `ok`: one entry for each key a `config.apply` wrote. Never the value |
 | `mqtt` | `connect` | `profile`, `port`, `tls`, `host` (the profile's host, or the address of a broker found on the LAN) |
+| `dns` | `result` | `ok`, `ms`, `host`, `code` (the resolver's error code when the lookup failed; `null` when it gave none or did not fail): the lookup of a broker's name. An address needs none, and an update's download says `download-dns` in `update`/`failed` |
 | `tls` | `result` | `profile`, `ok`, `code` (the TLS library's error code when the handshake failed; `null` when it gave none or did not fail), `verify` (`verified`; `no-anchor`: encrypted, the broker not authenticated; `anchor-mismatch`: the certificate does not satisfy the anchor, one out of its dates included; `null` when the handshake failed) |
 | `mqtt` | `session` | `profile`, `ok`, `code` (the MQTT connect return code: 0 accepted, 1 to 5 refused; `null` when the broker gave none), `name` when it failed (`dns`, `tcp`, `tls`, `pin`, `ws`, `auth`, `timeout`, `lost`), `ms` (from `connect`) |
 | `mqtt` | `drop` | `profile`, `code` (the MQTT client's state when it lost the session, `null` when it did not), `name` (`dropped`; `silent`: nothing came back through it; `posture`; `link`: the network went; `left`: the device ended it) |
-| `mdns` | `browse` | `found`, `cand`, `site`, `addr`, `plain` (the counts of `mqtt.status`) *(not built)* |
+| `mdns` | `browse` | `found`, `cand`, `site`, `addr`, `plain` (the counts of `mqtt.status`). Written when they differ from the last ones written: with no broker about there is a browse every minute, and the same counts again would push the rest out of the ring |
 | `update` | `received` | `job`: an offer was accepted |
 | `update` | `downloading` | `job`: the first bytes arrived, or a paused transfer goes on |
 | `update` | `verified` | `job`: the image in the slot has the manifest's digest |

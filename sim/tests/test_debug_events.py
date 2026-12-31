@@ -1,4 +1,5 @@
-"""What the debug ring says of the BLE link, a provisioning, a configuration write, the broker session and an update job
+"""What the debug ring says of the BLE link, a provisioning, a configuration write, the broker session (its name lookup and
+its discovery included) and an update job
 (docs/contract/DEBUG.md section 5), read back with debug.list and off the debug stream on the simulated board.
 
 The simulated BLE link has no radio, so its entries carry no raw code (null) and only the reason; the codes and their
@@ -10,12 +11,13 @@ import time
 
 import pytest
 
-from sim.harness import CompanionClient, PairingRejected
-from test_companion_mqtt import PLAIN, TLS, _tools, brokers, static, wait_status  # noqa: F401  (brokers and _tools are fixtures)
+from sim.harness import CompanionClient, MqttEnv, PairingRejected, node_log
+from test_companion_mqtt import PLAIN, TLS, _tools, brokers, discovery, static, wait_status  # noqa: F401  (brokers and _tools are fixtures)
 from test_debug_stream import check, debug_events, iface
 from test_deployment_authority import Dev, provision_args, wrap
 from test_mqtt_broker_roles import boot_wifi
 from test_update_install import NEW, OLD, declare, image, job_get, offer, push, stage, start
+from test_update_download import Server, offer_url, wait_state
 from test_updates import Dev as UDev
 
 import mecon_iface  # noqa: E402  (tools/, on the path once test_debug_stream is imported)
@@ -207,6 +209,103 @@ def test_a_session_the_device_ends_itself_says_left(nodes, tmp_path, brokers):  
     assert c.cli("set mqtt.enabled off").startswith(">")
     drop = wait_for(lambda: [e for e in of(ring(i.request), "mqtt") if e[0] == "mqtt/drop"], "the end of the session")
     assert drop == [("mqtt/drop", {"code": None, "profile": 0, "name": "left"})], drop
+
+
+@pytest.mark.timescale(10)
+def test_the_lookup_of_a_brokers_name_is_listed_between_the_connect_and_the_session(nodes, tmp_path, brokers):  # noqa: F811
+    brokers("evd", "127.0.0.2")
+    n, c, i = broker_node(nodes, tmp_path, "evd", static(0, "broker.test", PLAIN, 50))
+    got = wait_for(lambda: (lambda e: e if len(e) >= 3 else None)(of(ring(i.request), "mqtt", "dns")), "a failed lookup", 30)
+    assert got[1][1].pop("ms") >= 0 and got[2][1].pop("ms") >= 0
+    code = got[1][1].pop("code")
+    assert isinstance(code, int) and code != 0, "the resolver's own code: %s" % code
+    assert got[:3] == [("mqtt/connect", {"profile": 0, "port": PLAIN, "tls": False, "host": "broker.test"}),
+                       ("dns/result", {"ok": False, "host": "broker.test"}),
+                       ("mqtt/session", {"code": None, "profile": 0, "ok": False, "name": "dns"})], got
+    MqttEnv(str(tmp_path / "evd.mqtt")).host("broker.test", "127.0.0.2")
+    wait_status(c, "connected", 60)
+    last = of(ring(i.request), "dns")[-1]
+    assert last[1].pop("ms") >= 0
+    assert last == ("dns/result", {"code": None, "ok": True, "host": "broker.test"}), last
+
+
+@pytest.mark.timescale(10)
+def test_an_address_needs_no_lookup(nodes, tmp_path, brokers):  # noqa: F811
+    brokers("eva", "127.0.0.2")
+    n, c, i = broker_node(nodes, tmp_path, "eva", static(0, "127.0.0.2", PLAIN, 50))
+    wait_status(c, "connected")
+    assert of(ring(i.request), "dns") == []
+
+
+@pytest.mark.timescale(10)
+def test_a_lookup_whose_attempt_was_given_up_is_still_listed(nodes, tmp_path):
+    env = MqttEnv(str(tmp_path / "evg.mqtt"))
+    n, c, i = broker_node(nodes, tmp_path, "evg", static(0, "broker.test", PLAIN, 50))
+    env.pause("dns")
+    env.host("broker.test", "127.0.0.2")
+    wait_for(lambda: "SIMMQTT paused dns" in node_log(n), "the job to stop after its lookup", 60)
+    before = len(of(ring(i.request), "dns"))   # any that failed before the name was there
+    assert c.cli("set mqtt.enabled off").startswith(">")
+    env.release()
+    got = wait_for(lambda: of(ring(i.request), "dns")[before:], "the lookup of the attempt given up")
+    assert got[0][1].pop("ms") >= 0
+    assert got == [("dns/result", {"code": None, "ok": True, "host": "broker.test"})], got
+
+
+@pytest.mark.timescale(100)
+def test_a_browse_is_listed_when_it_finds_something_else_than_the_last_one(nodes, tmp_path):
+    env = MqttEnv(str(tmp_path / "evb.mqtt"))
+    n, c, i = broker_node(nodes, tmp_path, "evb", discovery(0, "alpha", "00" * 32, 50))
+    nothing = ("mdns/browse", {"found": 0, "cand": 0, "site": 0, "addr": 0, "plain": 0})
+    wait_for(lambda: node_log(n).count("SIMMQTT browse\n") >= 4, "four browses", 30)
+    assert of(ring(i.request), "mdns") == [nothing], "the same nothing again is not written again"
+    env.advertise("beta", "127.0.0.5", PLAIN)
+    env.advertise("alpha", "127.0.0.6", PLAIN, secure=False)
+    got = wait_for(lambda: of(ring(i.request), "mdns")[1:], "the browse that heard two brokers", 30)
+    assert got == [("mdns/browse", {"found": 2, "cand": 0, "site": 1, "addr": 0, "plain": 1})], got
+    env.withdraw("beta", "127.0.0.5", PLAIN)
+    env.withdraw("alpha", "127.0.0.6", PLAIN, secure=False)
+    assert wait_for(lambda: of(ring(i.request), "mdns")[2:], "the browse that heard none again", 30) == [nothing]
+
+
+@pytest.mark.timescale(10)
+def test_a_signed_subscriber_sees_a_refused_login_and_a_failed_download_and_no_secret(nodes, tmp_path, brokers):  # noqa: F811
+    brokers("evs", "127.0.0.2", users={"user-not-to-be-seen": "right-broker-password"})
+    query = "sig=signature-not-to-be-seen&token=token-not-to-be-seen"
+    server = Server()
+    server.paths["/i.bin?" + query] = (404, b"gone", True)
+    try:
+        n, c, i = broker_node(nodes, tmp_path, "evs", static(0, "broker.test", PLAIN, 50, user="user-not-to-be-seen",
+                                                             pwd="wrong-broker-password"))
+        MqttEnv(str(tmp_path / "evs.mqtt")).host("broker.test", "127.0.0.2")
+        c.close()
+        d = UDev(n)
+        r = offer_url(d, stage(d, image(9000)), "http://127.0.0.1:%d/i.bin?%s" % (server.port, query), rid="ev-url")
+        assert r["status"] == "ok", r
+        job = wait_state(d, r["result"]["job"], ("failed",))
+        assert job["state"] == "failed" and job["result"]["error"] == "download-status", job
+        d.c.close()
+        d = Dev(n)
+        assert d.provision()["status"] == "ok"
+        r = d.send(wrap(d.node_key, "sub.start", {"stream": "debug", "lifetime_s": 600}, job=10, nonce=d.nonce()))
+        assert r["status"] == "ok", r
+
+        def refused(e):
+            return e["sub"] == "mqtt" and e["ev"] == "session" and e.get("name") == "auth"
+        seen = [check(e) for e in debug_events(d.i, 30.0, until=refused)]
+        if not any(e["ev"] == "failed" for e in seen):   # both are in the history; which comes last varies
+            seen += [check(e) for e in debug_events(d.i, 30.0, until=lambda e: e["ev"] == "failed")]
+        assert any(refused(e) and e["code"] == 5 for e in seen), seen
+        assert ("update/failed", {"job": "ev-url", "why": "download-status"}) in of(seen, "update"), seen
+        assert of(seen, "dns"), seen
+        seen += [check(e) for e in debug_events(d.i, 1.0)]   # the rest of the history: a full queue answers busy
+        r = d.send(wrap(d.node_key, "debug.list", {"from": 0}, job=11, nonce=d.nonce()))
+        assert r["status"] == "ok", r
+        text = json.dumps(seen) + json.dumps(r)
+        for secret in ("not-to-be-seen", "broker-password", "i.bin", "mecon-"):   # mecon-<node id>: the client id
+            assert secret not in text, (secret, text)
+    finally:
+        server.close()
 
 
 # ------------------------------------------------------------------ an update job

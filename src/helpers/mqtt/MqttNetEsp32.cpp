@@ -244,10 +244,13 @@ public:
 
   bool resolve(const char* host, uint32_t& addr) override {
     IPAddress ip;
-    if (WiFi.hostByName(host, ip) != 1) return false;
+    _dns_error = 0;
+    const int r = WiFi.hostByName(host, ip);   // 1: found; otherwise 0 or, on newer cores, the resolver's error
+    if (r != 1) { _dns_error = r; return false; }
     addr = ((uint32_t)ip[0] << 24) | ((uint32_t)ip[1] << 16) | ((uint32_t)ip[2] << 8) | (uint32_t)ip[3];
     return addr != 0;
   }
+  int32_t dnsError() const override { return _dns_error; }
 
   void browseBegin() override {
     // The responder is started once and kept: restarting it for every browse costs a task and heap each time.
@@ -301,6 +304,7 @@ public:
 #endif
   }
 
+  int32_t _dns_error = 0;
   int32_t _tls_error = 0;
   int32_t tlsError() const override { return _tls_error; }
 

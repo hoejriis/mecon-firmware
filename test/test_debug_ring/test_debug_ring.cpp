@@ -308,6 +308,12 @@ TEST_F(DebugRingTest, TheNumbersOfTheEventsBeforeAreKept) {
   EXPECT_EQ((int)E_UPDATE_FAILED, 22);
   EXPECT_STREQ(evDef(E_UPDATE_FAILED).sub, "update");
   EXPECT_STREQ(evDef(E_UPDATE_FAILED).ev, "failed");
+  EXPECT_STREQ(evDef(E_DNS_RESULT).sub, "dns");
+  EXPECT_STREQ(evDef(E_DNS_RESULT).ev, "result");
+  EXPECT_TRUE(evDef(E_DNS_RESULT).has_code);
+  EXPECT_STREQ(evDef(E_MDNS_BROWSE).sub, "mdns");
+  EXPECT_STREQ(evDef(E_MDNS_BROWSE).ev, "browse");
+  EXPECT_FALSE(evDef(E_MDNS_BROWSE).has_code);
   EXPECT_STREQ(evDef(E_MQTT_DROP).ev, "drop");
   EXPECT_STREQ(evDef(E_CONFIG_WRITE).sub, "config");
 }

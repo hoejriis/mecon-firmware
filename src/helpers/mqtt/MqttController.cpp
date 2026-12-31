@@ -252,7 +252,12 @@ void MqttController::connectEntry(void* self) { static_cast<MqttController*>(sel
 // PubSubClient are handed to the main loop. It uses only the request copy in `_job`, the network and PubSubClient.
 void MqttController::runConnect() {
   ConnectJob& j = _job;
-  if (j.resolve && !_net->resolve(j.host, j.addr)) { j.result = ConnectJob::Dns; return; }
+  if (j.resolve) {
+    const uint32_t t0 = millis();
+    const bool found = _net->resolve(j.host, j.addr);
+    j.dns_ms = millis() - t0;
+    if (!found) { j.code = _net->dnsError(); j.result = ConnectJob::Dns; return; }
+  }
   if (_job_cancel) { j.result = ConnectJob::Cancelled; return; }
   MqttOpenArgs oa;
   oa.tls = j.tls;
@@ -313,6 +318,12 @@ void MqttController::takeResult() {
   ConnectJob& j = _job;
   free(j.ca);   // the CA copy is the job's: nothing holds it once the job is over
   j.ca = nullptr;
+  if (j.resolve) {   // the lookup is the job's first step: it was done, whether or not the attempt is still wanted
+    const bool ok = j.result != ConnectJob::Dns;
+    Debug::Rec r(Debug::E_DNS_RESULT);
+    if (!ok && j.code) r.code(j.code);
+    r.boolean("ok", ok).unum("ms", j.dns_ms).str("host", j.host);   // the host last, as in mqtt/connect
+  }
   const bool wanted = !_job_cancel && _core.state() == MqttState::Connecting;
   if (j.result == ConnectJob::Ok) {
     _open = true;
@@ -503,6 +514,7 @@ void MqttController::loop() {
       for (int k = 0; k < n; k++) _core.browseObserve(found[k].addr, found[k].port, found[k].secure, found[k].site);
       _core.browseDone(now);
       _net->browseRaw(_browse_raw, _browse_noaddr);   // the same browse as the core's counts
+      noteBrowse();
     }
   }
 
@@ -527,6 +539,17 @@ void MqttController::loop() {
     default:
       break;
   }
+}
+
+// A browse in the debug ring, when it found something else than the one written before it: with no broker about there is
+// one every minute, and the same counts over and over would push the rest of the boot out of the ring.
+void MqttController::noteBrowse() {
+  const MqttCore::BrowseCounts& b = _core.lastBrowse();
+  const MqttCore::BrowseCounts& s = _said_browse;
+  if (s.valid && b.found == s.found && b.cand == s.cand && b.site == s.site && b.addr == s.addr && b.plain == s.plain) return;
+  _said_browse = b;
+  Debug::Rec(Debug::E_MDNS_BROWSE).unum("found", b.found).unum("cand", b.cand).unum("site", b.site).unum("addr", b.addr)
+      .unum("plain", b.plain);
 }
 
 // One probe: a fresh 8-byte nonce as 16 hex digits, QoS 0, not retained, on the device's own probe topic (#804).

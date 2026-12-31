@@ -39,6 +39,8 @@ public:
   virtual bool linkUp() = 0;
   // Blocking, bounded by the platform's DNS timeout. IPv4 only.
   virtual bool resolve(const char* host, uint32_t& addr) = 0;
+  // Why the last resolve() answered false: the resolver's raw error code, 0 when it gave none. Read by the job that resolved.
+  virtual int32_t dnsError() const { return 0; }
   // Asynchronous browse of _secure-mqtt._tcp and _mqtt._tcp. browseBegin() returns at once; browsePoll() returns -1
   // while the browse runs, then the number of responders written to `out` (at most `max`). The mDNS responder is
   // initialised on the first browse and stays initialised.

@@ -9,7 +9,7 @@
     "seq": {"type": "integer", "minimum": 0, "description": "The entry's number, counted per boot from 0 (not the event envelope's seq)"},
     "up_ms": {"type": "integer", "minimum": 0, "description": "Milliseconds since boot when the entry was written"},
     "ts": {"type": ["integer", "null"], "description": "Unix seconds when the entry was written; null while the device clock was not set"},
-    "sub": {"enum": ["boot", "wifi", "ble", "provision", "config", "mqtt", "tls", "update"], "description": "The subsystem; more are added as their events are"},
+    "sub": {"enum": ["boot", "wifi", "ble", "provision", "config", "mqtt", "tls", "update", "dns", "mdns"], "description": "The subsystem; more are added as their events are"},
     "ev": {"type": "string", "pattern": "^[a-z-]{1,16}$", "description": "The event, one of the sub's in DEBUG.md section 5"},
     "code": {"type": ["integer", "null"], "description": "The platform's raw code, on the events that carry one; null when the platform gave none"},
     "cut": {"const": true, "description": "A member did not fit the entry and was left out"},
@@ -42,6 +42,11 @@
     "tls": {"type": "boolean"},
     "host": {"type": "string"},
     "verify": {"enum": ["verified", "no-anchor", "anchor-mismatch", null]},
-    "job": {"type": "string"}
+    "job": {"type": "string"},
+    "found": {"type": "integer", "minimum": 0, "description": "Brokers the browse heard"},
+    "cand": {"type": "integer", "minimum": 0},
+    "site": {"type": "integer", "minimum": 0},
+    "addr": {"type": "integer", "minimum": 0},
+    "plain": {"type": "integer", "minimum": 0}
   }
 }

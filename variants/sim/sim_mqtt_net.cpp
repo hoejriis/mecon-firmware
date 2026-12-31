@@ -25,6 +25,7 @@
 #include <netinet/in.h>
 #include <netinet/tcp.h>
 #include <arpa/inet.h>
+#include <netdb.h>
 #include <poll.h>
 #include <fcntl.h>
 #include <unistd.h>
@@ -371,6 +372,7 @@ class SimNet : public MqttNet {
   SimWorker _w;
   bool _browsing = false;
   unsigned long _browse_at = 0;
+  int32_t _dns_error = 0;   // why the last resolve() answered false
 public:
   bool asyncStart(void (*job)(void*), void* arg) override { return _w.start(job, arg); }
   bool asyncIdle() override { return _w.idle(); }
@@ -378,8 +380,10 @@ public:
   bool linkUp() override { return WiFi.status() == WL_CONNECTED; }
   bool loopbackLan() override { return true; }   // the test brokers listen on 127.0.0.N
 
+  int32_t dnsError() const override { return _dns_error; }
   bool resolve(const char* host, uint32_t& addr) override {
     bool found = false;
+    _dns_error = 0;
     {
       std::lock_guard<std::mutex> l(g_rows_mu);   // not held across the pause: the main loop's browse needs it
       reload();
@@ -393,6 +397,7 @@ public:
       }
     }
     if (found) { pausePoint("dns"); return true; }
+    _dns_error = EAI_NONAME;   // what the host's own resolver says of a name nobody has
     fprintf(stderr, "SIMMQTT resolve-fail name=%s\n", host);
     fflush(stderr);
     return false;

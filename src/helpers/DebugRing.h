@@ -45,6 +45,8 @@ enum Ev : uint8_t {
   E_UPDATE_VERIFIED,
   E_UPDATE_APPLIED,
   E_UPDATE_FAILED,
+  E_DNS_RESULT,
+  E_MDNS_BROWSE,
   E_COUNT
 };
 struct EvDef {
@@ -77,6 +79,8 @@ inline const EvDef& evDef(uint8_t e) {
     {"update", "verified", false},
     {"update", "applied", false},
     {"update", "failed", false},
+    {"dns", "result", true},
+    {"mdns", "browse", false},
   };
   return T[e < E_COUNT ? e : 0];
 }
