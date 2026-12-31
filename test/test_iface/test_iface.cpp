@@ -1,11 +1,23 @@
 #include <gtest/gtest.h>
+#include <stdlib.h>
 #include <string.h>
+#include <new>
 #include <string>
 #include <vector>
 #include "helpers/iface/IfaceDispatch.h"
 #include "helpers/iface/IfaceFrames.h"
 
 using namespace Iface;
+
+// The allocations that may fail (new (std::nothrow)), so a test can take the memory away.
+static bool g_no_memory = false;
+void* operator new(size_t n, const std::nothrow_t&) noexcept { return g_no_memory ? nullptr : malloc(n ? n : 1); }
+void operator delete(void* p) noexcept { free(p); }
+void operator delete(void* p, size_t) noexcept { free(p); }
+void* operator new(size_t n) {
+  if (void* p = malloc(n ? n : 1)) return p;
+  throw std::bad_alloc();
+}
 
 static Status parse(const std::string& s, Request& r) {
   static RequestDoc doc;
@@ -42,6 +54,28 @@ TEST(IfaceEnvelope, UnsupportedVersionKeepsTheId) {
   EXPECT_EQ(ST_INVALID, parse(R"({"id":"a","op":"hello"})"));
 }
 
+TEST(IfaceEnvelope, AVersionIsAWholeNumberUpToAMillion) {
+  EXPECT_EQ(ST_UNSUPPORTED_VERSION, parse(R"({"v":1000000,"id":"a","op":"hello"})"));
+  EXPECT_EQ(ST_INVALID, parse(R"({"v":1000001,"id":"a","op":"hello"})"));
+  EXPECT_EQ(ST_INVALID, parse(R"({"v":-1,"id":"a","op":"hello"})"));
+}
+
+// The caller may hand in the record of the request before: nothing of it is left when this one cannot be read.
+TEST(IfaceEnvelope, AFailedParseLeavesNothingOfTheRequestBefore) {
+  Request r;
+  const char* before = R"({"v":1,"id":"old","op":"config.get","args":{}})";
+  ASSERT_EQ(ST_OK, parse(before, r));
+  EXPECT_EQ(ST_INVALID, parse("garbage", r));
+  EXPECT_STREQ("", r.id);
+  EXPECT_STREQ("", r.op);
+  EXPECT_FALSE(r.has_id);
+  EXPECT_EQ(-1, r.args);
+  ASSERT_EQ(ST_OK, parse(before, r));
+  EXPECT_EQ(ST_INVALID, parse(R"({"v":1,"id":"a b","op":"hello"})", r));
+  EXPECT_STREQ("", r.id);
+  EXPECT_FALSE(r.has_id);
+}
+
 TEST(IfaceEnvelope, AuthPresentIsRefusedWhateverItHolds) {
   EXPECT_EQ(ST_REFUSED, parse(R"({"v":1,"id":"a","op":"hello","auth":{"sig":"x"}})"));
   EXPECT_EQ(ST_REFUSED, parse(R"({"v":1,"id":"a","op":"hello","auth":null})"));
@@ -58,6 +92,7 @@ TEST(IfaceEnvelope, MissingOrBadOpIsInvalid) {
   EXPECT_EQ(ST_INVALID, parse(R"({"v":1,"id":"a","op":""})"));
   EXPECT_EQ(ST_INVALID, parse(R"({"v":1,"id":"a","op":"he llo"})"));
   EXPECT_EQ(ST_INVALID, parse(R"({"v":1,"id":"a","op":5})"));
+  EXPECT_EQ(ST_OK, parse(R"({"v":1,"id":"a","op":"x"})"));
   EXPECT_EQ(ST_OK, parse(R"({"v":1,"id":"a","op":"a2345678901234567890123456789012"})"));      // 32
   EXPECT_EQ(ST_INVALID, parse(R"({"v":1,"id":"a","op":"a23456789012345678901234567890123"})"));  // 33
 }
@@ -281,6 +316,26 @@ TEST(IfaceEnvelope, ResultSerialization) {
   int full = writeResult(b, sizeof b, "r-1", ST_OK, R"({"x":1})", nullptr);
   EXPECT_EQ(-1, writeResult(b, full, "r-1", ST_OK, R"({"x":1})", nullptr));
   EXPECT_EQ(full, writeResult(b, full + 1, "r-1", ST_OK, R"({"x":1})", nullptr));
+}
+
+// The two refusals that carry a number, whole: an app reads the number to know when, or from where, to go on.
+TEST(IfaceEnvelope, AReplayRefusalCarriesTheMark) {
+  char buf[128];
+  const std::string want = R"({"v":1,"id":"r1","status":"refused","error":"replay","result":{"mark":4294967295}})";
+  ASSERT_EQ((int)want.size(), writeReplayRefusal(buf, sizeof(buf), "r1", 4294967295u));
+  EXPECT_STREQ(want.c_str(), buf);
+  EXPECT_EQ(-1, writeReplayRefusal(buf, want.size(), "r1", 4294967295u)) << "no room for the NUL";
+}
+
+TEST(IfaceEnvelope, ABusyAnswerCarriesItsWaitAndItsErrorWhenItHasOne) {
+  char buf[128];
+  const std::string with = R"({"v":1,"id":"r1","status":"busy","error":"duty-cycle","result":{"wait_s":61}})";
+  ASSERT_EQ((int)with.size(), writeBusyWait(buf, sizeof(buf), "r1", "duty-cycle", 61));
+  EXPECT_STREQ(with.c_str(), buf);
+  EXPECT_EQ(-1, writeBusyWait(buf, with.size(), "r1", "duty-cycle", 61));
+  const std::string without = R"({"v":1,"id":"r1","status":"busy","result":{"wait_s":61}})";
+  ASSERT_EQ((int)without.size(), writeBusyWait(buf, sizeof(buf), "r1", nullptr, 61));
+  EXPECT_STREQ(without.c_str(), buf);
 }
 
 TEST(IfaceEnvelope, EventSerialization) {
@@ -604,6 +659,128 @@ TEST(IfaceDispatch, OnlyExecutedOrAuthoritativeResultsAreRemembered) {
   EXPECT_EQ(ResultCache::HIT, c.find("f", "write.fail", &data, &len));
 }
 
+static Status hOpen(OpContext& c) { P(c.user)->ran++; c.out->key("x"); c.out->beginObject(); return ST_OK; }
+static Status hBusyWait(OpContext& c) { P(c.user)->ran++; c.error = "duty-cycle"; c.wait_s = 61; return ST_BUSY; }
+static Status hBusy(OpContext& c) { P(c.user)->ran++; c.error = "queue-full"; return ST_BUSY; }
+static Status hInvalidWait(OpContext& c) { P(c.user)->ran++; c.error = "bad"; c.wait_s = 61; return ST_INVALID; }
+static Status hFailNoWord(OpContext& c) { P(c.user)->ran++; return ST_FAILED; }
+static Status hFailBig(OpContext& c) { hBig(c); c.error = "disk-full"; return ST_FAILED; }
+static const OpEntry MORE[] = {
+  {"open", hOpen, PRIV_WRITE, true}, {"busy.wait", hBusyWait, PRIV_WRITE, true}, {"busy", hBusy, PRIV_WRITE, true},
+  {"invalid.wait", hInvalidWait, PRIV_WRITE, true}, {"fail.plain", hFailNoWord, PRIV_WRITE, true},
+  {"fail.big", hFailBig, PRIV_WRITE, true},
+};
+
+TEST(IfaceDispatch, AnAnswerThatIsNotOkSaysWhy) {
+  Probe p;
+  Dispatcher d(MORE, 6, auth, &p, &p);
+  EXPECT_EQ(R"({"v":1,"id":"a","status":"failed","error":"result-too-large"})", run(d, req("a", "open"))) << "never sent half open";
+  EXPECT_EQ(R"({"v":1,"id":"a","status":"busy","error":"duty-cycle","result":{"wait_s":61}})", run(d, req("a", "busy.wait")));
+  EXPECT_EQ(R"({"v":1,"id":"a","status":"busy","error":"queue-full"})", run(d, req("a", "busy")));
+  EXPECT_EQ(R"({"v":1,"id":"a","status":"invalid","error":"bad"})", run(d, req("a", "invalid.wait"))) << "only busy has a wait";
+  EXPECT_EQ(R"({"v":1,"id":"a","status":"failed","error":"failed"})", run(d, req("a", "fail.plain")));
+  EXPECT_EQ(R"({"v":1,"id":"a","status":"failed","error":"result-too-large"})", run(d, req("a", "fail.big"), nullptr, 200));
+}
+
+// A busy or invalid answer changed nothing, so the same id runs again.
+TEST(IfaceDispatch, AWriteThatWasBusyOrInvalidIsNotRemembered) {
+  Probe p;
+  Dispatcher d(MORE, 6, auth, &p, &p);
+  ResultCache c;
+  const char* data; size_t len;
+  for (const char* op : {"busy", "busy.wait", "invalid.wait"}) {
+    run(d, req(op, op), &c);
+    EXPECT_EQ(ResultCache::MISS, c.find(op, op, &data, &len)) << op;
+  }
+  run(d, req("o", "open"), &c);   // the handler ran, so this one is
+  EXPECT_EQ(ResultCache::HIT, c.find("o", "open", &data, &len));
+}
+
+TEST(IfaceDispatch, AnIdThatHoldsAnotherOperationsResultRunsNothing) {
+  Probe p;
+  Dispatcher d(TABLE, NT, auth, &p, &p);
+  ResultCache c;
+  run(d, req("k", "write.ok"), &c);
+  EXPECT_EQ(R"({"v":1,"id":"k","status":"invalid","error":"id-in-use"})", run(d, req("k", "write.fail"), &c));
+  EXPECT_EQ(R"({"v":1,"id":"k","status":"invalid","error":"id-in-use"})", run(d, req("k", "read.ok"), &c));
+  d.setCaller(7);
+  EXPECT_EQ(R"({"v":1,"id":"k","status":"invalid","error":"id-in-use"})", run(d, req("k", "write.ok"), &c)) << "another caller";
+  EXPECT_EQ(1, p.ran);
+}
+
+TEST(IfaceDispatch, ADuplicateIsRefusedWithoutAnAuthCallbackAndAnsweredWhenItsOperationIsGone) {
+  Probe p;
+  Dispatcher d(TABLE, NT, auth, &p, &p), unwired(TABLE, NT, nullptr, nullptr, &p), without(TABLE, 1, auth, &p, &p);
+  ResultCache c;
+  const std::string first = run(d, req("k", "write.ok"), &c);
+  EXPECT_EQ(R"({"v":1,"id":"k","status":"refused"})", run(unwired, req("k", "write.ok"), &c));
+  EXPECT_EQ(first, run(without, req("k", "write.ok"), &c)) << "this link's table does not have it";
+  EXPECT_EQ(1, p.ran);
+}
+
+TEST(IfaceDispatch, AStoredResultNeedsRoomForItsNul) {
+  Probe p;
+  Dispatcher d(TABLE, NT, auth, &p, &p);
+  ResultCache c;
+  const std::string first = run(d, req("k", "write.ok"), &c), again = req("k", "write.ok");
+  std::vector<char> out(first.size() + 2, '#');
+  EXPECT_EQ(-1, d.handle(again.data(), again.size(), out.data(), first.size(), &c));
+  EXPECT_EQ('#', out[0]);
+  EXPECT_EQ((int)first.size(), d.handle(again.data(), again.size(), out.data(), first.size() + 1, &c));
+  EXPECT_STREQ(first.c_str(), out.data());
+  EXPECT_EQ('#', out[first.size() + 1]);
+  EXPECT_EQ(1, p.ran);
+}
+
+// The cache answers only a request that parsed: the parse's own answer is never replaced by what an id holds.
+TEST(IfaceDispatch, ARequestThatDoesNotParseIsNotLookedUp) {
+  Probe p;
+  Dispatcher d(TABLE, NT, auth, &p, &p);
+  ResultCache c;
+  run(d, req("k", "write.ok"), &c);
+  EXPECT_EQ(R"({"v":1,"id":"k","status":"unsupported-version"})", run(d, R"({"v":2,"id":"k","op":"write.ok"})", &c));
+  EXPECT_EQ(R"({"v":1,"id":"k","status":"invalid"})", run(d, R"({"v":1,"id":"k","op":5})", &c));
+}
+
+TEST(IfaceDispatch, WithoutMemoryForTheRequestItAnswersBusyAndRunsNothing) {
+  Probe p;
+  Dispatcher d(TABLE, NT, auth, &p, &p);
+  const std::string m = req("a", "write.ok");
+  g_no_memory = true;
+  const std::string answer = run(d, m);
+  g_no_memory = false;
+  EXPECT_EQ(R"({"v":1,"id":"","status":"busy","error":"no-memory"})", answer);
+  EXPECT_EQ(0, p.ran);
+}
+
+static bool onlyReads(const char* op) { return strncmp(op, "read.", 5) == 0; }
+
+TEST(IfaceDispatch, AnOperationTheLinkDoesNotCarryIsUnknownThere) {
+  Probe p;
+  Dispatcher d(TABLE, NT, auth, &p, &p);
+  d.setOpFilter(onlyReads);
+  EXPECT_EQ(R"({"v":1,"id":"a","status":"unknown-op"})", run(d, req("a", "write.ok")));
+  EXPECT_EQ(0, p.auth_calls);
+  EXPECT_EQ(R"({"v":1,"id":"a","status":"ok","result":{"x":1}})", run(d, req("a", "read.ok")));
+  EXPECT_EQ(R"({"v":1,"id":"a","status":"unsupported-version"})", run(d, R"({"v":2,"id":"a","op":"write.ok"})")) << "the parse's own answer first";
+}
+
+TEST(IfaceDispatch, TheAnswersOperationIsNotedOnlyForARequestThatParsed) {
+  Probe p;
+  Dispatcher d(TABLE, NT, auth, &p, &p);
+  Answering a;
+  strcpy(a.op, "before");
+  d.setAnswering(&a);
+  run(d, R"({"v":2,"id":"a","op":"read.ok"})");
+  EXPECT_STREQ("before", a.op);
+  run(d, req("a", "read.ok"));
+  EXPECT_STREQ("read.ok", a.op);
+  const std::string longest(OP_MAX, 'o');
+  memset(a.op, '#', sizeof(a.op));
+  run(d, req("a", longest));   // unknown, but it parsed
+  EXPECT_STREQ(longest.c_str(), a.op);
+}
+
 // ---- framing
 
 static std::vector<uint8_t> msgOf(size_t n) {
@@ -827,6 +1004,24 @@ TEST(IfaceEnvelopeId, AResultGivesBackTheIdItAnswers) {
   const std::string over = "{\"v\":1,\"id\":\"" + std::string(ID_MAX + 1, 'x') + "\",";
   resultIdOf(over.c_str(), over.size(), id);
   EXPECT_STREQ("", id);
+}
+
+TEST(IfaceEnvelopeId, TheIdIsLookedForAtTheStartOnlyAndNeverPastTheEnd) {
+  char id[ID_MAX + 1];
+  auto of = [&id](const std::string& m, size_t len) { memset(id, '#', sizeof(id)); resultIdOf(m.data(), len, id); return std::string(id); };
+  const std::string far = R"({"v":1234567890,"id":"a","status":"ok"})";      // the key at offset 15, the last one looked at
+  EXPECT_EQ("a", of(far, far.size()));
+  const std::string farther = R"({"v":12345678901,"id":"a","status":"ok"})";  // and at 16
+  EXPECT_EQ("", of(farther, farther.size()));
+  const std::string m = R"({"v":1,"id":"abc","status":"ok"})";
+  EXPECT_EQ("abc", of(m, 17));   // up to and with the quote that ends the id
+  EXPECT_EQ("", of(m, 16));      // without it: the byte after the end is not read as part of the message
+  EXPECT_EQ("", of(m, 13));      // nothing after the key
+  EXPECT_EQ("", of(m, 0));
+  const std::string number = R"({"v":1,"id":17,"status":"ok"})";
+  EXPECT_EQ("", of(number, number.size())) << "an id is a string";
+  const std::string empty = R"({"v":1,"id":"","status":"ok"})";
+  EXPECT_EQ("", of(empty, empty.size()));
 }
 
 TEST(IfaceQueue, ByteStorageCountsAsFull) {

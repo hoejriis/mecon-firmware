@@ -152,6 +152,41 @@ TEST(DeploymentVectors, DeviceIdBindingRefusesBadInput) {
     EXPECT_TRUE(Iface::signDeviceId(sig, node, DEVICE_ID_BINDING_DEVICE_ID, ok)) << ok;
 }
 
+// The characters beside each range of the alphabets, and what the callers above never pass.
+TEST(DeploymentVectors, DeviceIdBindingHoldsItsAlphabetsAtTheEdges) {
+  SeedId node(SEED_DEVICE_NODE);
+  char sig[89];
+  for (const char* bad : {"/", ":", "@", "[", "`", "{", ",", "^"})
+    EXPECT_FALSE(Iface::devIdNonceValid(bad, 1)) << bad;
+  for (const char* ok : {"0", "9", "A", "Z", "a", "z"}) EXPECT_TRUE(Iface::devIdNonceValid(ok, 1)) << ok;
+  EXPECT_FALSE(Iface::devIdNonceValid(nullptr, 1));
+  EXPECT_FALSE(Iface::devIdNonceValid("a", 0));
+  for (char bad : {'/', ':', '@', 'G', '`', 'g'}) {
+    std::string id = "00112233445566778899aabbccddeeff";
+    id[31] = bad;
+    EXPECT_FALSE(Iface::signDeviceId(sig, node, id.c_str(), "")) << bad;
+    id[31] = 'f'; id[0] = bad;
+    EXPECT_FALSE(Iface::signDeviceId(sig, node, id.c_str(), "")) << bad;
+  }
+  EXPECT_FALSE(Iface::signDeviceId(sig, node, nullptr, ""));
+  uint8_t out[Iface::DEVID_MSG_MAX];
+  ASSERT_GT(Iface::devIdSignedBytes(out, "09afAF00000000000000000000000000", node.pub_key, ""), 0u);
+  const uint8_t want[3] = {0x09, 0xaf, 0xAF};
+  EXPECT_EQ(0, memcmp(out + sizeof(Iface::DEVID_DOMAIN), want, 3));
+}
+
+TEST(DeploymentVectors, TheSignatureIsWrittenAsPaddedBase64) {
+  uint8_t sig[64];
+  for (int i = 0; i < 64; i++) sig[i] = (uint8_t)(i * 37 + 11);
+  char out[90];
+  memset(out, '#', sizeof(out));
+  Iface::devIdBase64(out, sig);
+  EXPECT_EQ(88u, strlen(out));
+  EXPECT_STREQ("==", out + 86);
+  EXPECT_EQ('#', out[89]);
+  EXPECT_EQ(std::vector<uint8_t>(sig, sig + 64), unb64(out));
+}
+
 int main(int argc, char** argv) {
   ::testing::InitGoogleTest(&argc, argv);
   return RUN_ALL_TESTS();

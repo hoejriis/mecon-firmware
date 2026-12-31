@@ -237,6 +237,36 @@ TEST(PrivilegeProperties, AnUnknownClassIsRefused) {
   EXPECT_FALSE(decide(Context(T_USB, A_CABLE, 0), 99).allow);
 }
 
+TEST(PrivilegeProperties, ASignedCallersRefusalIsAuditedAsTheTransportItCameOver) {
+  const struct { uint8_t transport, caller; } rows[] = {
+    {T_USB, Posture::CALLER_CABLE}, {T_BLE, Posture::CALLER_BLE}, {T_MQTT, Posture::CALLER_MQTT},
+    {T_LORA, Posture::CALLER_REMOTE_ADMIN}, {T_TCP, Posture::CALLER_NET}, {T_NETCON, Posture::CALLER_NET},
+  };
+  for (const auto& row : rows) {
+    const Verdict v = decide(Context(row.transport, A_SIGNED, 0), C_DESTRUCTIVE);
+    EXPECT_FALSE(v.allow);
+    EXPECT_EQ(row.caller, v.caller) << (int)row.transport;
+  }
+}
+
+// Naming the missing secret to a caller who may not change the posture anyway would point it at the wrong cure.
+TEST(PrivilegeProperties, TheMissingUnlockSecretIsNamedOnlyToACallerWhoMayRaiseThePosture) {
+  Context lora(T_LORA, A_ADMIN, 0), cable(T_USB, A_CABLE, 0), member(T_MQTT, A_SIGNED, 0);
+  for (Context* c : {&lora, &cable, &member}) c->enrolled = true;
+  EXPECT_EQ(R_NOT_PERMITTED, decide(lora, C_POSTURE, F_RAISES).reason);
+  EXPECT_EQ(R_ENROLLED, decide(cable, C_POSTURE, F_RAISES).reason);
+  EXPECT_EQ(R_NO_UNLOCK_SECRET, decide(member, C_POSTURE, F_RAISES).reason);
+}
+
+TEST(PrivilegeProperties, OutsideTheTableIsRefusedForEveryPrincipal) {
+  for (int p = 0; p < P_COUNT; p++)
+    for (bool hardened : {false, true}) {
+      EXPECT_EQ(R_NOT_PERMITTED, tableCell((Principal)p, hardened, C_COUNT)) << p;
+      EXPECT_EQ(R_NOT_PERMITTED, tableCell((Principal)p, hardened, 255)) << p;
+    }
+  for (uint8_t cls = 0; cls < C_COUNT; cls++) EXPECT_EQ(R_NOT_PERMITTED, tableCell(P_COUNT, false, cls)) << (int)cls;
+}
+
 TEST(PrivilegeProperties, TheAuditCallerIsTheWayTheRefusalHasAlwaysBeenRecorded) {
   EXPECT_EQ(decide(Context(T_USB, A_CABLE, 1), C_SECRET).caller, Posture::CALLER_CABLE);
   EXPECT_EQ(decide(Context(T_BLE, A_PAIRED_PIN, 1), C_DESTRUCTIVE).caller, Posture::CALLER_BLE);
@@ -897,6 +927,46 @@ TEST(ServerCaller, OnlyAVerifiedLineOnTheCableBecomesTheSignedPrincipal) {
   EXPECT_FALSE(decide(s, C_DESTRUCTIVE).allow) << "no erase, whatever the signature";
   EXPECT_EQ(withServerCaller(Context(T_LORA, A_ADMIN, 0)).auth, A_ADMIN) << "a remote caller is never promoted";
   EXPECT_EQ(withServerCaller(Context(T_NETCON, A_NETCON_ADMIN, 0)).auth, A_NETCON_ADMIN);
+}
+
+// Each fact of "the console" on its own: the cable's transport, its authentication, and not remote.
+TEST(ServerCaller, NothingButTheConsoleIsPromotedUnlockedOrGivenTheBrokersSession) {
+  ServerCallerReset r;
+  Context remote_cable(T_USB, A_CABLE, 0), no_auth(T_USB, A_NONE, 0), other_link(T_BLE, A_CABLE, 0);
+  remote_cable.remote = true;
+  const Context session(T_MQTT, A_TLS_VERIFIED, 0);
+  for (const Context& c : {remote_cable, no_auth, other_link, Context(T_LORA, A_ADMIN, 0)}) {
+    serverCaller() = ServerCaller();
+    serverCaller().unlocked = [](void*) { return true; };
+    EXPECT_FALSE(withServerCaller(c).unlocked) << (int)c.transport;
+    serverCaller().signed_line = true;
+    EXPECT_EQ(c.auth, withServerCaller(c).auth) << (int)c.transport;
+    serverCaller() = ServerCaller();
+    const NetLineScope line(session);
+    EXPECT_EQ(c.transport, withServerCaller(c).transport);
+    EXPECT_EQ(c.auth, withServerCaller(c).auth);
+  }
+}
+
+TEST(ServerCaller, ALineOfTheBrokerRunsAsItsSessionInTheDevicesPosture) {
+  ServerCallerReset r;
+  serverCaller().enrolled = true;
+  serverCaller().unlocked = [](void*) { return true; };
+  Context session(T_MQTT, A_TLS_VERIFIED, 0);
+  session.mgmt = true;
+  {
+    const NetLineScope line(session);
+    const Context c = withServerCaller(Context(T_USB, A_CABLE, 1));
+    EXPECT_EQ(T_MQTT, c.transport);
+    EXPECT_EQ(A_TLS_VERIFIED, c.auth);
+    EXPECT_TRUE(c.remote);
+    EXPECT_TRUE(c.mgmt);
+    EXPECT_EQ(1, c.posture) << "the device's, not the one the session was built with";
+    EXPECT_TRUE(c.enrolled);
+    EXPECT_FALSE(c.unlocked) << "the cable's unlock is not the broker's";
+  }
+  EXPECT_EQ(T_USB, withServerCaller(Context(T_USB, A_CABLE, 1)).transport) << "the scope ended";
+  EXPECT_TRUE(withServerCaller(Context(T_USB, A_CABLE, 1)).unlocked);
 }
 
 TEST(ServerCaller, FormattedCallsTheRegisteredHookOnce) {

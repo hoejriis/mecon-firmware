@@ -2,6 +2,8 @@
 # Measured on every mutant on 2026-12-29. A function with more survivors than its line fails the check. A count is not a
 # claim that the mutants are harmless: these are not sorted yet, and a simulated-board test may catch some of them.
 # Lower or remove a count when a test is added.
+# Sorted (Issue #206): iface/IfaceEnvelope, iface/DelegateSeal, iface/IfaceDispatch, iface/DevIdSig, cli/CliPolicy and
+# cli/CliCaller. What is counted for these changes nothing a caller can see.
 src/helpers/BootGuard.h::BootGuard::checkOf constant 3
 src/helpers/BootGuard.h::BootGuard::onBoot constant 1
 src/helpers/EntropyPool.h::EntropyPool::mix boundary 2
@@ -17,13 +19,7 @@ src/helpers/RebootLoop.h::RebootLoop::noteHealthy part 1
 src/helpers/RebootLoop.h::RebootLoop::waitMs boundary 2
 src/helpers/RebootLoop.h::RebootLoop::waitMs part 2
 src/helpers/RegulatoryDutyCycle.cpp::regulatory::dutyFloor boundary 6
-src/helpers/cli/CliCaller.h::Cli::withServerCaller guard 1
-src/helpers/cli/CliCaller.h::Cli::withServerCaller part 5
-src/helpers/cli/CliPolicy.h::Cli::decide negate 1
-src/helpers/cli/CliPolicy.h::Cli::decide part 3
-src/helpers/cli/CliPolicy.h::Cli::tableCell boundary 2
-src/helpers/cli/CliPolicy.h::Cli::tableCell guard 1
-src/helpers/cli/CliPolicy.h::Cli::tableCell part 2
+src/helpers/cli/CliPolicy.h::Cli::decide part 2
 src/helpers/deployment/DepAuthority.cpp::Dep::AuthoritySet::isRevoked boundary 1
 src/helpers/deployment/DepAuthority.cpp::Dep::AuthoritySet::isRevoked constant 2
 src/helpers/deployment/DepAuthority.cpp::Dep::AuthoritySet::isRevoked negate 1
@@ -248,19 +244,15 @@ src/helpers/iface/CliRunOps.cpp::Iface::writeCliRunLog guard 3
 src/helpers/iface/CliRunOps.cpp::Iface::writeCliRunLog negate 3
 src/helpers/iface/CliRunOps.cpp::Iface::writeCliRunLog part 2
 src/helpers/iface/DelegateSeal.cpp::Iface::Dl::ctr boundary 4
-src/helpers/iface/DelegateSeal.cpp::Iface::Dl::ctr call 6
-src/helpers/iface/DelegateSeal.cpp::Iface::Dl::ctr constant 10
-src/helpers/iface/DelegateSeal.cpp::Iface::Dl::ctr negate 1
-src/helpers/iface/DelegateSeal.cpp::Iface::Dl::ctr part 4
-src/helpers/iface/DelegateSeal.cpp::Iface::Dl::kdf constant 7
-src/helpers/iface/DelegateSeal.cpp::Iface::Dl::open call 2
-src/helpers/iface/DelegateSeal.cpp::Iface::Dl::seal call 4
-src/helpers/iface/DelegateSeal.cpp::Iface::Dl::tagOf constant 1
+src/helpers/iface/DelegateSeal.cpp::Iface::Dl::ctr call 2
+src/helpers/iface/DelegateSeal.cpp::Iface::Dl::ctr constant 3
+src/helpers/iface/DelegateSeal.cpp::Iface::Dl::ctr part 3
+src/helpers/iface/DelegateSeal.cpp::Iface::Dl::kdf constant 5
+src/helpers/iface/DelegateSeal.cpp::Iface::Dl::open call 1
+src/helpers/iface/DelegateSeal.cpp::Iface::Dl::seal call 1
 src/helpers/iface/DevIdSig.h::Iface::devIdBase64 boundary 3
 src/helpers/iface/DevIdSig.h::Iface::devIdBase64 constant 9
-src/helpers/iface/DevIdSig.h::Iface::devIdNonceValid part 4
 src/helpers/iface/DevIdSig.h::Iface::devIdSignedBytes constant 2
-src/helpers/iface/DevIdSig.h::Iface::devIdSignedBytes part 3
 src/helpers/iface/IfaceCache.h::Iface::ResultCache::clear call 3
 src/helpers/iface/IfaceCache.h::Iface::ResultCache::clear constant 4
 src/helpers/iface/IfaceCache.h::Iface::ResultCache::find boundary 2
@@ -272,23 +264,15 @@ src/helpers/iface/IfaceCache.h::Iface::ResultCache::store constant 8
 src/helpers/iface/IfaceCache.h::Iface::ResultCache::store guard 2
 src/helpers/iface/IfaceCache.h::Iface::ResultCache::store part 4
 src/helpers/iface/IfaceCache.h::Iface::ResultCache::~ResultCache call 1
-src/helpers/iface/IfaceDispatch.cpp::Iface::Dispatcher::handle guard 1
-src/helpers/iface/IfaceDispatch.cpp::Iface::Dispatcher::handleWith boundary 3
-src/helpers/iface/IfaceDispatch.cpp::Iface::Dispatcher::handleWith call 1
-src/helpers/iface/IfaceDispatch.cpp::Iface::Dispatcher::handleWith constant 9
-src/helpers/iface/IfaceDispatch.cpp::Iface::Dispatcher::handleWith guard 6
-src/helpers/iface/IfaceDispatch.cpp::Iface::Dispatcher::handleWith negate 1
-src/helpers/iface/IfaceDispatch.cpp::Iface::Dispatcher::handleWith part 12
+src/helpers/iface/IfaceDispatch.cpp::Iface::Dispatcher::handleWith boundary 2
+src/helpers/iface/IfaceDispatch.cpp::Iface::Dispatcher::handleWith constant 3
+src/helpers/iface/IfaceDispatch.cpp::Iface::Dispatcher::handleWith part 2
 src/helpers/iface/IfaceEnvelope.cpp::Iface::finish part 1
 src/helpers/iface/IfaceEnvelope.cpp::Iface::parseRequest boundary 2
-src/helpers/iface/IfaceEnvelope.cpp::Iface::parseRequest constant 8
-src/helpers/iface/IfaceEnvelope.cpp::Iface::resultIdOf boundary 5
-src/helpers/iface/IfaceEnvelope.cpp::Iface::resultIdOf constant 5
-src/helpers/iface/IfaceEnvelope.cpp::Iface::resultIdOf part 5
-src/helpers/iface/IfaceEnvelope.cpp::Iface::writeBusyWait call 15
-src/helpers/iface/IfaceEnvelope.cpp::Iface::writeBusyWait guard 1
-src/helpers/iface/IfaceEnvelope.cpp::Iface::writeBusyWait negate 1
-src/helpers/iface/IfaceEnvelope.cpp::Iface::writeReplayRefusal call 15
+src/helpers/iface/IfaceEnvelope.cpp::Iface::parseRequest constant 2
+src/helpers/iface/IfaceEnvelope.cpp::Iface::resultIdOf boundary 3
+src/helpers/iface/IfaceEnvelope.cpp::Iface::resultIdOf constant 1
+src/helpers/iface/IfaceEnvelope.cpp::Iface::resultIdOf part 3
 src/helpers/iface/LoraDispatch.h::Iface::BulkPeer::clear boundary 1
 src/helpers/iface/LoraDispatch.h::Iface::BulkPeer::set boundary 1
 src/helpers/iface/LoraDispatch.h::Iface::BulkPeer::set call 2
