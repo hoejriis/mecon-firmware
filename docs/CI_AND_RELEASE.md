@@ -30,7 +30,8 @@ Release assets (images, manifests, `update-set.json`) exist only on the forge's 
 - So push freely and ask for review; the heavy jobs follow the approval. The approval starts a run by itself. A push makes the approval stale, and the new head needs its own.
 - An approval counts when it names the head commit, is official (from somebody who may approve a merge), is not dismissed, and is that reviewer's newest approval or change request on that commit.
 - To run them on a head without an approval, set the `full-ci` label on a ready pull request. It runs the full sets, and it takes effect on the next run: a push, or a re-run from the run's page.
-- A second approval of a head whose gate is green starts nothing. When the reviews cannot be read, the heavy jobs run. Pushes to `main` and runs by hand do not look at reviews.
+- One run does the heavy jobs of a head. A second run of the same head, started by an approval or by reopening the pull request, starts none while the first is going, nor after it passed or failed. So a new approval does not retry a failed job: rerun that job in the run that has it (below), or that whole run. A cancelled run, or one whose unit tests failed, does not count, and the next approval starts the jobs.
+- When the reviews cannot be read, the heavy jobs run. Pushes to `main` and runs by hand do not look at reviews.
 
 A documentation-only change starts no build or test job, only `changes` and `gate`.
 
@@ -52,6 +53,7 @@ The `sim` line of the run keeps its first result; the gate's log says which atte
 | Workflow | Trigger | What it does |
 |---|---|---|
 | `all-boards.yml` | Nightly, by hand | Compiles every PlatformIO environment in the repository, in shards, against `ci/known-upstream-failures.txt`. `ci/nightly_plan.py` packs the shards by family (platform and IDF library set) and estimated minutes, so a toolchain or library rebuild is paid in as few shards as fit and each shard stays under about 35 minutes. `ci/drift_envs.py` picks the environments for a rebuild of an unchanged commit, and `ci/core_dir.py` gives each shard its PlatformIO core directory. Compiling is not a hardware-support claim. |
+| `sim-tests.yml` | Nightly (00:10 UTC), by hand, and called by `ci.yml` | Nightly, runs the whole simulator suite on `main` in six shards, two at a time, on the nightly runners. It skips a commit that a finished scheduled run already tested. `ci/night_sim.py` posts the commit status `nightly / sim` and, when a test, a shard or the conformance matrix fails, opens or comments on one Issue naming each shard and its failed tests. The result is advisory. A run by hand with `report` posts `nightly / sim (by hand)` and prints the Issue text instead. |
 | `pr-build-check.yml` | Push to `main` | The upstream pull-request build check; builds nothing when the push runs the gate subset. |
 | `forge-watch.yml` | Every two hours | Runs `ci/forge_alarm.py watch`: raises one tracking Issue for a release left as a draft too long (`tools/draft_releases.py` decides which) or a nightly that did not start. |
 | `signed-release.yml` | A `vX.Y.Z` tag | Builds a release; see below. |

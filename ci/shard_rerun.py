@@ -8,7 +8,7 @@ shard of this run passed, and the check of their records after them.
 - A shard's name carries the number of shards ("sim (4 of 6)", sim-tests.yml). A shard cancelled before it started leaves no
   task, and without the number nothing would show that it is missing. The forge's task list adds the matrix values to the
   name: "sim (4 of 6) (map[id:4 of:6])".
-- A full run (more than one shard) also needs its `matrix` job (Issue #201), passed after the newest attempt of every shard:
+- A full run (more than one shard, and not of a pull request's list: those say "list:true" in the matrix values) also needs its `matrix` job (Issue #201), passed after the newest attempt of every shard:
   it checks what the shards recorded, and its failure too shows only as a failed `sim`.
 - The attempts come from the forge's task list, not from the commit statuses: a run that a review started posts none.
 - A shard that is still running, was cancelled or skipped, or cannot be read leaves `sim` failed. So does any error.
@@ -25,8 +25,9 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import main_inherit  # noqa: E402
 
 JOB = "sim"
-SHARD = re.compile(r"sim \((\d+) of (\d+)\)(?: \(map\[[^\]]*\]\))?")
+SHARD = re.compile(r"sim \((\d+) of (\d+)\)(?: \(map\[([^\]]*)\]\))?")
 MATRIX = "matrix"
+NO_MATRIX = "none in a list's run"
 PAGES = 60   # 50 tasks to a page, newest first: several days of runs
 
 
@@ -34,7 +35,7 @@ def newest_attempts(pages, run_number):
     """({shard: status of its newest attempt}, number of shards, status of the `matrix` job) of a run, from the task list's
     pages, newest task first. The `matrix` job counts only when it is newer than every shard's attempts, so None after a
     rerun shard until it is rerun too. Reads no further than the page that completes the set."""
-    newest, total, matrix = {}, 0, None
+    newest, total, matrix, of_list = {}, 0, None, True
     for tasks in pages:
         for t in sorted(tasks, key=lambda t: -t["id"]):
             if t.get("run_number") != run_number:
@@ -44,14 +45,15 @@ def newest_attempts(pages, run_number):
             m = SHARD.fullmatch(t.get("name") or "")
             if m:
                 total = max(total, int(m.group(2)))
+                of_list = of_list and "list:true" in (m.group(3) or "").split()
                 newest.setdefault(int(m.group(1)), t.get("status"))
         if total and len(newest) >= total:
             break
-    return newest, total, matrix
+    return newest, total, NO_MATRIX if newest and of_list else matrix
 
 
 def all_passed(newest, total, matrix):
-    return total > 0 and all(newest.get(i) == "success" for i in range(total)) and (total == 1 or matrix == "success")
+    return total > 0 and all(newest.get(i) == "success" for i in range(total)) and (total == 1 or matrix in ("success", NO_MATRIX))
 
 
 def task_pages(server, repo, token):

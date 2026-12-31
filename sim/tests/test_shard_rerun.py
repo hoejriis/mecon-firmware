@@ -116,6 +116,22 @@ def test_a_plan_of_one_shard_is_read_the_same_way(forge):
     assert _result() == "success"
 
 
+def test_a_list_on_several_shards_has_no_matrix_job_to_ask(forge):
+    """Issue #171: a pull request's list can take more than one shard, and only a full run has a `matrix` job."""
+    def name(i):
+        return "sim (%d of 3) (map[id:%d list:true nightly:false of:3])" % (i, i)
+    first = [(name(0), "success"), (name(1), "failure"), (name(2), "success"), ("matrix", "skipped")]
+    forge(_tasks(*first))
+    assert _result() == "failure"
+    forge(_tasks(*first, (name(1), "success")))
+    assert _result() == "success"
+    forge(_tasks(*first[:2], (name(1), "success")))   # shard 2 never started
+    assert _result() == "failure"
+    full = [("sim (%d of 3) (map[id:%d nightly:false of:3])" % (i, i), "success") for i in range(3)]
+    forge(_tasks(*full, ("matrix", "skipped")))   # the same shards of a full run
+    assert _result() == "failure"
+
+
 def test_the_attempts_are_found_on_later_pages_and_no_page_is_read_after_them(forge):
     newer = _tasks(*[("build", "success")] * 120, run=RUN + 9, first=1000)
     older = _tasks(*[("build", "success")] * 200, run=RUN - 9, first=1)
@@ -160,11 +176,11 @@ def test_the_plan_gives_each_shard_a_name_the_gate_finds():
     script = next(s for s in job["plan"]["steps"] if s.get("id") == "plan")["run"]
     tail = script[script.index('case "$p" in'):]
     for p, count in (("full", 6), ("none", 1), ("files 1 sim/tests/test_x.py", 1), ("files 3 sim/tests/test_x.py sim/tests/test_y.py", 3)):
-        out = subprocess.run(["bash", "-e", "-c", 'GITHUB_OUTPUT=/dev/stdout; p="%s"\n%s' % (p, tail)], check=True, capture_output=True, text=True).stdout
+        out = subprocess.run(["bash", "-e", "-c", 'GITHUB_OUTPUT=/dev/stdout; NIGHTLY=false; p="%s"\n%s' % (p, tail)], check=True, capture_output=True, text=True).stdout
         outputs = dict(l.split("=", 1) for l in out.splitlines())
         got = json.loads(outputs["shards"])
         assert outputs.get("files") == (p.split(" ", 2)[2] if p.startswith("files") else None)
-        assert got == [{"id": i, "of": count} for i in range(count)]
+        assert got == [{"id": i, "of": count, "nightly": False, **({"list": True} if p.startswith("files") else {})} for i in range(count)]
         for s in got:
             assert sr.SHARD.fullmatch("sim (%(id)d of %(of)d)" % s) and sr.SHARD.fullmatch(_name(s["id"], s["of"]))
 

@@ -86,6 +86,8 @@ def test_every_status_page_is_read_and_the_newest_row_wins(monkeypatch):
     rows = main_inherit.all_statuses("https://forge", "o/r", "sha", "t")
     assert len(rows) == 51 and len(pages) == 2
     assert called_plan.unit_state_of(rows, "pull_request") == "failure"
+    new = None   # the forge's answer for the page after a last full one
+    assert len(main_inherit.all_statuses("https://forge", "o/r", "sha", "t")) == 50
 
 
 def _main(monkeypatch, capsys, event, changed, statuses, sha="abc"):

@@ -457,7 +457,7 @@ uint32_t KissModem::getDutyLimitMs() const {
 }
 
 uint32_t KissModem::getTrailingAirtimeMs() {
-  if (!_duty.seeded()) _duty.seed(getDutyLimitMs());
+  _duty.seed(millis(), getDutyLimitMs(), regulatory::dutyFloor(_chan_freq_mhz, _chan_bw_khz).band_lo_khz);
   _duty.advance(millis());
   return _duty.sum();
 }

@@ -18,8 +18,8 @@ name: CI
 #
 # On a pull request the simulator, the board builds and the mutation check run only on a head that a review approves, or on a
 # ready pull request labelled `full-ci` (ci/heavy_gate.py, Issue #172). Until then the gate is red and says so. An approval
-# starts a run of its own: it waits for the head's run in progress, and starts nothing when that run did the heavy jobs
-# already. The forge posts no commit status for a run that a review started, so the gate job posts its verdict itself.
+# starts a run of its own: it waits for the head's run in progress, and starts nothing when that run has the heavy jobs,
+# passed or failed (Issue #227; the forge ends the wait as soon as one job of that run fails). The forge posts no commit status for a run that a review started, so the gate job posts its verdict itself.
 #
 # No `labeled` trigger: a run for a label event would post its own gate result for the same commit while the real run is
 # still going. A `full-ci` label takes effect on the next run (a push, an approval or a re-run).
@@ -54,6 +54,7 @@ jobs:
     permissions:
       contents: read
       pull-requests: read   # the reviews and labels (ci/heavy_gate.py)
+      actions: read   # the state of the head's other run (ci/heavy_gate.py)
       statuses: write   # the decision, for the called workflows
     outputs:
       code: ${{ steps.paths.outputs.code }}
@@ -164,6 +165,7 @@ jobs:
     permissions:
       contents: read
       pull-requests: read   # the reviews and labels (ci/heavy_gate.py)
+      actions: read   # the state of the head's other run (ci/heavy_gate.py)
       statuses: write   # the verdict of a run that a review started
     steps:
       - uses: actions/checkout@v4
