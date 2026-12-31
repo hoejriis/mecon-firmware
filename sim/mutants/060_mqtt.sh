@@ -64,10 +64,10 @@ mutate mqtt_pin_not_checked $MQ_NET "if (strcasecmp(hex, anchor) != 0) {" "if (f
 mutate mqtt_anchor_not_passed_on $MQ_CTRL "j.has_anchor = j.tls && q.hasAnchor();" "j.has_anchor = false;" $MQ_SIM::test_discovery_rejects_the_right_site_id_with_the_wrong_certificate
 mutate mqtt_tls_dropped $MQ_CTRL "j.tls = q.useTls();" "j.tls = false;" $MQ_SIM::test_discovery_accepts_a_matching_site_id_with_a_matching_certificate
 mutate mqtt_unverified_reported_as_verified $MQ_CTRL "_core.onConnected(now, j.tls && j.has_anchor);" "_core.onConnected(now, j.tls);" $MQ_SIM::test_a_tls_profile_without_an_anchor_is_encrypted_but_reported_unverified_and_a_wrong_anchor_is_refused
-mutate mqtt_name_resolved_once $MQ_CTRL "  if (j.resolve && !_net->resolve(j.host, j.addr)) { j.result = ConnectJob::Dns; return; }" "  static uint32_t cached[MqttProfiles::COUNT];
-  if (j.resolve && cached[_job_profile]) j.addr = cached[_job_profile];
-  else if (j.resolve && !_net->resolve(j.host, j.addr)) { j.result = ConnectJob::Dns; return; }
-  else if (j.resolve) cached[_job_profile] = j.addr;" $MQ_SIM::test_a_host_name_is_resolved_again_on_every_attempt
+mutate mqtt_name_resolved_once $MQ_CTRL "    const bool found = _net->resolve(j.host, j.addr);" "    static uint32_t cached[MqttProfiles::COUNT];
+    if (cached[_job_profile]) j.addr = cached[_job_profile];
+    const bool found = cached[_job_profile] || _net->resolve(j.host, j.addr);
+    if (found) cached[_job_profile] = j.addr;" $MQ_SIM::test_a_host_name_is_resolved_again_on_every_attempt
 mutate mqtt_password_in_listing $MQ_PROF_C 'const char* pwd = q.pwd[0] ? "set" : "unset";' 'const char* pwd = q.pwd[0] ? q.pwd : "unset";' unit:test_mqtt_prefs
 mutate mqtt_password_in_listing_sim $MQ_PROF_C 'const char* pwd = q.pwd[0] ? "set" : "unset";' 'const char* pwd = q.pwd[0] ? q.pwd : "unset";' $MQ_SIM::test_credentials_are_nowhere_but_the_prefs_file
 mutate mqtt_password_logged $MQ_CTRL "  const char* user = j.user[0]" '  fprintf(stderr, "mqtt connect as %s\n", j.pwd);
@@ -147,8 +147,8 @@ mutate mqtt_damaged_anchor_unit src/helpers/mqtt/MqttProfiles.cpp "  return q.an
 mutate mqtt_damaged_ca_dropped_at_load src/helpers/mqtt/MqttProfiles.cpp "    poisonCa(p[i]);    // a gap" "    clearCa(i);    // a gap" unit:test_mqtt_prefs
 mutate mqtt_damaged_ca_dropped_at_load_sim src/helpers/mqtt/MqttProfiles.cpp "    poisonCa(p[i]);    // a gap" "    clearCa(i);    // a gap" "$MQ_SIM::test_a_damaged_stored_ca_fails_closed_and_never_connects_unverified"
 mutate mqtt_damaged_anchor_not_audited src/helpers/mqtt/MqttController.cpp "    Posture::audit().addOnce(_audit_now" "    (void)(_audit_now" "$MQ_SIM::test_a_damaged_stored_ca_fails_closed_and_never_connects_unverified"
-mutate mqtt_no_cancel_check_after_the_name_is_resolved $MQ_CTRL "  if (j.resolve && !_net->resolve(j.host, j.addr)) { j.result = ConnectJob::Dns; return; }
-  if (_job_cancel) { j.result = ConnectJob::Cancelled; return; }" "  if (j.resolve && !_net->resolve(j.host, j.addr)) { j.result = ConnectJob::Dns; return; }" "$MQ_IL::test_a_cancel_between_the_steps_stops_the_job_at_the_next_check[dns-edit] $MQ_IL::test_a_cancel_between_the_steps_stops_the_job_at_the_next_check[dns-disable]"
+mutate mqtt_no_cancel_check_after_the_name_is_resolved $MQ_CTRL "  if (_job_cancel) { j.result = ConnectJob::Cancelled; return; }
+  MqttOpenArgs oa;" "  MqttOpenArgs oa;" "$MQ_IL::test_a_cancel_between_the_steps_stops_the_job_at_the_next_check[dns-edit] $MQ_IL::test_a_cancel_between_the_steps_stops_the_job_at_the_next_check[dns-disable]"
 mutate mqtt_no_cancel_check_after_the_transport_opens $MQ_CTRL "  if (_job_cancel) { _net->close(); j.result = ConnectJob::Cancelled; return; }" "" "$MQ_IL::test_a_cancel_between_the_steps_stops_the_job_at_the_next_check[tcp-edit] $MQ_IL::test_a_cancel_between_the_steps_stops_the_job_at_the_next_check[tls-edit]"
 mutate mqtt_cancelled_transport_not_closed_by_the_job $MQ_CTRL "  if (_job_cancel) { _net->close(); j.result = ConnectJob::Cancelled; return; }" "  if (_job_cancel) { j.result = ConnectJob::Cancelled; return; }" "$MQ_IL::test_a_cancel_between_the_steps_stops_the_job_at_the_next_check[tcp-disable] $MQ_IL::test_a_cancel_between_the_steps_stops_the_job_at_the_next_check[tls-disable]"
 mutate mqtt_close_does_not_raise_the_cancel_flag $MQ_CTRL "    _job_cancel = true;
