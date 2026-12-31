@@ -528,12 +528,14 @@ def broker(tmp_path):
         b.stop()
 
 
-def mqtt_boot(nodes, tmp_path, name, b):
+def mqtt_boot(nodes, tmp_path, name, b, prepare=lambda node: None):
+    """A Companion connected to the broker over a verified TLS session; `prepare(node)` runs before its first start."""
     wenv = WifiEnv(str(tmp_path / (name + ".wifi")))
     wenv.set("sim")
     menv = MqttEnv(str(tmp_path / (name + ".mqtt")))
-    n = nodes("companion_standalone", name, seed=17, rtc=RTC, wifi=wenv, mqtt=menv).start()
-    d = Dev(n)
+    n = nodes("companion_standalone", name, seed=17, rtc=RTC, wifi=wenv, mqtt=menv)
+    prepare(n)
+    d = Dev(n.start())
     device_id = d.i.request("hello")["result"]["device_id"]
     for cmd in ["set wifi.profile 0 ssid sim", "set mqtt.profile 0 type static", "set mqtt.profile 0 host %s" % b.ip,
                 "set mqtt.profile 0 port %d" % b.port, "set mqtt.profile 0 tls on",

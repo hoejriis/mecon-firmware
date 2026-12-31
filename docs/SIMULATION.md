@@ -20,6 +20,8 @@ The simulator builds only on Linux: `variants/sim/sim_wifi.cpp` and `variants/si
 
 In CI the suite runs in six shards, split by test on measured times by `sim/shard.py` (the times are in `sim/shard_times.json`), because it takes hours in one job. Each shard collects the whole suite and keeps its own part, so no test is dropped, and `sim/tests/test_shard.py` checks the split.
 
+`pytest sim/tests --record <file>` writes down what each test did (`sim/record.py`): the roles it started, the operations each role answered `ok` and what each offered in `hello`. A full CI run records every shard, and `ci/matrix_check.py --results` then checks the [conformance matrix](CONFORMANCE_MATRIX.md) against it.
+
 A pull request does not always run the whole suite. `main`, a manual dispatch, the nightly run and a pull request labelled `full-ci` run every test. Any other pull request asks `ci/sim_plan.py`, which prints `full`, `none` or a list, and for each changed path the rule that placed it:
 
 - A change to a firmware source (`src/`, `examples/`, `variants/`) is looked up in the source-area map, `ci/sim_areas.py`. A source in an area runs that area's test files, the CLI reference check (it reads every source file), and any test that names the file. A role's own sources (its directory under `examples/`) run every test that boots that role, and the shared mesh tests. A source in the map's SHARED list (the mesh core, the device-interface core, the simulator's own variant) or in no place of the map runs every test. A variant other than the simulator's, and a hardware-only class no simulated board compiles, adds no test of its own: the board builds cover them. `sim/tests/test_sim_areas.py` fails, naming the file, when a tracked source is in none of these.
@@ -192,7 +194,8 @@ start_after=0)`, which puts both the `ether` fixture and every node made by `nod
   drives the broker's physics without nodes (on real time, or on a lock-step clock the test sets
   itself for exact start times).
 * **Writing a lock-step test.** Wait on broker time (`Ether.wait_until_us()`), not on `time.sleep()`: an absence
-  check such as "no login success" then holds for a fixed span of virtual time however slowly the host runs. Two
+  check such as "no login success" then holds for a fixed span of virtual time however slowly the host runs.
+  `wait_until_us()` gives up only when virtual time has stood still for `timeout` seconds. Two
   nodes started together join at the same broker instant, and each holds its first packet until the first 30 s
   duty-cycle bin has aged out, so their first packets start in the same quantum and collide, in every run rather
   than now and then: wait for a server's boot advert (`Ether.wait_tx()`) before sending it anything that needs an

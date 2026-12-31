@@ -147,5 +147,34 @@ jobs:
           elif [ "$MODE" = files ]; then
             python3 -m pytest sim/tests --plan "$FILES" --shard ${{ matrix.shard.id }}/${{ matrix.shard.of }} -v
           else
-            python3 -m pytest sim/tests --shard ${{ matrix.shard.id }}/6 -v
+            python3 -m pytest sim/tests --shard ${{ matrix.shard.id }}/6 -v --record record-${{ matrix.shard.id }}.json
           fi
+      - name: What this shard's tests did, for the matrix job
+        if: needs.plan.outputs.mode == 'full' && github.event.inputs.pytest_args == ''
+        uses: forgejo/upload-artifact@v4
+        with:
+          name: sim-record-${{ matrix.shard.id }}
+          path: record-${{ matrix.shard.id }}.json
+          retention-days: 7
+
+  matrix:
+    # The conformance matrix against this run: each row's tests passed on a node of the row's role, and every operation a
+    # device offers was answered ok (ci/matrix_check.py, Issue #201). Only a full run can say so.
+    # It also runs after a failed shard, and fails there for want of that shard's record: a failed job can be rerun once the
+    # shard has passed, a skipped one cannot, and the gate asks for it (ci/shard_rerun.py).
+    needs: [plan, sim]
+    if: ${{ !cancelled() && needs.plan.outputs.mode == 'full' && github.event.inputs.pytest_args == '' }}
+    runs-on: short
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.review && github.event.pull_request.head.sha || '' }}
+      - uses: forgejo/download-artifact@v4
+        with:
+          pattern: sim-record-*
+          path: records
+      - run: |
+          n=$(ls records/*/*.json 2>/dev/null | wc -l)
+          if [ "$n" -ne 6 ]; then echo "::error::$n of 6 shards left a record; rerun this job when the failed shard has passed"; exit 1; fi
+          python3 ci/matrix_check.py --results records/*/*.json

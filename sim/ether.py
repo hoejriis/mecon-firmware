@@ -100,6 +100,7 @@ class _Conn:
         self.buf = b""
         self.params = None            # (freq, bw, sf, cr) the node listens on
         self.tx_until_us = 0.0
+        self.last_due = 0.0           # real time: when the last packet this node sent is delivered (monotonic s)
         self.receptions = []          # active reception dicts
         self.lockstep = False         # joined with 'L' (lock-step clock)
         self.want = None              # lock-step: the broker time this node asked to reach (None: still running)
@@ -164,12 +165,18 @@ class Ether:
         return (time.monotonic() - self._t0) * 1e6 * self.scale
 
     def wait_until_us(self, t_us, timeout=60.0):
-        """Wait (wall clock, at most `timeout` s) until the broker's time reaches `t_us`. True if it did."""
-        end = time.monotonic() + timeout
-        while self.now_us() < t_us:
-            if time.monotonic() > end:
-                return False
+        """Wait until the broker's time reaches `t_us`. True if it did. In lock-step `timeout` (wall clock) limits how long
+        broker time may stand still, not the whole wait: a busy host runs it slower, a hung or gone node stops it. On real
+        time, which cannot stop, it limits the whole wait."""
+        seen, end = self.now_us(), time.monotonic() + timeout
+        while seen < t_us:
             time.sleep(0.005)
+            now = self.now_us()
+            if self.lockstep and now > seen:
+                end = time.monotonic() + timeout
+            elif time.monotonic() > end:
+                return now >= t_us
+            seen = now
         return True
 
     def wait_quiet(self, seconds=3.0, timeout=60.0):
@@ -463,7 +470,10 @@ class Ether:
                 # due in virtual time; ties broken by names, not by the wall-clock order frames happened to arrive in
                 heapq.heappush(self._pending, (end, (src.name, dst.name), id(r), r))
             else:
-                heapq.heappush(self._pending, (time.monotonic() + toa / 1e6 / self.scale, self._seq, id(r), r))
+                # A sender's packets arrive in the order it sent them. On a busy host the broker can read two of them at
+                # nearly the same time, and a short one would otherwise be due before the longer one sent ahead of it.
+                src.last_due = max(src.last_due, time.monotonic() + toa / 1e6 / self.scale)
+                heapq.heappush(self._pending, (src.last_due, self._seq, id(r), r))
 
     def _deliver_due(self, until=None):
         """Deliver receptions due by `until` (virtual us under lock-step; None = now on the wall clock)."""

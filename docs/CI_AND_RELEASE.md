@@ -42,7 +42,8 @@ Do not push again to retry a shard. When its failure is not caused by the change
 
 1. Save the failed shard's log: the rerun replaces it.
 2. On the run's page, rerun that one job, `sim (4 of 6)` for example. It takes about half an hour, not a full run. The simulator programs it needs are kept for three days.
-3. When it has passed, rerun the `gate` job. The forge does not start it again by itself. It takes seconds and passes when the newest attempt of every shard passed.
+3. When it has passed, rerun the `matrix` job, which failed for want of that shard's record. It checks the conformance matrix against what every shard did, and takes seconds.
+4. Then rerun the `gate` job. The forge starts neither again by itself. The gate passes when the newest attempt of every shard passed, and `matrix` after them.
 
 The `sim` line of the run keeps its first result; the gate's log says which attempt it read. Rerun a shard once: a second failure is a bug, or a flaky test with an Issue of its own.
 

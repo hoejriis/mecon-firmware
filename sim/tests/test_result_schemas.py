@@ -20,7 +20,7 @@ def ok(answer, op):
     return answer["result"]
 
 
-@pytest.mark.parametrize("kind", ["repeater", "companion_standalone"])
+@pytest.mark.parametrize("kind", ["repeater", "companion_standalone", "room_server"])
 def test_standing_and_report_now_answer_in_their_schemas(ether, nodes, kind):
     d = target(nodes, ether, kind, "rs" + kind[:2])
     to = "ab" * 32
