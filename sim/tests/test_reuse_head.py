@@ -325,6 +325,33 @@ def test_a_mutant_runs_again_when_main_changed_a_role_its_test_boots():
     assert reuse_head.mutants_left(["m_one", "m_two", "m_unit"], rows, ["src/c.cpp"], ["role=repeater"], known) == ["m_one"]
 
 
+ROLE_SOURCE = "examples/simple_repeater/MyMesh.cpp"   # ci/sim_areas.py plans role=repeater for it
+
+
+def test_the_sim_command_reads_the_roles_itself(repo, monkeypatch):
+    """As the workflow calls it: nobody hands sim_files the reading of the tests."""
+    known = booted(one="repeater", two="companion")
+    monkeypatch.setattr(reuse_head.boots, "load", lambda: known)
+    passed_head(repo, {ROLE_SOURCE: edited()})
+    repo.on_main({PR_FILE: edited(), OTHER: edited()})
+    repo.take_main()
+    repo.run("decide")
+    assert repo.run("sim") == "files 1 " + PR_FILE
+
+
+def test_the_mutants_command_reads_the_roles_itself(repo, monkeypatch):
+    known = booted(one="repeater", two="companion")
+    monkeypatch.setattr(reuse_head.boots, "load", lambda: known)
+    monkeypatch.setattr(reuse_head.mutate_select, "mutants", lambda: [
+        ("m_one", "t", "src/a.cpp", [PR_FILE + "::test_a"]), ("m_two", "t", "src/a.cpp", [OTHER + "::test_a"])])
+    passed_head(repo, {"NOTES.txt": edited()})
+    repo.on_main({ROLE_SOURCE: edited()})
+    repo.take_main()
+    repo.run("decide")
+    assert repo.run("mutants", ["m_one", "m_two"]) == "m_one"
+    assert "killed 1 of these 2" in repo.why
+
+
 def test_the_plans_of_two_real_roles_share_their_tests():
     """A role's directory on one side and a test of that role on the other, over the repository's own tests."""
     known = boots.load()

@@ -17,3 +17,5 @@ mutate reuse_head_error_reads_as_reused ci/reuse_head.py '"sim": None, "mutants"
 mutate reuse_head_ignores_a_role_main_changed ci/reuse_head.py '    run = boots.both(ours, theirs, known) if known else [f' '    run = [f' $T341::test_a_test_of_a_role_the_other_side_plans_runs_again
 mutate reuse_head_keeps_a_mutant_of_a_role_main_changed ci/reuse_head.py 'has_role(theirs) and any(' 'False and any(' $T341::test_a_mutant_runs_again_when_main_changed_a_role_its_test_boots
 mutate reuse_head_runs_more_than_the_plan ci/reuse_head.py 'return None if sim_plan.estimate(run, times, known) > sim_plan.estimate(ours, times, known) else run' 'return run' $T341::test_the_rerun_is_never_longer_than_the_pull_requests_own_plan
+mutate reuse_head_sim_does_not_read_the_roles ci/reuse_head.py 'if known is None and (has_role(ours) or has_role(theirs)):' 'if False:' $T341::test_the_sim_command_reads_the_roles_itself
+mutate reuse_head_mutants_does_not_read_the_roles ci/reuse_head.py 'if known is None and has_role(theirs):' 'if False:' $T341::test_the_mutants_command_reads_the_roles_itself
