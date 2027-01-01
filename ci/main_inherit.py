@@ -10,13 +10,14 @@ head commit. A push to main has one of three outcomes:
 After a main run that did not pass, what it covered must be planned again, or main turns green without it (Issue #211).
 So when main's previous commit has no passed gate of its own (failed, cancelled, still running, or none) the push is never
 subset: the newest of main's first parents whose gate passed is looked for, at most WALK_LIMIT commits back, and the run is
-scoped over every file changed by each commit since that one, together with the pull request's own change (Issue #264). A failure outside what those files select (a board or simulator
+scoped over every file changed by each commit since that one, and what main brought under each one's pull request (its
+head against the commit: its own run may have planned that too), together with the pull request's own change (Issue #264). A failure outside what those files select (a board or simulator
 area they do not reach) is not run again here: the nightly runs are the backstop for it.
 - full: everything else.
   - the commit is not that pull request's merge commit;
   - the head's newest gate status is not success (failed, pending, or none);
   - neither main's previous commit nor any other of the WALK_LIMIT commits before the push has a passed gate;
-  - no pull request found;
+  - no pull request found, for the push or for a commit since the last that passed (or that commit is not its merge commit);
   - an API, network, fetch or git failure;
   - the union misses a file the pull request's branch changed (a merge that is not one commit);
   - a run by hand;
@@ -136,6 +137,19 @@ def last_passed(server_url, repo, sha, token):
     return None
 
 
+def walked_heads(server_url, repo, since, sha, token):
+    """[(commit, head of its pull request)] for main's commits after `since` up to the push's parent, each head fetched
+    when it is missing. Raises on any failure, and for a commit that is not a pull request's merge commit."""
+    walked = []
+    for commit in git("rev-list", "--first-parent", "%s..%s^" % (since, sha)).split():
+        number, head, merge_sha = lookup(server_url, repo, commit, token)
+        if merge_sha != commit:
+            raise LookupError("no pull request merged as this commit")
+        tree_of(head, number)
+        walked.append((commit, head))
+    return walked
+
+
 def tree_of(commit, number):
     try:
         return git("rev-parse", commit + "^{tree}")
@@ -150,10 +164,11 @@ def names(a, b):
     return git("diff", "--name-only", "--no-renames", a, b).splitlines()
 
 
-def moved_files(head, sha, since=None):
+def moved_files(head, sha, walked=()):
     """The files a scoped push plans from: what main brought under the pull request (head against the push) and the pull
-    request's own change (the push against its parent, the old tip of main). With `since`, the last commit of main that
-    passed, also what each commit after it changed, one by one: a change undone by a later commit is still listed.
+    request's own change (the push against its parent, the old tip of main). For each (commit, head) of `walked`
+    (walked_heads) also what that commit changed, one by one, so a change undone by a later commit is still listed, and
+    what main brought under its pull request (the head against the commit).
     None on any git failure, and when the pull request's two diffs miss a file its branch changed: then the merge was not
     the one commit this reads."""
     try:
@@ -161,9 +176,9 @@ def moved_files(head, sha, since=None):
         branch = set(names(git("merge-base", sha + "^", head), head))
         if not branch <= union:
             return None
-        if since:
-            for commit in git("rev-list", "--first-parent", "%s..%s" % (since, sha)).split():
-                union |= set(names(commit + "^", commit))
+        for commit, walked_head in walked:
+            union |= set(names(commit + "^", commit))
+            union |= set(names(walked_head, commit))
     except (subprocess.CalledProcessError, OSError):
         return None
     return sorted(union)
@@ -211,7 +226,8 @@ def evaluate(event, server_url, repo, sha, token, scoping=False):
             reading = "list of changed files"
             result, why = explain(event, True, head_tree, push_tree, True, state, merge_sha == sha, parent, passed)
             if result == "scoped":
-                files = moved_files(head, sha, passed)
+                walked = walked_heads(server_url, repo, passed, sha, token) if passed else ()
+                files = moved_files(head, sha, walked)
                 if files is None:
                     result, why = "full", "the changed files could not be listed"
                 else:

@@ -21,3 +21,5 @@ mutate main_walk_drops_the_walked_files $MI 'union |= set(names(commit + "^", co
 mutate main_walk_passes_the_bound $MI '"--max-count=%d" % (WALK_LIMIT + 1)' '"--max-count=%d" % (WALK_LIMIT + 2)' $MI_T::test_no_passed_commit_within_the_bound_is_full
 mutate main_walk_takes_a_pending_commit $MI 'MAIN_GATE_CONTEXT) == "success":' 'MAIN_GATE_CONTEXT) != "failure":' $MI_T::test_every_commit_since_the_passed_one_is_in_the_union
 mutate main_walk_keeps_the_new_budget_base $MI 'write_scope(files, head, passed or sha + "^")' 'write_scope(files, head, sha + "^")' $MI_T::test_a_budget_row_changed_by_a_red_commit_is_compared_with_the_passed_one
+mutate main_walk_drops_what_main_brought $MI 'union |= set(names(walked_head, commit))' 'pass' $MI_T::test_what_main_brought_under_a_walked_pull_request_is_planned
+mutate main_walk_takes_any_pull_request $MI 'if merge_sha != commit:' 'if False:' $MI_T::test_a_walked_commit_without_a_pull_request_is_full

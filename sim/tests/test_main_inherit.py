@@ -370,10 +370,11 @@ def test_the_old_mode_does_not_inherit_a_scoped_push_and_writes_no_files(tmp_pat
 # ---- after a main run that did not pass: scoped from the last commit that did (Issue #264)
 
 
-def _main_history(tmp_path, monkeypatch, states, budget=None):
+def _main_history(tmp_path, monkeypatch, states, budget=None, moved=False):
     """A pull request merged on top of main commits: states[i] is the main gate of the i-th commit after the base commit
     (None: no status), oldest first; the base commit's gate passed. Commit i adds sim/tests/test_red<i>.py (and, with
-    `budget`, rewrites the size budget). Returns (head, sha of the merge, {commit: its status rows})."""
+    `budget`, rewrites the size budget). With `moved`, then a red squash of a second pull request that branched before
+    the last of those commits. Returns (head, sha of the merge, {commit: its status rows}, {commit: its pull request})."""
     monkeypatch.chdir(tmp_path)
 
     def git(*a):
@@ -396,16 +397,26 @@ def _main_history(tmp_path, monkeypatch, states, budget=None):
         else:
             commit_id = commit("sim/tests/test_red%d.py" % i, "%d\n" % i)
         rows[commit_id] = _rows(state) if state else []
+    pulls = {}
+    if moved:
+        git("checkout", "-q", "-b", "other", "HEAD^")
+        other = commit("sim/tests/test_other_pr.py", "1\n")
+        git("checkout", "-q", "main")
+        git("merge", "-q", "--squash", "other")
+        git("commit", "-q", "-m", "other")
+        merged = git("rev-parse", "HEAD")
+        rows[merged], pulls[merged] = _rows("failure"), (5, other, merged)
     git("checkout", "-q", "-b", "pr")
     head = commit("sim/tests/test_own.py", "1\n")
     git("checkout", "-q", "main")
     git("merge", "-q", "--squash", "pr")
     git("commit", "-q", "-m", "squash")
-    return head, git("rev-parse", "HEAD"), rows
+    return head, git("rev-parse", "HEAD"), rows, pulls
 
 
-def _walk(tmp_path, monkeypatch, capsys, states, budget=None, boom=None):
-    head, sha, rows = _main_history(tmp_path, monkeypatch, states, budget)
+def _walk(tmp_path, monkeypatch, capsys, states, budget=None, boom=None, moved=False, pull_of=None):
+    """A commit of `states` is its own pull request's head and merge commit; `pull_of(commit)` overrides the lookup."""
+    head, sha, rows, pulls = _main_history(tmp_path, monkeypatch, states, budget, moved)
     rows[head] = _rows("success", context=main_inherit.GATE_CONTEXT)
     read = []
 
@@ -414,7 +425,11 @@ def _walk(tmp_path, monkeypatch, capsys, states, budget=None, boom=None):
         if boom is not None and len(read) > boom:
             raise OSError("down")
         return rows.get(commit, [])
-    monkeypatch.setattr(main_inherit, "lookup", lambda *a: (7, head, sha))
+    def lookup(s, r, commit, t):
+        if commit == sha:
+            return 7, head, sha
+        return pull_of(commit) if pull_of else pulls.get(commit, (1, commit, commit))
+    monkeypatch.setattr(main_inherit, "lookup", lookup)
     monkeypatch.setattr(main_inherit, "all_statuses", statuses)
     monkeypatch.delenv("GITHUB_STEP_SUMMARY", raising=False)
     main_inherit.main(["x", "scope", "push", "https://forge.example", "o/r", sha])
@@ -477,3 +492,27 @@ def test_a_budget_row_changed_by_a_red_commit_is_compared_with_the_passed_one(tm
     assert got.out == "scope=scoped\n", got.err
     assert main_inherit.BUDGET in _changed(tmp_path)
     assert (tmp_path / "budget-base.txt").read_text() == "a 1 1\n"
+
+
+def test_what_main_brought_under_a_walked_pull_request_is_planned(tmp_path, monkeypatch, capsys):
+    # the red commit's own run covered the passed commit's file too: main moved under its pull request
+    got = _walk(tmp_path, monkeypatch, capsys, ["success"], moved=True)
+    assert got.out == "scope=scoped\n", got.err
+    assert _changed(tmp_path) == ["sim/tests/test_other_pr.py", "sim/tests/test_own.py", "sim/tests/test_red0.py"]
+
+
+def test_a_walked_commit_without_a_pull_request_is_full(tmp_path, monkeypatch, capsys):
+    def missing(commit):
+        raise OSError("404")
+
+    for i, (pull_of, error) in enumerate(((missing, "OSError"), (lambda c: (1, c, "other"), "LookupError"))):
+        (tmp_path / str(i)).mkdir()
+        got = _walk(tmp_path / str(i), monkeypatch, capsys, ["failure"], pull_of=pull_of)
+        assert got.out == "scope=full\n"
+        assert "no usable list of changed files: %s" % error in got.err
+        assert not (tmp_path / str(i) / "changed.txt").exists()
+
+
+def test_a_walked_pull_request_head_that_cannot_be_fetched_is_full(tmp_path, monkeypatch, capsys):
+    got = _walk(tmp_path, monkeypatch, capsys, ["failure"], pull_of=lambda c: (1, "0" * 40, c))
+    assert got.out == "scope=full\n" and "no usable list of changed files" in got.err
