@@ -46,7 +46,7 @@ Legacy compatibility belongs in migration adapters, not in the target contract.
 
 ## Upstream changes
 
-Keep upstream MeshCore ancestry intact and document unavoidable hooks. New MeshCore releases should be merged and tested across every supported board/role.
+Keep upstream MeshCore ancestry intact. Put new behaviour in this project's own files: a hook, `src/helpers/iface/` or an added variant. A change inside an upstream file costs work at every upstream release, so it needs a row in the [upstream delta register](docs/UPSTREAM_DELTA.md) that says why it cannot be an extension. CI fails without one (`ci/upstream_check.py`). New MeshCore releases should be merged and tested across every supported board/role.
 
 ## Hardware claims
 
