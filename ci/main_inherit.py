@@ -7,10 +7,11 @@ head commit. A push to main has one of three outcomes:
 - scoped: that gate passed but main moved under the pull request since it branched, so the trees differ. The simulator
   tests and board builds are planned as a pull request's would be, from the union of what main brought under the pull
   request (the head against the push) and the pull request's own change (the push against its parent).
-A job that failed on main must run again there, whatever this change selects, or main turns green without it (Issue #211).
+After a main run that did not pass, what it covered must be planned again, or main turns green without it (Issue #211).
 So when main's previous commit has no passed gate of its own (failed, cancelled, still running, or none) the push is never
 subset: the newest of main's first parents whose gate passed is looked for, at most WALK_LIMIT commits back, and the run is
-scoped over every file changed by each commit since that one, together with the pull request's own change (Issue #264).
+scoped over every file changed by each commit since that one, together with the pull request's own change (Issue #264). A failure outside what those files select (a board or simulator
+area they do not reach) is not run again here: the nightly runs are the backstop for it.
 - full: everything else.
   - the commit is not that pull request's merge commit;
   - the head's newest gate status is not success (failed, pending, or none);
