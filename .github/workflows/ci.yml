@@ -11,9 +11,9 @@ name: CI
 # A push to main whose tree equals its pull request's head tree runs the unit tests only (floor is skipped; sim and boards
 # plan no work in their own plan jobs, ci/called_plan.py, and pass): that tree was gated in full by the pull request's run
 # (ci/main_inherit.py). It does so only after a main commit whose own gate passed: the push after a red main run, or one still
-# running, is scoped over every commit since the last one that passed (full when none is near enough), so a job that failed
-# on main runs again there (Issue #211, #264). The `changes` job decides it in a step of its own and writes the reason to the
-# run summary.
+# running, is scoped over every commit since the last one that passed (full when none is near enough), so what those commits
+# changed is planned again (Issue #211, #264); a failure outside what their files select is left to the nightly runs. The
+# `changes` job decides it in a step of its own and writes the reason to the run summary.
 # sim and boards are never skipped here when they have no work: the forge then leaves their matrix jobs blocked for good.
 #
 # Not gating, and still started on their own: the All boards nightly, the weekly mutation run and runs by hand
