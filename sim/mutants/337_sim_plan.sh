@@ -25,3 +25,6 @@ mutate programs_of_a_doubtful_line_are_none ci/sim_plan.py '        if len(words
             return "none"' $T337P::test_the_plans_line_decides_what_is_built
 mutate programs_guard_off sim/boots.py '        assert read is None or kind in read, (' '        assert True, (' $T337P::test_a_boot_of_a_kind_the_reading_missed_fails
 mutate programs_fixture_asks_for_every_program sim/tests/conftest.py 'if (built or "all") == "all" or "sim_" + kind in built.split()}' 'if True}' $T337P::test_a_planned_run_asks_only_for_the_programs_it_built
+mutate programs_guard_holds_a_boot_to_its_id sim/boots.py '        read = self.started(test_id.partition("[")[0])' '        read = self.started(test_id)' $T337P::test_an_id_that_names_another_kind_does_not_hide_the_one_booted
+mutate programs_guard_on_a_full_build sim/boots.py '        if os.environ.get("SIM_PROGRAMS") in (None, "", "all"):' '        if False:' $T337P::test_a_boot_of_a_kind_the_reading_missed_fails
+mutate programs_miss_the_modules_parametrize sim/boots.py '                    marks = fn.decorator_list + self.defs[module].get("pytestmark", [])' '                    marks = fn.decorator_list' $T337P::test_every_collected_tests_file_builds_what_the_test_boots

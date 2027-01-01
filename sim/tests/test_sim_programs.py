@@ -93,11 +93,53 @@ def test_every_node_kind_has_its_environment():
         boots.envs("BIN = {'sensor': '/usr/bin/sensor'}")
 
 
-def test_a_boot_of_a_kind_the_reading_missed_fails():
+def test_a_boot_of_a_kind_the_reading_missed_fails(monkeypatch):
+    monkeypatch.setenv("SIM_PROGRAMS", "sim_repeater")
     b = boots.load({"test_a.py": "def test_x(nodes): nodes('repeater', 'x'); nodes('repeater_' + 'eth', 'y')\n"})
     b.check("test_a.py::test_x", "repeater")
     with pytest.raises(AssertionError, match="would not build its program"):
         b.check("test_a.py::test_x", "repeater_eth")
+    for every in ("all", ""):
+        monkeypatch.setenv("SIM_PROGRAMS", every)
+        b.check("test_a.py::test_x", "repeater_eth")   # a full build has every program
+    monkeypatch.delenv("SIM_PROGRAMS")
+    b.check("test_a.py::test_x", "repeater_eth")
+
+
+def test_an_id_that_names_another_kind_does_not_hide_the_one_booted(monkeypatch):
+    monkeypatch.setenv("SIM_PROGRAMS", "sim_companion_standalone")
+    b = boots.load()
+    test = "test_telemetry_streams.py::test_hello_lists_every_stream[companion]"
+    b.check(test, "companion_standalone")
+    assert "sim_companion_standalone" in boots.programs(["sim/tests/test_telemetry_streams.py"], b, boots.envs())
+
+
+def test_a_modules_pytestmark_parametrizes_its_tests():
+    text = """
+SERVERS = ['repeater_wifi', 'room_server_wifi']
+pytestmark = [pytest.mark.timescale(10), pytest.mark.parametrize('kind', SERVERS)]
+def test_x(nodes, kind): nodes(kind, 'x')
+"""
+    assert programs(["sim/tests/test_a.py"], **{"test_a.py": text}) == ["sim_repeater_wifi", "sim_room_server_wifi"]
+
+
+def test_every_collected_tests_file_builds_what_the_test_boots():
+    root = os.path.dirname(boots.SIM)
+    r = subprocess.run([sys.executable, "-m", "pytest", "sim/tests", "--collect-only", "-q", "-p", "no:cacheprovider"],
+                       cwd=root, capture_output=True, text=True, env=dict(os.environ, SIM_PROGRAMS="none"), check=True)
+    ids = [l[len("sim/tests/"):] for l in r.stdout.splitlines() if l.startswith("sim/tests/") and "::" in l]
+    assert len(ids) > 1000, r.stdout[-2000:]
+    b, env_of, built, short = boots.load(), boots.envs(), {}, []
+    for test in ids:
+        file = "sim/tests/" + test.partition("::")[0]
+        if file not in built:
+            built[file] = boots.programs([file], b, env_of)
+        if built[file] is None:
+            continue   # every program
+        started = b.started(test)
+        if started is None or not {env_of[k] for k in started} <= set(built[file]):
+            short.append(test)
+    assert not short, short[:20]
 
 
 def test_a_planned_run_asks_only_for_the_programs_it_built():

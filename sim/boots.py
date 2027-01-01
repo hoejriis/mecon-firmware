@@ -6,10 +6,12 @@ only role directories runs the tests that boot them. The roles are derived, not 
 - the node kinds (sim/harness.py BIN) named by a string in the test, in the helpers and fixtures it uses, and in the ones
   those use, across test files that import each other;
 - for a parametrized test, the kinds in its own parameters: `test_x[repeater]` boots a Repeater, not every kind in the list.
+  A module's `pytestmark` parametrizes every test in it, and is read like a decorator.
 
 The reading errs towards too many roles. A test it cannot read counts as booting every role. The `nodes` fixture
 (sim/tests/conftest.py) calls `check` at every boot, so a test that boots a role or a kind not derived for it fails, on every
-run. The kinds also say which programs a plan's build needs (`programs`, Issue #257)."""
+run. The kinds also say which programs a plan's build needs (`programs`, Issue #257): the build takes every kind of a test,
+whatever its parameter, and a planned run's `check` holds a boot to that."""
 import ast
 import os
 import re
@@ -151,7 +153,8 @@ class Boots:
             out = None
             for fn in self.defs.get(module, {}).get(name, []):
                 if isinstance(fn, ast.FunctionDef):
-                    params = {a.arg for d in fn.decorator_list for c in ast.walk(d) if isinstance(c, ast.Call) and c.args
+                    marks = fn.decorator_list + self.defs[module].get("pytestmark", [])
+                    params = {a.arg for d in marks for c in ast.walk(d) if isinstance(c, ast.Call) and c.args
                               and isinstance(c.args[0], ast.Constant) and isinstance(c.args[0].value, str)
                               for a in fn.args.args if a.arg in re.split(r"[,\s]+", c.args[0].value)}
                     body = fn.body[1:] if _docstring(fn) is not None else fn.body
@@ -159,7 +162,7 @@ class Boots:
                     reached = self._closure(module, strings, names - params)
                     if _unread_bin(body):
                         reached = set(self.kinds)
-                    out = (reached, self._closure(module, *_read(fn.decorator_list)))
+                    out = (reached, self._closure(module, *_read(marks)))
             self.cache[key] = out
         return self.cache[key]
 
@@ -188,7 +191,11 @@ class Boots:
         assert role(kind) in got, (
             "%s boots a %s, but sim/boots.py derives only %s for it: a pull request that changes that role would not run it. "
             "Name the kind as a string in the test or its helper" % (test_id, kind, ", ".join(sorted(got)) or "no role"))
-        read = self.started(test_id)
+        if os.environ.get("SIM_PROGRAMS") in (None, "", "all"):
+            return   # every program is built: there is none to miss
+        # what `programs` builds for this test: every kind of the function, since an id can name another kind than the one it
+        # boots (ids=["companion"] for a helper that boots companion_standalone)
+        read = self.started(test_id.partition("[")[0])
         assert read is None or kind in read, (
             "%s boots a %s, but sim/boots.py derives only %s for it: a planned run would not build its program, so it would "
             "not run it. Name the kind as a string in the test or its helper" % (test_id, kind, ", ".join(sorted(read))))
