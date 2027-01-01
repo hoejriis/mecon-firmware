@@ -7,11 +7,14 @@ head commit. A push to main has one of three outcomes:
 - scoped: that gate passed but main moved under the pull request since it branched, so the trees differ. The simulator
   tests and board builds are planned as a pull request's would be, from the union of what main brought under the pull
   request (the head against the push) and the pull request's own change (the push against its parent).
+A job that failed on main must run again there, whatever this change selects, or main turns green without it (Issue #211).
+So when main's previous commit has no passed gate of its own (failed, cancelled, still running, or none) the push is never
+subset: the newest of main's first parents whose gate passed is looked for, at most WALK_LIMIT commits back, and the run is
+scoped over every file changed by each commit since that one, together with the pull request's own change (Issue #264).
 - full: everything else.
   - the commit is not that pull request's merge commit;
   - the head's newest gate status is not success (failed, pending, or none);
-  - main's previous commit has no passed gate of its own (failed, cancelled, still running, or none; Issue #211): a job that
-    failed there must run again on main, whatever this change selects, or main turns green without it;
+  - neither main's previous commit nor any other of the WALK_LIMIT commits before the push has a passed gate;
   - no pull request found;
   - an API, network, fetch or git failure;
   - the union misses a file the pull request's branch changed (a merge that is not one commit);
@@ -21,7 +24,8 @@ head commit. A push to main has one of three outcomes:
 Usage: main_inherit.py <event> <server_url> <repo> <sha>   (token in $FORGE_TOKEN); prints inherited=true|false.
        main_inherit.py scope <event> <server_url> <repo> <sha>   prints scope=subset|scoped|full; for scoped it also writes
        changed.txt (the union), budget-base.txt and budget-base-2.txt (the size budgets of the push's parent and of the
-       pull request's head) into the working directory, for the planners.
+       pull request's head) into the working directory, for the planners; after a main run that did not pass, budget-base.txt is
+       that of the last commit that did.
 For a push the decision and its reason go to stderr and, as one line, to the run summary ($GITHUB_STEP_SUMMARY).
 """
 import json
@@ -33,14 +37,15 @@ import urllib.request
 GATE_CONTEXT = "CI / gate (pull_request)"
 MAIN_GATE_CONTEXT = "CI / gate (push)"
 BUDGET = "ci/size-budget.txt"
+WALK_LIMIT = 10   # how far back along main's first parents a passed gate is looked for
 OUTCOMES = {"subset": "gate subset", "scoped": "scoped run", "full": "full set"}
 
 
 def explain(event, on_forge, pr_head_tree, push_tree, api_ok, gate_state="success", merge_matches=True,
-            parent_state="success"):
-    """(decision, why). For a push on the forge that is the pull request's merge commit, with a passed gate on the head
-    and a passed gate on main's previous commit: 'subset' when the push has the head's tree, 'scoped' when the trees differ.
-    Else 'full'."""
+            parent_state="success", passed_before=None):
+    """(decision, why). For a push on the forge that is the pull request's merge commit, with a passed gate on the head:
+    with a passed gate on main's previous commit 'subset' when the push has the head's tree and 'scoped' when the trees
+    differ; without one 'scoped' when `passed_before` names an older commit of main whose gate passed. Else 'full'."""
     if event != "push":
         return "full", "not a push"
     if not on_forge:
@@ -51,10 +56,16 @@ def explain(event, on_forge, pr_head_tree, push_tree, api_ok, gate_state="succes
         return "full", "the commit is not the pull request's merge commit"
     if gate_state != "success":
         return "full", "the gate on the pull request's head is %s, not success" % (gate_state or "missing")
-    if parent_state != "success":
-        return "full", "the gate on main's previous commit is %s, not success" % (parent_state or "missing")
+    red = parent_state != "success"
+    if red and not passed_before:
+        return "full", ("the gate on main's previous commit is %s, not success, and no commit of main within %d passed"
+                        % (parent_state or "missing", WALK_LIMIT))
     if not pr_head_tree or not push_tree:
         return "full", "a tree could not be read"
+    if red:
+        return "scoped", ("the gate on main's previous commit is %s, not success: the plan covers every commit since %s, "
+                          "the last that passed, and the pull request's own change"
+                          % (parent_state or "missing", passed_before[:8]))
     if pr_head_tree != push_tree:
         return "scoped", ("main moved under the pull request: the plan covers what main brought and the pull request's "
                           "own change")
@@ -114,6 +125,16 @@ def parent_gate_state(server_url, repo, token):
     return newest_gate_state(all_statuses(server_url, repo, parent, token), MAIN_GATE_CONTEXT)
 
 
+def last_passed(server_url, repo, sha, token):
+    """The newest of main's first parents, at most WALK_LIMIT back, whose own main gate passed, or None. The push's
+    previous commit was already read and did not pass: the walk starts before it. Raises on any failure."""
+    parents = git("rev-list", "--first-parent", "--max-count=%d" % (WALK_LIMIT + 1), sha).split()[1:]
+    for commit in parents[1:]:
+        if newest_gate_state(all_statuses(server_url, repo, commit, token), MAIN_GATE_CONTEXT) == "success":
+            return commit
+    return None
+
+
 def tree_of(commit, number):
     try:
         return git("rev-parse", commit + "^{tree}")
@@ -128,21 +149,29 @@ def names(a, b):
     return git("diff", "--name-only", "--no-renames", a, b).splitlines()
 
 
-def moved_files(head, sha):
+def moved_files(head, sha, since=None):
     """The files a scoped push plans from: what main brought under the pull request (head against the push) and the pull
-    request's own change (the push against its parent, the old tip of main). None on any git failure, and when that
-    union misses a file the pull request's branch changed: then the merge was not the one commit this reads."""
+    request's own change (the push against its parent, the old tip of main). With `since`, the last commit of main that
+    passed, also what each commit after it changed, one by one: a change undone by a later commit is still listed.
+    None on any git failure, and when the pull request's two diffs miss a file its branch changed: then the merge was not
+    the one commit this reads."""
     try:
         union = set(names(head, sha)) | set(names(sha + "^", sha))
         branch = set(names(git("merge-base", sha + "^", head), head))
+        if not branch <= union:
+            return None
+        if since:
+            for commit in git("rev-list", "--first-parent", "%s..%s" % (since, sha)).split():
+                union |= set(names(commit + "^", commit))
     except (subprocess.CalledProcessError, OSError):
         return None
-    return sorted(union) if branch <= union else None
+    return sorted(union)
 
 
-def write_scope(files, head, sha):
-    """The planners' inputs for a scoped push: changed.txt and the two size budgets to compare with. Raises on failure."""
-    for name, rev in (("budget-base.txt", sha + "^"), ("budget-base-2.txt", head)):
+def write_scope(files, head, base):
+    """The planners' inputs for a scoped push: changed.txt and the two size budgets to compare with, that of `base` (main
+    as last known good) and that of the pull request's head. Raises on failure."""
+    for name, rev in (("budget-base.txt", base), ("budget-base-2.txt", head)):
         text = git("show", "%s:%s" % (rev, BUDGET))
         with open(name, "w") as f:
             f.write(text + "\n")
@@ -177,16 +206,17 @@ def evaluate(event, server_url, repo, sha, token, scoping=False):
             pull = " (pull request %s, head %s)" % (number, head[:8])
             reading = "previous main run"
             parent = parent_gate_state(server_url, repo, token)
+            passed = None if parent == "success" else last_passed(server_url, repo, sha, token)
             reading = "list of changed files"
-            result, why = explain(event, True, head_tree, push_tree, True, state, merge_sha == sha, parent)
+            result, why = explain(event, True, head_tree, push_tree, True, state, merge_sha == sha, parent, passed)
             if result == "scoped":
-                files = moved_files(head, sha)
+                files = moved_files(head, sha, passed)
                 if files is None:
                     result, why = "full", "the changed files could not be listed"
                 else:
                     detail = ", %d changed files" % len(files)
                     if scoping:
-                        write_scope(files, head, sha)
+                        write_scope(files, head, passed or sha + "^")
         except Exception as e:  # noqa: BLE001 - any failure means the full set
             result, why, detail = "full", "no usable %s: %s" % (reading, type(e).__name__), ""
     return result, "Main run: **%s**, because %s%s%s." % (OUTCOMES[result], why, pull, detail)

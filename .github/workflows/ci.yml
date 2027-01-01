@@ -11,8 +11,9 @@ name: CI
 # A push to main whose tree equals its pull request's head tree runs the unit tests only (floor is skipped; sim and boards
 # plan no work in their own plan jobs, ci/called_plan.py, and pass): that tree was gated in full by the pull request's run
 # (ci/main_inherit.py). It does so only after a main commit whose own gate passed: the push after a red main run, or one still
-# running, runs the full set, so a job that failed on main runs again there (Issue #211). The `changes` job decides it in a
-# step of its own and writes the reason to the run summary.
+# running, is scoped over every commit since the last one that passed (full when none is near enough), so a job that failed
+# on main runs again there (Issue #211, #264). The `changes` job decides it in a step of its own and writes the reason to the
+# run summary.
 # sim and boards are never skipped here when they have no work: the forge then leaves their matrix jobs blocked for good.
 #
 # Not gating, and still started on their own: the All boards nightly, the weekly mutation run and runs by hand
@@ -83,9 +84,10 @@ jobs:
       - name: "Main run: full set or gate subset"
         # A push to main on the forge whose tree equals its pull request's head tree was already gated in full by that
         # pull request's run: it runs the unit tests only. Where that run passed but main moved under the pull request, the
-        # simulator and board plans are scoped as a pull request's. Any other case (no passed gate on main's
-        # previous commit, no pull request, an API error, a run by hand) runs the full set. The rule is ci/main_inherit.py; the reason is in this step's log
-        # and in the run summary (Issue #170).
+        # simulator and board plans are scoped as a pull request's. Without a passed gate on main's previous
+        # commit they are scoped over every commit since the last that passed. Any other case (none passed near enough, no
+        # pull request, an API error, a run by hand) runs the full set. The rule is ci/main_inherit.py; the reason is in this
+        # step's log and in the run summary (Issue #170).
         env:
           FORGE_TOKEN: ${{ github.token }}
         run: |

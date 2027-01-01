@@ -78,7 +78,7 @@ jobs:
           if [ "$SKIP" = true ]; then echo 'envs=[]' >> "$GITHUB_OUTPUT"; echo 'groups=[]' >> "$GITHUB_OUTPUT"; echo 'full=false' >> "$GITHUB_OUTPUT"; echo 'no work for this run'; exit 0; fi
           # from where the PR left its base: no base found: every env
           : > changed.txt
-          # A push to main where only main moved under its pull request is planned like a pull request, from the files
+          # A scoped push to main (main moved under its pull request, or main's last run did not pass) is planned from the files
           # ci/main_inherit.py lists (it writes changed.txt and the budget bases)
           if [ "$EVENT" = push ]; then
             python3 ci/main_inherit.py scope push "$GITHUB_SERVER_URL" "${{ github.repository }}" "${{ github.sha }}" > scope.txt

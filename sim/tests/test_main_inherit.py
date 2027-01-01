@@ -5,6 +5,7 @@ import sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "..", "ci"))
 import main_inherit  # noqa: E402
+import sim_plan  # noqa: E402
 
 D = main_inherit.decide
 
@@ -333,9 +334,10 @@ def test_the_scope_mode_is_full_without_a_passed_gate_and_writes_nothing(tmp_pat
     assert not (tmp_path / "changed.txt").exists()
 
 
-def test_the_scope_mode_is_full_after_a_main_commit_without_a_passed_gate(tmp_path, monkeypatch, capsys):
+def test_the_scope_mode_is_full_after_main_commits_none_of_which_passed(tmp_path, monkeypatch, capsys):
     # Issue #211: a job that failed on main may not be in the plan of this push's own files
     head, sha = _repo(tmp_path, monkeypatch)
+    monkeypatch.setattr(main_inherit, "all_statuses", lambda *a: [])
     for parent in ("failure", "pending", None):
         got = _scope(monkeypatch, capsys, head, sha, parent=parent)
         assert got.out == "scope=full\n" and "main's previous commit" in got.err, parent
@@ -363,3 +365,115 @@ def test_the_old_mode_does_not_inherit_a_scoped_push_and_writes_no_files(tmp_pat
     main_inherit.main(["x", "push", "https://forge.example", "o/r", sha])
     assert capsys.readouterr().out == "inherited=false\n"
     assert not (tmp_path / "changed.txt").exists()
+
+
+# ---- after a main run that did not pass: scoped from the last commit that did (Issue #264)
+
+
+def _main_history(tmp_path, monkeypatch, states, budget=None):
+    """A pull request merged on top of main commits: states[i] is the main gate of the i-th commit after the base commit
+    (None: no status), oldest first; the base commit's gate passed. Commit i adds sim/tests/test_red<i>.py (and, with
+    `budget`, rewrites the size budget). Returns (head, sha of the merge, {commit: its status rows})."""
+    monkeypatch.chdir(tmp_path)
+
+    def git(*a):
+        return subprocess.check_output(("git", "-c", "user.name=t", "-c", "user.email=t@example.invalid",
+                                        "-c", "commit.gpgsign=false") + a, text=True).strip()
+
+    def commit(name, text):
+        os.makedirs(os.path.dirname(name) or ".", exist_ok=True)
+        with open(name, "w") as f:
+            f.write(text)
+        git("add", name)
+        git("commit", "-q", "-m", name)
+        return git("rev-parse", "HEAD")
+
+    git("init", "-q", "-b", "main")
+    rows = {commit(main_inherit.BUDGET, "a 1 1\n"): _rows("success")}
+    for i, state in enumerate(states):
+        if budget and i == 0:
+            commit_id = commit(main_inherit.BUDGET, budget)
+        else:
+            commit_id = commit("sim/tests/test_red%d.py" % i, "%d\n" % i)
+        rows[commit_id] = _rows(state) if state else []
+    git("checkout", "-q", "-b", "pr")
+    head = commit("sim/tests/test_own.py", "1\n")
+    git("checkout", "-q", "main")
+    git("merge", "-q", "--squash", "pr")
+    git("commit", "-q", "-m", "squash")
+    return head, git("rev-parse", "HEAD"), rows
+
+
+def _walk(tmp_path, monkeypatch, capsys, states, budget=None, boom=None):
+    head, sha, rows = _main_history(tmp_path, monkeypatch, states, budget)
+    rows[head] = _rows("success", context=main_inherit.GATE_CONTEXT)
+    read = []
+
+    def statuses(s, r, commit, t):
+        read.append(commit)
+        if boom is not None and len(read) > boom:
+            raise OSError("down")
+        return rows.get(commit, [])
+    monkeypatch.setattr(main_inherit, "lookup", lambda *a: (7, head, sha))
+    monkeypatch.setattr(main_inherit, "all_statuses", statuses)
+    monkeypatch.delenv("GITHUB_STEP_SUMMARY", raising=False)
+    main_inherit.main(["x", "scope", "push", "https://forge.example", "o/r", sha])
+    return capsys.readouterr()
+
+
+def _changed(tmp_path):
+    return (tmp_path / "changed.txt").read_text().split()
+
+
+def test_a_red_parent_is_scoped_over_its_files_and_this_commits(tmp_path, monkeypatch, capsys):
+    got = _walk(tmp_path, monkeypatch, capsys, ["failure"])
+    assert got.out == "scope=scoped\n", got.err
+    assert "previous commit is failure, not success: the plan covers every commit since" in got.err
+    assert _changed(tmp_path) == ["sim/tests/test_own.py", "sim/tests/test_red0.py"]
+    # the parent's failing area is in the simulator plan
+    picked = sim_plan.plan(_changed(tmp_path), {"sim/tests/test_red0.py": "", "sim/tests/test_other.py": ""})
+    assert "sim/tests/test_red0.py" in picked and "sim/tests/test_other.py" not in picked
+
+
+def test_a_pending_parent_is_scoped_from_the_passed_grandparent(tmp_path, monkeypatch, capsys):
+    got = _walk(tmp_path, monkeypatch, capsys, ["success", "pending"])
+    assert got.out == "scope=scoped\n", got.err
+    assert _changed(tmp_path) == ["sim/tests/test_own.py", "sim/tests/test_red1.py"]
+
+
+def test_every_commit_since_the_passed_one_is_in_the_union(tmp_path, monkeypatch, capsys):
+    got = _walk(tmp_path, monkeypatch, capsys, ["success", "failure", None, "pending", "cancelled"])
+    assert got.out == "scope=scoped\n", got.err
+    assert _changed(tmp_path) == ["sim/tests/test_own.py"] + ["sim/tests/test_red%d.py" % i for i in (1, 2, 3, 4)]
+
+
+def test_the_oldest_commit_within_the_bound_still_counts(tmp_path, monkeypatch, capsys):
+    got = _walk(tmp_path, monkeypatch, capsys, ["failure"] * 9)   # the base commit is the tenth back
+    assert got.out == "scope=scoped\n", got.err
+    assert len(_changed(tmp_path)) == 10
+
+
+def test_no_passed_commit_within_the_bound_is_full(tmp_path, monkeypatch, capsys):
+    got = _walk(tmp_path, monkeypatch, capsys, ["failure"] * 10)   # the base commit is the eleventh back
+    assert got.out == "scope=full\n"
+    assert "no commit of main within 10 passed" in got.err
+    assert not (tmp_path / "changed.txt").exists()
+
+
+def test_an_api_error_in_the_walk_is_full(tmp_path, monkeypatch, capsys):
+    got = _walk(tmp_path, monkeypatch, capsys, ["success", "failure"], boom=2)   # the head and the parent are read
+    assert got.out == "scope=full\n"
+    assert "no usable previous main run: OSError" in got.err
+    assert not (tmp_path / "changed.txt").exists()
+
+
+def test_a_passed_parent_reads_no_further_back(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(main_inherit, "last_passed", lambda *a: 1 / 0)
+    assert _walk(tmp_path, monkeypatch, capsys, ["failure", "success"]).out == "scope=subset\n"
+
+
+def test_a_budget_row_changed_by_a_red_commit_is_compared_with_the_passed_one(tmp_path, monkeypatch, capsys):
+    got = _walk(tmp_path, monkeypatch, capsys, ["failure"], budget="a 2 1\n")
+    assert got.out == "scope=scoped\n", got.err
+    assert main_inherit.BUDGET in _changed(tmp_path)
+    assert (tmp_path / "budget-base.txt").read_text() == "a 1 1\n"
