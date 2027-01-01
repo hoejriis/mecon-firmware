@@ -13,6 +13,8 @@ mutate wait_until_limits_the_whole_wait sim/ether.py '            if self.lockst
 mutate wait_until_never_gives_up_on_a_stall sim/ether.py '            if self.lockstep and now > seen:' '            if self.lockstep:' $EP
 mutate wait_until_real_time_never_ends sim/ether.py '            if self.lockstep and now > seen:' '            if now > seen:' $EP
 mutate short_packet_overtakes_a_long_one sim/ether.py 'src.last_due = max(src.last_due, time.monotonic() + toa / 1e6 / self.scale)' 'src.last_due = time.monotonic() + toa / 1e6 / self.scale' $EP
+mutate lose_counts_nothing sim/ether.py '                chosen[0] += 1' '                pass' $EP
+mutate lose_takes_every_packet sim/ether.py '                if chosen[0] in chosen[1]:' '                if True:' $EP
 mutate busy_notice_not_sent_lockstep sim/ether.py '            self._send(dst, "B", struct.pack("<I", int(toa)))' '            pass' sim/tests/test_lockstep.py::test_a_node_defers_its_transmission_while_a_neighbour_transmits
 mutate radio_never_reports_busy variants/sim/sim_radio.cpp 'bool SimRadio::isReceiving() { loop(); return sim_clock()->nowUs() < _i->busy_until_us; }' 'bool SimRadio::isReceiving() { loop(); return false; }' sim/tests/test_lockstep.py::test_a_node_defers_its_transmission_while_a_neighbour_transmits
 # nodes booted together do not share duty-window bin edges (#79)

@@ -34,8 +34,9 @@ env:
 
 jobs:
   plan:
-    # What this run tests (#30: the runners are shared and limited). main, a dispatch and a ready pull request labelled
-    # full-ci run every test. Any other pull request asks ci/sim_plan.py: a firmware source runs the tests of its area
+    # What this run tests (#30: the runners are shared and limited). A dispatch, a ready pull request labelled full-ci and
+    # a push to main that needs the full set (ci/main_inherit.py) run every test. Any other pull request, and a push to
+    # main where only main moved under its pull request, asks ci/sim_plan.py: a firmware source runs the tests of its area
     # (ci/sim_areas.py); a shared or unplaced source, or a change to what the simulated boards are built from or run on, runs
     # every test; anything else runs the test files that name a changed file, or none.
     # a short job: the short lane (one slot, 15 min at most) keeps it from queueing behind multi-hour builds (Issue #48)
@@ -90,6 +91,12 @@ jobs:
             # --no-renames: a file moved out of a FULL path lists its old path too
             # from where the PR left its base
             if BASE=$(git merge-base "$BASE_SHA" HEAD); then git diff --name-only --no-renames "$BASE" HEAD > changed.txt; p=$(python3 ci/sim_plan.py changed.txt); fi
+          fi
+          # A push to main where only main moved under its pull request is planned like a pull request, from the files
+          # ci/main_inherit.py lists (it writes changed.txt)
+          if [ "$EVENT" = push ] && [ "$SKIP" != true ]; then
+            python3 ci/main_inherit.py scope push "$GITHUB_SERVER_URL" "${{ github.repository }}" "${{ github.sha }}" > scope.txt
+            if grep -qx scope=scoped scope.txt; then p=$(python3 ci/sim_plan.py changed.txt); fi
           fi
           echo "plan: $p"
           case "$p" in

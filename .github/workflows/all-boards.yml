@@ -55,6 +55,7 @@ jobs:
       run: ${{ steps.moved.outputs.run }}
       drift: ${{ steps.moved.outputs.drift }}
       partial: ${{ steps.plan.outputs.partial }}
+      scheduled: ${{ steps.moved.outputs.scheduled }}
     steps:
       - uses: actions/checkout@v4   # first: the moved step reads ci/nightly_plan.py
       - id: moved
@@ -83,6 +84,7 @@ jobs:
             fi
           fi
           echo "run=$run" >> "$GITHUB_OUTPUT"
+          echo "scheduled=$SCHEDULED" >> "$GITHUB_OUTPUT"
           echo "drift=$drift" >> "$GITHUB_OUTPUT"
       - id: plan
         if: steps.moved.outputs.run == 'true'
@@ -150,6 +152,7 @@ jobs:
             if ! python3 tools/pio_fetch.py "$env"; then infra=1; echo "::endgroup::"; continue; fi
             if (bin/idf5_libs.sh "$env" && pio run ${PIO_JOBS:+-j $PIO_JOBS} -e "$env") 2>&1 | tee env.log; then
               echo "OK $env" >> results.txt
+              python3 ci/size_record.py "$env" env.log "memory/$env/memory.json"   # for the baseline job
             else
               echo "FAIL $env" >> results.txt; failed+=("$env")
               { echo "=== $env (core directory: ${dir:-default})"; tail -n 40 env.log; } >> fail-tails.txt
@@ -170,6 +173,35 @@ jobs:
         with:
           name: results-shard-${{ matrix.shard.id }}
           path: results.txt
+      - if: always() && needs.plan.outputs.scheduled == 'true'
+        uses: forgejo/upload-artifact@v4
+        with:
+          name: memory-shard-${{ matrix.shard.id }}
+          path: memory
+          if-no-files-found: ignore
+
+  baseline:
+    # The size budget's rows follow the sizes this night measured: one pull request when they moved (ci/size_baseline.py).
+    # The plan says whether this is the nightly: github.event_name can read push in a scheduled run (Issue #102).
+    # A failed shard keeps nothing back: the builds that passed are measured.
+    needs: [plan, build]
+    if: always() && needs.plan.outputs.scheduled == 'true' && needs.plan.outputs.run == 'true' && needs.build.result != 'cancelled'
+    # a short job: the short lane (one slot, 15 min at most) keeps it from queueing behind multi-hour builds (Issue #48)
+    runs-on: short
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: forgejo/download-artifact@v4
+        with:
+          pattern: memory-shard-*
+          path: now
+      - name: Re-baseline the size budget when the sizes moved
+        env:
+          FORGE_TOKEN: ${{ github.token }}
+        run: python3 ci/size_baseline.py ci/size-budget.txt now
 
   verdict:
     needs: [plan, build]
@@ -205,7 +237,7 @@ jobs:
     # The nightly, or a forced failure by hand, that did not pass: one tracking Issue on the forge, opened or commented on
     # (ci/forge_alarm.py, through the job's token). An ordinary job: the forge fails a job that calls a workflow even when
     # its `if` is false.
-    needs: [plan, build, verdict]
+    needs: [plan, build, verdict, baseline]
     if: >-
       always() &&
       (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.force_fail)) &&
@@ -220,4 +252,4 @@ jobs:
       - name: Open or comment on the tracking Issue
         env:
           FORGE_TOKEN: ${{ github.token }}
-        run: python3 ci/forge_alarm.py alarm --title "Nightly All boards failed" --message "The nightly All boards run on ${GITHUB_REF_NAME} did not pass (plan ${{ needs.plan.result }}, build ${{ needs.build.result }}, verdict ${{ needs.verdict.result }})."
+        run: python3 ci/forge_alarm.py alarm --title "Nightly All boards failed" --message "The nightly All boards run on ${GITHUB_REF_NAME} did not pass (plan ${{ needs.plan.result }}, build ${{ needs.build.result }}, verdict ${{ needs.verdict.result }}, size baseline ${{ needs.baseline.result }})."

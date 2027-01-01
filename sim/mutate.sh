@@ -66,7 +66,7 @@ unstash_missing() { for e in $ALL_ENVS; do [ -f ".pio/build/$e/program" ] || uns
 # included .inc, a platformio.ini, a build script such as bin/mecon_version.py), all
 envs_for() {
   case "$1" in
-    tools/*.py|sim/*.py|ci/*.py|docs/*.md) return 0 ;;
+    tools/*.py|sim/*.py|ci/*.py|docs/*.md|.github/workflows/*.yml) return 0 ;;
     *.c|*.cc|*.cpp)
       base=$(basename "$1"); obj="$(basename "$(dirname "$1")")/${base%.*}.o"; found=""
       for e in $ALL_ENVS; do
@@ -180,8 +180,7 @@ if [ "$DRY" = 1 ]; then
   # Every pytest id a mutant names must collect: one collection for all of them.
   if python3 -c "import pytest" 2>/dev/null; then
     if ! cut -f2 "$DRY_IDS" | tr ' ' '\n' | sort -u | xargs python3 -m pytest --collect-only -q -p no:cacheprovider > "$DRY_IDS.out" 2>&1; then
-      grep -E "^ERROR: not found|no match in any of" "$DRY_IDS.out" | head -20
-      echo "TEST ID MISSING: a mutant names a test that does not collect (above)"; SURVIVED=1
+      python3 sim/dry_report.py "$DRY_IDS.out"; SURVIVED=1
     fi
   else
     echo "pytest is not installed: the test ids the mutants name were not checked"

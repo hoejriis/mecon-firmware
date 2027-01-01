@@ -349,7 +349,7 @@ def test_no_release_build_defines_the_bench_offset():
     # The one extra build flag a workflow may pass: Target boards builds the stack gate's envs with GCC's call-graph files,
     # which write side files and add no define. These exact two lines (the flags, and the one build that takes them), and
     # nothing else, are allowed.
-    stack_gate = ("flags=''; if jq -e --arg e \"$env\" 'index($e) != null' <<<\"$STACK_ENVS\" >/dev/null; "
+    stack_gate = ("if jq -e --arg e \"$env\" 'index($e) != null' <<<\"$STACK_ENVS\" >/dev/null; "
                   "then flags='-fstack-usage -fcallgraph-info=su'; fi",
                   'PLATFORMIO_BUILD_FLAGS="$flags" pio run')
     for wf in ("signed-release.yml", "target-boards.yml", "all-boards.yml"):
