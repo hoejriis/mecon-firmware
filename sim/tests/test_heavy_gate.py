@@ -251,8 +251,8 @@ def test_the_workflow_starts_on_a_review_and_hands_the_decision_to_the_gate():
         wf = yaml.safe_load(f)
     assert wf[True]["pull_request_review"] == {"types": ["submitted"]}
     # the forge's own name for the event may differ (pull_request_approved): the payload decides
-    for job in ("changes", "gate"):
-        assert wf["jobs"][job]["steps"][-1]["env"]["EVENT"] == "${{ github.event.review && 'pull_request_review' || github.event_name }}"
+    for step in [s for s in wf["jobs"]["changes"]["steps"] if s.get("id") in ("paths", "reuse")] + wf["jobs"]["gate"]["steps"][-1:]:
+        assert step["env"]["EVENT"] == "${{ github.event.review && 'pull_request_review' || github.event_name }}"
     # a push cancels what runs; a review never does
     assert wf["concurrency"]["cancel-in-progress"] == "${{ github.event_name == 'pull_request' }}"
     changes, gate = wf["jobs"]["changes"], wf["jobs"]["gate"]
@@ -262,5 +262,5 @@ def test_the_workflow_starts_on_a_review_and_hands_the_decision_to_the_gate():
         assert env[k.upper()] == "${{ needs.changes.outputs.%s }}" % k and k in changes["outputs"]
     for job in (changes, gate):
         assert job["permissions"]["statuses"] == "write" and job["permissions"]["pull-requests"] == "read"
-    script = changes["steps"][-1]["run"]
+    script = [s for s in changes["steps"] if s.get("id") == "paths"][0]["run"]
     assert re.search(r"idle=true heavy.txt; then .*code=false", script)

@@ -33,6 +33,19 @@ Release assets (images, manifests, `update-set.json`) exist only on the forge's 
 - One run does the heavy jobs of a head. A second run of the same head, started by an approval or by reopening the pull request, starts none while the first is going, nor after it passed or failed. So a new approval does not retry a failed job: rerun that job in the run that has it (below), or that whole run. A cancelled run, or one whose unit tests failed, does not count, and the next approval starts the jobs.
 - When the reviews cannot be read, the heavy jobs run. Pushes to `main` and runs by hand do not look at reviews.
 
+### A head that only merged `main`
+
+Merging `main` into an approved pull request makes a new head, which needs its own approval. It does not repeat what the earlier head already showed (`ci/reuse_head.py`):
+
+- It applies when the new head is an earlier head plus merges of `main`, the change is line for line the same, and the earlier head's `gate` passed.
+- **Simulator:** only the tests that both sides reach run: the pull request, and what `main` brought in since. When `main` brought in something that plans the whole suite (a shared source, the harness, `docs/contract/`), the simulator runs as for any head.
+- **Mutants:** a mutant runs again only when `main` changed its file, or a test it runs or anything that test is planned for. The generated mutants always run again.
+- **Board builds** always run: two changes that each fit the size budget can overrun it together.
+- Merge `main`, do not rebase, to keep the earlier head's results: a rebased head has no earlier head to compare with.
+- One line changed beside the merge, a change to these rules, to the approval gate or to the simulator's or the mutation workflow, or any error reading the forge runs everything the change plans. So does the `full-ci` label.
+
+The `changes` job says which earlier head counts, and why or why not, in the step "Which earlier head's results count"; the gate's log names it. The plan is a match on names and areas, so it can miss an interaction between two changes. A merge to `main` runs the gate subset when its tree is the one the pull request tested, so nothing repeats the whole suite there until a nightly run of it exists (Issue #183).
+
 A documentation-only change starts no build or test job, only `changes` and `gate`.
 
 A push to `main` that merges a pull request has one of three outcomes (`ci/main_inherit.py`):
