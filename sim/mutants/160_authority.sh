@@ -41,9 +41,9 @@ mutate server_signed_line_not_the_signed_principal src/helpers/iface/DeployAuth.
 mutate server_signed_promotion_for_any_caller src/helpers/cli/CliCaller.h '  if (s.signed_line && console) c.auth = A_SIGNED;' '  if (s.signed_line) c.auth = A_SIGNED;' unit:test_cli_engine
 mutate server_console_ignores_signed_wrappers src/helpers/iface/ConsoleIface.cpp '        if (DeployAuth::isWrapper(_line, _len))' '        if (false)' $DS::test_a_signed_config_apply_runs_once_and_its_duplicate_and_replay_run_nothing
 mutate server_console_unsigned_write_allowed_once_enrolled src/helpers/iface/ConsoleIface.cpp '    case DeployAuth::PRE_DENY: return false;' '    case DeployAuth::PRE_DENY: return true;' $DS::test_unsigned_writes_are_refused_once_enrolled_over_the_console
-mutate server_console_has_no_deployment_reset src/helpers/iface/ConsoleIface.cpp '  {"deployment.reset", opDeployReset, PRIV_WRITE, true},' '  {"deployment.resetx", opDeployReset, PRIV_WRITE, true},' $DS::test_a_signed_reset_over_the_console_unenrols_and_keeps_the_rest
-mutate server_hello_hides_the_channel_nonce src/helpers/iface/ConsoleIface.cpp '  if (nonce && nonce[0]) { w.key("channel_nonce"); w.str(nonce); }' '' $DS::test_first_provisioning_over_the_console_and_the_read_back
-mutate server_status_omits_the_deployment src/helpers/iface/ConsoleIface.cpp '  m->auth().writeStatus(w, hardened);' '' $DS::test_first_provisioning_over_the_console_and_the_read_back
+mutate server_console_has_no_deployment_reset src/helpers/iface/SharedOps.h '{"deployment.reset", ' '{"deployment.resetx", ' $DS::test_a_signed_reset_over_the_console_unenrols_and_keeps_the_rest
+mutate server_hello_hides_the_channel_nonce src/helpers/iface/SharedOps.h '    if (nonce && nonce[0]) { w.key("channel_nonce"); w.str(nonce); }' '' $DS::test_first_provisioning_over_the_console_and_the_read_back
+mutate server_status_omits_the_deployment src/helpers/iface/SharedOps.h '    m->auth().writeStatus(w, hardened);' '' $DS::test_first_provisioning_over_the_console_and_the_read_back
 mutate server_console_issues_no_nonce src/helpers/iface/ConsoleIface.cpp '        if (!_nonce[0]) DeployAuth::issueNonce(_nonce);   // issued when the link'"'"'s first request arrives' '' $DS::test_a_sensitive_operation_needs_the_consoles_nonce_once
 mutate server_console_is_not_the_cable src/helpers/iface/ConsoleIface.cpp '        const Cli::Context cable(Cli::T_USB, Cli::A_CABLE, _host.posture(_host.user));' '        const Cli::Context cable(Cli::T_TCP, Cli::A_NONE, _host.posture(_host.user));' $DS::test_first_provisioning_over_the_console_and_the_read_back
 mutate server_repeater_erase_keeps_the_marker examples/simple_repeater/MyMesh.cpp '  if (ok) Cli::serverFormatted();' '' $DS::test_erase_works_from_the_cable_once_enrolled_and_clears_the_marker
@@ -136,7 +136,7 @@ mutate rot_statement_signed_by_new_key src/helpers/iface/IdentityRotation.cpp ' 
 mutate rot_statement_domain src/helpers/iface/IdentityRotation.cpp 'const char ROT_DOMAIN[] = "MECON-NODEROT-v1";' 'const char ROT_DOMAIN[] = "MECON-NODEROT-v2";' $IR::test_a_lost_rotate_result_is_recovered_from_the_stored_statement
 mutate rotation_not_a_plain_read src/helpers/deployment/DepWrapper.cpp '"identity.get", "identity.rotation", "clock.get",' '"identity.get", "clock.get",' $IR::test_a_lost_rotate_result_is_recovered_from_the_stored_statement
 mutate rot_stale_statement_kept src/helpers/iface/IdentityRotation.cpp '  if (!strstr(text, want)) { st.remove(st.user); return; }   // the key change never took effect' '  if (!strstr(text, want)) { return; }   // the key change never took effect' $IR::test_a_cut_after_the_statement_and_before_the_key_save_leaves_the_key
-mutate rotate_result_signed_with_new_key examples/companion_radio/MeconDeploy.cpp '  m->_old_id = old;   // signs this result; dispatch() wipes it' '  Iface::wipe(old, sizeof(*old)); delete old;' $IR::test_rotation_changes_the_key_and_keeps_everything_else
+mutate rotate_result_signed_with_new_key src/helpers/iface/SharedOps.h '    m->keepRetired(old);' '    wipe(old, sizeof(*old)); delete old;' $IR::test_rotation_changes_the_key_and_keeps_everything_else $IR::test_a_server_rotation_changes_the_key_drops_the_acl_and_keeps_the_rest
 mutate rot_pending_drop_not_finished src/helpers/iface/IdentityRotation.cpp '  if (!st.drop(st.user)) return;   // stays pending: tried again at the next boot' '  if (true) return;   // stays pending: tried again at the next boot' $IR::test_a_cut_after_the_key_save_and_before_the_contacts_drop_finishes_at_boot
 mutate rot_pending_never_cleared src/helpers/iface/IdentityRotation.cpp '  const size_t m = rotFile(out, sizeof(out), text, sig, false);' '  const size_t m = rotFile(out, sizeof(out), text, sig, true);' $IR::test_a_cut_after_the_key_save_and_before_the_contacts_drop_finishes_at_boot
 mutate rot_pending_not_cleared_after_drop src/helpers/iface/IdentityRotation.cpp '      const size_t m = rotFile(out, sizeof(out), text, sig_b64, false);' '      const size_t m = rotFile(out, sizeof(out), text, sig_b64, true);' $IR::test_a_lost_rotate_result_is_recovered_from_the_stored_statement
@@ -153,8 +153,7 @@ mutate devid_key_not_signed src/helpers/iface/DevIdSig.h '  memcpy(out + n, node
 mutate devid_nonce_not_signed src/helpers/iface/DevIdSig.h '  return n + nl;' '  return n;' unit:test_deployment_vectors
 mutate devid_nonce_unchecked src/helpers/iface/DevIdSig.h '  if (nl && !devIdNonceValid(nonce, nl)) return 0;' '  if (false) return 0;' unit:test_deployment_vectors
 mutate devid_nonce_one_too_long src/helpers/iface/DevIdSig.h 'len > DEVID_NONCE_MAX) return false;' 'len > DEVID_NONCE_MAX + 1) return false;' unit:test_deployment_vectors
-mutate devid_hello_companion_unsigned examples/companion_radio/MeconIface.cpp '  const Status ds = writeDeviceIdSig(c, mesh->self_id, m->deviceIdHex());' '  const Status ds = ST_OK;' $DB::test_companion_hello_and_cli_sign_the_device_id
-mutate devid_hello_console_unsigned src/helpers/iface/ConsoleIface.cpp '    const Status ds = writeDeviceIdSig(c, *m->host().identity, m->deviceIdHex());' '    const Status ds = ST_OK;' $DB::test_console_hello_and_cli_sign_the_device_id
+mutate devid_hello_companion_unsigned src/helpers/iface/SharedOps.h '      const Status ds = writeDeviceIdSig(c, *m->nodeIdentity(), m->deviceIdHex());' '      const Status ds = ST_OK;' $DB::test_companion_hello_and_cli_sign_the_device_id $DB::test_console_hello_and_cli_sign_the_device_id
 mutate devid_hello_bad_nonce_accepted src/helpers/iface/DevIdHello.h '  if (t >= 0 && !jsonGetString(*c.doc, t, nonce, sizeof(nonce), CS_NAME, 1)) return ST_INVALID;' '  if (false) return ST_INVALID;' $DB::test_companion_hello_and_cli_sign_the_device_id
 mutate devid_cli_server_any_suffix src/helpers/CommonCLI.cpp '(config[9] == 0 || config[9] == '"' '"')) {' 'true) {' $DB::test_console_hello_and_cli_sign_the_device_id
 mutate devid_cli_companion_nonce_ignored examples/companion_radio/MyMesh.cpp '    const char* nonce = has_arg ? &command[14] : "";' '    const char* nonce = "";' $DB::test_companion_hello_and_cli_sign_the_device_id
@@ -162,7 +161,7 @@ mutate devid_readback_without_pair src/helpers/iface/DeployAuth.cpp '  if (bind_
 mutate devid_duplicate_readback_without_pair src/helpers/iface/DeployAuth.cpp '      writeFields(w, *_dep, k->cur.rec, k->cur.set_text, false, _env.node_key);' '      writeFields(w, *_dep, k->cur.rec, k->cur.set_text, false);' $DB::test_companion_provisioning_read_back_carries_the_pair
 
 mutate devid_rotation_read_open examples/companion_radio/MeconIface.cpp '  if (strcmp(op.name, "deployment.get") == 0 || strcmp(op.name, "deployment.authority_update") == 0) return true;' '  if (strcmp(op.name, "deployment.get") == 0 || strcmp(op.name, "identity.rotation") == 0 || strcmp(op.name, "deployment.authority_update") == 0) return true;' $DB::test_after_a_rotation_hello_signs_with_the_new_key_and_untrusted_links_never_see_the_id
-mutate devid_get_carries_rotation_to_anyone examples/companion_radio/MeconDeploy.cpp '  const bool rotated = may_read && self(c)->_mesh->readRotation' '  const bool rotated = self(c)->_mesh->readRotation' $DB::test_after_a_rotation_hello_signs_with_the_new_key_and_untrusted_links_never_see_the_id
+mutate devid_get_carries_rotation_to_anyone src/helpers/iface/SharedOps.h 'Cli::decide(m->callerContext(), Cli::C_READ).allow && rotation(m, nullptr)' 'rotation(m, nullptr)' $DB::test_after_a_rotation_hello_signs_with_the_new_key_and_untrusted_links_never_see_the_id
 mutate devid_cli_empty_nonce_fixed_form src/helpers/CommonCLI.cpp '    else if (has_arg && !*nonce) strcpy(reply, "Error: bad nonce");' '    else if (false) strcpy(reply, "Error: bad nonce");' $DB::test_console_hello_and_cli_sign_the_device_id
 mutate cache_hit_under_another_op src/helpers/iface/IfaceCache.h '      if (strcmp(_e[i].op, op) != 0 || _e[i].caller != caller) return CONFLICT;' '      if (_e[i].caller != caller) return CONFLICT;' $DB::test_a_stored_write_result_cannot_be_fetched_under_another_operation
 mutate request_depth_too_shallow_for_broker_roles src/helpers/iface/IfaceJson.h 'const int MAX_DEPTH = 5;' 'const int MAX_DEPTH = 4;' unit:test_iface sim/tests/test_deployment_authority.py::test_broker_roles_are_parsed_over_the_cable_and_signed
@@ -186,10 +185,8 @@ mutate rotate_room_keeps_acl examples/simple_room_server/MyMesh.cpp '  bool drop
 mutate rotate_room_keeps_posts examples/simple_room_server/MyMesh.cpp '  memset(posts, 0, sizeof(posts));   // the old owner'"'"'s room
   next_post_idx = 0;
   return dropped;' '  return dropped;' $IR::test_a_rotated_room_keeps_no_posts_of_the_old_owner
-mutate rotate_server_result_signed_with_new_key src/helpers/iface/ConsoleIface.cpp '  _old_id = old;   // signs this result; compute() wipes it' '  wipe(old, sizeof(*old)); delete old;' $IR::test_a_server_rotation_changes_the_key_drops_the_acl_and_keeps_the_rest
-mutate rotate_server_no_gate src/helpers/iface/ConsoleIface.cpp '  Status st = _auth.rotateGate(c);
-  if (st != ST_OK) return st;
-  if (!_host.rotate' '  if (!_host.rotate' $IR::test_a_server_rotation_needs_a_signature_and_a_record
+mutate rotate_server_no_gate src/helpers/iface/SharedOps.h '    const Status st = m->auth().rotateGate(c);
+    if (st != ST_OK) return st;' '' $IR::test_a_server_rotation_needs_a_signature_and_a_record
 mutate rotate_server_no_recovery examples/simple_repeater/MyMesh.cpp '  _rotation.recoverAtBoot();   // a rotation cut by a power loss: delete a statement that never took effect, finish a pending drop' '' $IR::test_a_cut_before_a_server_drop_finishes_at_boot
 # The mark on flash is reserved ahead (#293): one id in 256 writes, and a reboot lands on the reserved value
 mutate reserved_mark_not_saved src/helpers/deployment/DepRecord.cpp '    w.u32(m.m[i].wm.mark > m.m[i].wm.reserved ? m.m[i].wm.mark : m.m[i].wm.reserved);' '    w.u32(m.m[i].wm.mark);' sim/tests/test_deployment_authority.py::test_the_mark_on_flash_is_reserved_ahead_and_a_reboot_lands_on_it
@@ -222,7 +219,7 @@ mutate observation_unsigned_console src/helpers/iface/ConsoleIface.cpp '  if (n 
 LM=sim/tests/test_lora_management.py
 mutate lora_every_op_console src/helpers/iface/ConsoleIface.cpp '  if (_on_lora) d.setOpFilter(_lora_channel ? loraChannelOpAllowed : loraOpAllowed);' '' $LM::test_an_operation_this_link_does_not_carry_is_unknown_here
 mutate lora_every_op_companion examples/companion_radio/MeconIface.cpp '  if (_on_lora) d.setOpFilter(_lora_channel ? loraChannelOpAllowed : loraOpAllowed);' '' $LM::test_an_operation_this_link_does_not_carry_is_unknown_here
-mutate lora_hello_offers_all src/helpers/iface/ConsoleIface.cpp '    if (lora && !feature && !loraOpAllowed(cap)) return;   // an operation this link does not carry is not offered on it' '' $LM::test_hello_over_lora_offers_only_what_this_link_carries
+mutate lora_hello_offers_all src/helpers/iface/SharedOps.h '      if (lora && !feature && !loraOpAllowed(cap)) return;   // an operation or stream' '      // an operation or stream' $LM::test_hello_over_lora_offers_only_what_this_link_carries
 mutate lora_refusal_counts_as_verified src/helpers/iface/ConsoleIface.cpp '      if (n > 0) _lora.queueReply(*p, res, (size_t)n, verified, now);' '      if (n > 0) _lora.queueReply(*p, res, (size_t)n, true, now);' $LM::test_unverified_answers_stay_within_their_budget
 mutate lora_budget_off src/helpers/iface/LoraLink.h '    if (_tok < 15000) return false;' '' unit:test_lora_link
 mutate lora_unverified_may_flood src/helpers/iface/LoraLink.h 'if (!verified && (p.channel || p.path_len == PATH_UNKNOWN || !takeBudget(now)))' 'if (!verified && (p.channel || !takeBudget(now)))' unit:test_lora_link
@@ -279,9 +276,8 @@ mutate unlock_window_stays_ten_minutes src/helpers/iface/DeployAuth.h 'UNLOCK_MS
 mutate unlock_outlives_the_host_companion examples/companion_radio/MeconIface.cpp '    if (!cable_up) l.unlock.clear();' '' $DA::test_the_unlock_ends_when_the_usb_host_goes
 mutate unlock_outlives_the_host_console src/helpers/iface/ConsoleIface.cpp '  if (!cableLineUp()) _unlock.clear();' '' sim/tests/test_deployment_authority_server.py::test_the_unlock_ends_when_the_usb_host_goes
 # --- posture.set
-mutate posture_set_no_reboot_companion examples/companion_radio/MeconIface.cpp 'if (st == ST_OK && m->postureNow() != before) m->rebootSoon();' '' sim/tests/test_posture_set.py::test_a_signed_request_raises_and_lowers_an_enrolled_device
-mutate posture_set_no_reboot_console src/helpers/iface/ConsoleIface.cpp 'if (st == ST_OK && s->postureNow() != before) s->rebootSoon();' '' sim/tests/test_posture_set.py::test_a_signed_request_raises_and_lowers_an_enrolled_device
-mutate posture_set_reboots_when_unchanged src/helpers/iface/ConsoleIface.cpp 's->postureNow() != before) s->rebootSoon();' 'true) s->rebootSoon();' sim/tests/test_posture_set.py::test_unsigned_is_refused_once_enrolled_and_a_replay_runs_nothing
+mutate posture_set_no_reboot_companion src/helpers/iface/SharedOps.h 'if (st == ST_OK && m->postureNow() != before) m->rebootSoon();' '' sim/tests/test_posture_set.py::test_a_signed_request_raises_and_lowers_an_enrolled_device
+mutate posture_set_reboots_when_unchanged src/helpers/iface/SharedOps.h 'if (st == ST_OK && m->postureNow() != before) m->rebootSoon();' 'if (st == ST_OK && (before || true)) m->rebootSoon();' sim/tests/test_posture_set.py::test_unsigned_is_refused_once_enrolled_and_a_replay_runs_nothing
 mutate posture_set_ignores_the_answer src/helpers/iface/IfaceConfig.cpp 'if (!known || !cliOk(reply)) { c.error = known ? refusalReason(reply) : "not-permitted"; return ST_REFUSED; }' '' sim/tests/test_posture_set.py::test_raising_without_an_unlock_secret_is_refused_and_a_bad_value_is_invalid
 mutate posture_set_flattens_the_reason src/helpers/iface/IfaceConfig.cpp 'c.error = known ? refusalReason(reply) : "not-permitted";' 'c.error = "not-permitted";' sim/tests/test_posture_set.py::test_raising_without_an_unlock_secret_is_refused_and_a_bad_value_is_invalid
 mutate posture_set_wrong_value_goes src/helpers/iface/IfaceConfig.cpp 'if (!hardened && strcmp(want, "normal") != 0) return ST_INVALID;' '' sim/tests/test_posture_set.py::test_raising_without_an_unlock_secret_is_refused_and_a_bad_value_is_invalid
@@ -296,8 +292,7 @@ mutate rotation_failed_drop_reports_ok src/helpers/iface/IdentityRotation.cpp 'r
 mutate rotation_failed_drop_clears_pending src/helpers/iface/IdentityRotation.cpp '  if (dropped) {
     char text[256], sig_b64[89];' '  {
     char text[256], sig_b64[89];' $IR::test_a_drop_that_fails_says_so_and_the_next_boot_finishes_it
-mutate rotation_console_hides_a_failed_drop src/helpers/iface/ConsoleIface.cpp 'if (r == 2) { c.error = "contacts_not_dropped"; return ST_FAILED; }' '' $IR::test_a_drop_that_fails_says_so_and_the_next_boot_finishes_it
-mutate rotation_companion_hides_a_failed_drop examples/companion_radio/MeconDeploy.cpp 'if (r == 2) { c.error = "contacts_not_dropped"; return ST_FAILED; }' '' $IR::test_a_drop_that_fails_says_so_and_the_next_boot_finishes_it
+mutate rotation_console_hides_a_failed_drop src/helpers/iface/SharedOps.h 'if (r == 2) { c.error = "contacts_not_dropped"; return ST_FAILED; }' '' $IR::test_a_drop_that_fails_says_so_and_the_next_boot_finishes_it
 mutate sign_sequence_wraps src/helpers/iface/Provenance.cpp 'if (!_epoch_saved || _seq == 0xFFFFFFFFu) {' 'if (!_epoch_saved) {' sim/tests/test_provenance.py::test_the_last_sequence_number_signs_and_the_next_message_says_exhausted
 mutate sign_sequence_stops_one_early src/helpers/iface/Provenance.cpp 'if (!_epoch_saved || _seq == 0xFFFFFFFFu) {' 'if (!_epoch_saved || _seq == 0xFFFFFFFEu) {' sim/tests/test_provenance.py::test_the_last_sequence_number_signs_and_the_next_message_says_exhausted
 mutate sign_limit_one_byte_short src/helpers/iface/Provenance.cpp 'if (text_len + SIG_MEMBER >= cap) return -1;' 'if (text_len + SIG_MEMBER + 1 >= cap) return -1;' sim/tests/test_provenance.py::test_a_result_that_just_fits_is_signed_and_one_byte_more_is_a_signed_busy
@@ -310,10 +305,9 @@ mutate lora_write_only_companion_host_not_set examples/companion_radio/MeconIfac
 mutate standing_long_period_signed src/helpers/iface/StandingOps.cpp '(uint32_t)(now - s.from_ms) < s.wait_ms' '(int32_t)(now - s.from_ms) < (int32_t)s.wait_ms' $LM::test_a_period_past_a_signed_difference_runs_once_a_period
 mutate standing_companion_any_channel examples/companion_radio/MeconIface.cpp '  if (slot >= 0 && slot != m->_lora_bound_slot) return false;' '' $LM::test_a_companion_standing_report_on_another_channel_never_goes_on_the_air
 mutate lora_no_region_ops src/helpers/iface/LoraLink.h '"standing.put", "standing.list", "standing.remove", "region.list", "region.put",' '"standing.put", "standing.list", "standing.remove",' "$LM::test_the_region_tree_is_managed_over_lora_with_confirm[repeater]"
-mutate lora_hello_past_the_bound src/helpers/iface/ConsoleIface.cpp 'const size_t HELLO_LORA_BUDGET = 700;' 'const size_t HELLO_LORA_BUDGET = 1500;' $LM::test_hello_over_lora_offers_only_what_this_link_carries
+mutate lora_hello_past_the_bound src/helpers/iface/SharedOps.h 'HELLO_LORA_BUDGET = 700' 'HELLO_LORA_BUDGET = 1500' $LM::test_hello_over_lora_offers_only_what_this_link_carries
 mutate region_page_ignores_room src/helpers/iface/RegionOps.cpp '(n == 0 || w.size() + ENTRY_MAX + AFTER <= w.cap())' 'true' $LM::test_a_full_length_region_tree_pages_over_lora
 mutate lora_schema_full_pages src/helpers/iface/IfaceConfig.cpp '(n == 0 || !air || w.size() + DEF_MAX + AFTER <= w.cap())' 'true' "$LM::test_the_settings_schema_and_the_deployment_read_arrive_over_lora[repeater]"
-mutate lora_deployment_get_full src/helpers/iface/ConsoleIface.cpp '                                                 (self(c)->onLora() ? DeployAuth::LORA_RESERVE : 0));' '                                                 0);' "$LM::test_the_settings_schema_and_the_deployment_read_arrive_over_lora[repeater]"
 # --- no answer after the record is written may say that nothing ran (#229)
 mutate deploy_marks_failure_answers_busy src/helpers/iface/DeployAuth.cpp '  c.error = "marks";
   return ST_FAILED;' '  c.error = "marks";
@@ -321,3 +315,4 @@ mutate deploy_marks_failure_answers_busy src/helpers/iface/DeployAuth.cpp '  c.e
 mutate deploy_duplicate_hides_unsaved_marks src/helpers/iface/DeployAuth.cpp 'return !_dep->marks_dirty || persistMarks();' 'return true;' $DA::test_a_provisioning_whose_marks_cannot_be_saved_is_failed_not_busy
 mutate deploy_unread_record_answers_busy src/helpers/iface/DeployAuth.cpp '    return written ? Commit::UNREAD : Commit::NOT_WRITTEN;' '    return Commit::NOT_WRITTEN;' $DA::test_a_record_that_cannot_be_read_back_is_failed_and_may_load_at_the_next_boot $DA::test_an_unlock_secret_that_cannot_be_read_back_is_failed
 mutate deploy_failed_record_write_answers_failed src/helpers/iface/DeployAuth.cpp '    return written ? Commit::UNREAD : Commit::NOT_WRITTEN;' '    return Commit::UNREAD;' $DA::test_a_record_that_cannot_be_written_is_busy_and_changes_nothing
+mutate lora_deployment_get_full src/helpers/iface/SharedOps.h ' + (m->onLora() ? DeployAuth::LORA_RESERVE : 0)' '' "$LM::test_the_settings_schema_and_the_deployment_read_arrive_over_lora[repeater]"

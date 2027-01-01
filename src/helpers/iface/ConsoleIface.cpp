@@ -1,13 +1,12 @@
 #include "ConsoleIface.h"
-#include "AuditOps.h"
 #include "CliRunOps.h"
+#include "SharedOps.h"
 #include "../HeapFloor.h"
 #include "../HeapWatch.h"
 #include "../BatterySleepRun.h"
 #include <helpers/esp32/NativeUsbTx.h>
 #include <helpers/CryptoRNG.h>
 #include <helpers/Uptime.h>
-#include "DevIdHello.h"
 #include <new>
 #include <stdio.h>
 #include <stdlib.h>
@@ -35,150 +34,6 @@ namespace {
 
 ConsoleIface* self(OpContext& c) { return static_cast<ConsoleIface*>(c.user); }
 
-void hexOf(char* out, const uint8_t* b, size_t n) {
-  static const char H[] = "0123456789abcdef";
-  for (size_t i = 0; i < n; i++) {
-    out[2 * i] = H[b[i] >> 4];
-    out[2 * i + 1] = H[b[i] & 15];
-  }
-  out[2 * n] = 0;
-}
-
-// What a hello's result body may fill before its capability list goes on a next page (DEVICE_INTERFACE.md: one page unless it
-// would outgrow the 1,536-byte result). The body is counted without the envelope and the signature: measured on a simulated
-// Repeater, signing added 189 bytes, and the longest nonce's second device-id signature 156 more. A signed hello with that nonce
-// then needs the body to page at about 1,250 bytes; 1,150 leaves margin. An unsigned hello (1,458 bytes with every capability and
-// the longest nonce) fits in one page.
-const size_t HELLO_SIGNED_BUDGET = 1150;
-const size_t HELLO_PLAIN_BUDGET = 1500;
-// Over LoRa a whole reply is at most LORA_MSG_MAX (1,024 bytes): the signed envelope, about 230 bytes without a nonce,
-// leaves this much for the hello's body before it pages.
-const size_t HELLO_LORA_BUDGET = 700;
-
-const char* const CAPABILITIES[] = {"hello", "status.get", "config.schema", "config.get", "config.apply",
-                                    "sub.start", "sub.stop", "posture.set", "report.now", "standing.put", "standing.list", "standing.remove", "report.list", "report.ack", "deployment.get", "deployment.provision",
-                                    "deployment.authority_update", "deployment.reset", "deployment.set_unlock",
-                                    "deployment.unlock_challenge", "deployment.unlock", "identity.rotate", "identity.rotation", "identity.get", "clock.get", "clock.set", "advert.send", "device.reboot", "device.reset", "identity.key.export", "acl.list", "acl.put", "password.set", "audit.list", "debug.list", "board.get", "board.adc.set", "power.saving.set", "sensor.list", "sensor.get", "sensor.set", "clock.reset", "stats.clear", "log.start", "log.stop", "log.erase", "log.read", "radio.temp",
-                                    "channel.list", "channel.get", "channel.put", "channel.remove", "mgmt.channel.get",
-                                    "mgmt.channel.bind", "mgmt.channel.rotate", "mgmt.channel.unbind", "job.get", "job.list",
-                                    "job.ack", "job.cancel", "job.confirm", "update.manifest", "update.status",
-                                    "update.offer", "update.chunk", "cli.run"
-#ifdef UPD_LORA
-                                    , "update.manifest.part"
-#endif
-#ifdef UPD_FLOOR_RECOVER
-                                    , "update.floor.recover"
-#endif
-                                    };
-// Listed only on a role with a region tree.
-// The network-profile operations, on a build with Wi-Fi or MQTT (NetProfileOps.h).
-const char* const NET_CAPABILITIES[] = {"net.profile.clear", "net.restart"
-#ifdef ENABLE_MQTT
-                                        , "mqtt.profile.anchor"
-#endif
-                                        };
-
-// Listed only on the role that has them: the Repeater's neighbour table, the Room server's posts.
-const char* const NEIGHBOUR_CAPABILITIES[] = {"neighbour.list", "neighbour.remove", "neighbour.discover"};
-// Listed only on a build with GPS (ENV_INCLUDE_GPS), as the CLI's `gps` lines are.
-#if ENV_INCLUDE_GPS == 1
-const char* const GPS_CAPABILITIES[] = {"gps.get", "gps.set", "gps.sync", "gps.setloc", "gps.advert.set"};
-#endif
-
-const char* const REGION_CAPABILITIES[] = {"region.list", "region.put", "region.remove", "region.flood", "region.home",
-                                           "region.default"};
-
-Status opAuditListW(OpContext& c) { return opAuditList(c, ConsoleIface::streamAllow, self(c)); }
-Status opDebugListW(OpContext& c) { return opDebugList(c, ConsoleIface::debugAllow(self(c), Cli::C_POSTURE)); }
-Status opCliRunW(OpContext& c) { return self(c)->cliRunOp(c); }
-Status opNetClear(OpContext& c) {
-  NetProfileHost h = self(c)->netHost();
-  return opNetProfileClear(c, h);
-}
-Status opNetAnchor(OpContext& c) {
-  NetProfileHost h = self(c)->netHost();
-  return opMqttAnchor(c, h);
-}
-Status opNetRestartW(OpContext& c) {
-  NetProfileHost h = self(c)->netHost();
-  return opNetRestart(c, h);
-}
-
-Status opHello(OpContext& c) {
-  ConsoleIface* m = self(c);
-  JsonWriter& w = *c.out;
-  char key[65];
-  hexOf(key, m->host().node_key, 32);
-  w.key("interface"); w.str("1.0");
-  w.key("device_id"); w.str(m->deviceIdHex());
-  w.key("node_key"); w.str(key);
-  if (m->host().identity) {
-    const Status ds = writeDeviceIdSig(c, *m->host().identity, m->deviceIdHex());
-    if (ds != ST_OK) return ds;
-  }
-  w.key("role"); w.str(m->host().role);
-  w.key("hardware"); w.str(m->host().hardware);
-  w.key("firmware"); w.str(mecon::versionFull());
-  w.key("variant"); w.str(MECON_VARIANT);
-  w.key("upstream"); w.str(MECON_UPSTREAM_BASE);
-  w.key("epoch"); w.unum(m->epoch());
-  m->updates().writeAttestation(w);   // the image of an update job, while it awaits confirmation (UPDATES.md section 7)
-  // The channel nonce of the console link, only once a Deployment record exists (AUTHORITY.md section 7.1).
-  const char* nonce = m->helloNonce();
-  if (nonce && nonce[0]) { w.key("channel_nonce"); w.str(nonce); }
-  // The list is paged (`cursor` in, `next` out, as DEVICE_INTERFACE.md says) once it would not leave room for the signature,
-  // as on the Companion: an enrolled server signs the result, and the device-id signature and the nonce come before the list.
-  // The region operations took the server's signed hello past the 1,536-byte result. Most hellos fit in one page.
-  int64_t from = 0;
-  const int ct = c.req->args >= 0 ? jsonFind(*c.doc, c.req->args, "cursor") : -1;
-  if (ct >= 0 && !jsonGetInt(*c.doc, ct, 0, 255, &from)) return ST_INVALID;
-  const size_t room = m->onLora() ? HELLO_LORA_BUDGET : m->helloSigned() ? HELLO_SIGNED_BUDGET : HELLO_PLAIN_BUDGET;
-  unsigned idx = 0;
-  int next = -1;
-  const bool lora = m->onLora();
-  // `feature`: a capability that names no operation (UPD_LORA_DEFLATE_CAPABILITY), listed on every link.
-  auto add = [&](const char* cap, bool feature = false) {
-    if (lora && !feature && !loraOpAllowed(cap)) return;   // an operation this link does not carry is not offered on it
-    if (idx++ < (unsigned)from || next >= 0) return;
-    if (w.size() + strlen(cap) + 3 > room) { next = (int)idx - 1; return; }
-    w.str(cap);
-  };
-  w.key("capabilities"); w.beginArray();
-  add(CAPABILITIES[0]);   // hello, then the streams, so a manager reading only the first page has what it subscribes to
-  const uint32_t produced = m->produced();
-  for (int sid = 0; sid < STREAM_COUNT; sid++) {   // add() leaves them out over LoRa, which carries no stream
-    if (!(produced & (1u << sid))) continue;
-    char cap[24];
-    snprintf(cap, sizeof(cap), "stream.%s", STREAMS[sid].name);
-    add(cap);
-  }
-  for (size_t i = 1; i < sizeof(CAPABILITIES) / sizeof(CAPABILITIES[0]); i++) add(CAPABILITIES[i]);
-#ifdef UPD_LORA_DEFLATE_CAPABILITY
-  add(UPD_LORA_DEFLATE_CAPABILITY, true);   // takes a manifest that names a deflate transfer (LORA_UPDATES.md section 6)
-#endif
-  if (Upd::slotIsLoaderBoard()) add(UPD_STAGE_APPLY_CAPABILITY, true);   // applies a stage image (UPDATES.md section 3.1)
-  if (m->hasRegions()) for (const char* rcap : REGION_CAPABILITIES) add(rcap);
-  if (netProfileOpsBuilt()) for (const char* ncap : NET_CAPABILITIES) add(ncap);
-  if (m->host().neighbour) for (const char* ncap : NEIGHBOUR_CAPABILITIES) add(ncap);
-  if (strcmp(m->host().role, "room") == 0) add("room.post");
-  if (m->rawTxBuilt()) add("packet.transmit");
-  if (m->rfBuilt()) add("rf.request");
-  if (m->auth().continuityBuilt()) { add("deployment.continuity.put"); add("deployment.continuity.export"); }   // the Repeater: its main gives the sender (#537)
-#if ENV_INCLUDE_GPS == 1
-  for (const char* gcap : GPS_CAPABILITIES) add(gcap);
-#endif
-  w.endArray();
-  if (next >= 0) { w.key("next"); w.num(next); }
-  // The console's longest request line (DEVICE_INTERFACE section 7). After the list, so it does not take the list's room: a
-  // plain hello stays one page, and its 29 bytes fit the 36 the plain budget leaves under the 1,536-byte result.
-  if (!m->onLora() && !m->onBroker()) {
-    w.key("limits"); w.beginObject();
-    w.key("line_bytes"); w.unum(ConsoleIface::MAX_LINE);
-    w.endObject();
-  }
-  return ST_OK;
-}
-
 // Shared by status.get and the health stream. A server has no contact list, so "contacts" is absent.
 // `stream`: the health stream also carries the battery level; status.get does not (its whole answer must fit one signed
 // LoRa reply).
@@ -194,95 +49,6 @@ void writeHealth(JsonWriter& w, ConsoleIface* m, bool stream = false) {
   writeHealthHead(w, h, m->host().board, stream, strcmp(m->host().role, "repeater") == 0);
 }
 
-Status opStatus(OpContext& c) {
-  ConsoleIface* m = self(c);
-  JsonWriter& w = *c.out;
-  w.key("device_id"); w.str(m->deviceIdHex());
-  w.key("epoch"); w.unum(m->epoch());
-  writeHealth(w, m);
-  const bool hardened = Posture::isHardened(m->host().posture(m->host().user));
-  w.key("posture"); w.str(hardened ? "hardened" : "normal");
-  m->lora().writeCounts(w);
-  if (!m->onLora()) writeLastHang(w);   // what the loop was doing when the last boot ended in a watchdog reset (HangCrumb.h)
-  m->auth().writeStatus(w, hardened);
-  m->jobs().writeStatus(w);
-  m->updates().writeAttestation(w);
-  return ST_OK;
-}
-
-Status opSubStart(OpContext& c) {
-  int started;
-  const uint32_t now = millis();
-  SubSet& set = self(c)->subs();
-  const bool had_debug = set.s[SID_DEBUG].active;
-  Status st = subStart(c, &set, self(c)->produced(), now, &started, ConsoleIface::streamAllow, self(c),
-                       ConsoleIface::debugAllow);
-  self(c)->scheduleStream(started, now);
-  if (st == ST_OK && !had_debug && set.s[SID_DEBUG].active) self(c)->debugReplay();   // the history first (DEBUG.md)
-  return st;
-}
-
-Status opSubStop(OpContext& c) { return subStop(c, &self(c)->subs(), self(c)->produced()); }
-
-Status withConfig(OpContext& c, Status (*op)(OpContext&)) {
-  ConfigHost host = self(c)->configHost();
-  OpContext cc = c;
-  cc.user = &host;
-  Status st = op(cc);
-  c.error = cc.error;
-  return st;
-}
-Status opSchema(OpContext& c) { return withConfig(c, opConfigSchema); }
-Status opGet(OpContext& c) { return withConfig(c, opConfigGet); }
-Status opApply(OpContext& c) { return withConfig(c, opConfigApply); }
-Status opReportNow(OpContext& c) { return self(c)->standing().opNow(c, millis()); }
-Status opStandingPut(OpContext& c) { return self(c)->standing().opPut(c, millis()); }
-Status opStandingList(OpContext& c) { return self(c)->standing().opList(c); }
-Status opStandingRemove(OpContext& c) { return self(c)->standing().opRemove(c); }
-Status opReportList(OpContext& c) { return self(c)->standing().opReportList(c); }
-Status opReportAck(OpContext& c) { return self(c)->standing().opReportAck(c); }
-Status opPostureW(OpContext& c) {
-  ConsoleIface* s = self(c);
-  const uint8_t before = s->postureNow();
-  const Status st = withConfig(c, opPostureSet);
-  if (st == ST_OK && s->postureNow() != before) s->rebootSoon();   // what starts in each posture is decided at boot
-  return st;
-}
-// The stored set is an open read; the rotation statement in it names device_id, so only a caller the table lets read gets it.
-Status opDeployGet(OpContext& c) {
-  const bool rotated = self(c)->mayRead() && self(c)->rotationStored();
-  const Status st = self(c)->auth().opGet(c, (rotated ? DeployAuth::ROTATION_MEMBER : 0) +
-                                                 (self(c)->onLora() ? DeployAuth::LORA_RESERVE : 0));
-  if (st == ST_OK && rotated) self(c)->writeRotation(*c.out);
-  return st;
-}
-Status opIdentityRotate(OpContext& c) { return self(c)->rotateIdentity(c); }
-Status withChannels(OpContext& c, Status (*op)(OpContext&)) {
-  ChannelHost host = self(c)->channelHost();
-  OpContext cc = c;
-  cc.user = &host;
-  Status st = op(cc);
-  c.error = cc.error;
-  return st;
-}
-Status withMgmt(OpContext& c, Status (*op)(OpContext&)) {
-  MgmtHost host = self(c)->mgmtHost();
-  OpContext cc = c;
-  cc.user = &host;
-  Status st = op(cc);
-  c.error = cc.error;
-  return st;
-}
-Status opChanList(OpContext& c) { return withChannels(c, opChannelList); }
-Status opChanGet(OpContext& c) { return withChannels(c, opChannelGet); }
-Status opChanPut(OpContext& c) {
-  MgmtHost h = self(c)->mgmtHost();
-  return mgmtGuardChannel(c, h, opChannelPut, "channel.put");
-}
-Status opChanRemove(OpContext& c) {
-  MgmtHost h = self(c)->mgmtHost();
-  return mgmtGuardChannel(c, h, opChannelRemove, "channel.remove");
-}
 Status withRegions(OpContext& c, Status (*op)(OpContext&, RegionHost&)) {
   RegionHost h = self(c)->regionHost();
   if (!h.map) return ST_UNKNOWN_OP;   // the role has no region tree
@@ -294,30 +60,6 @@ Status opRegRemoveW(OpContext& c) { return withRegions(c, opRegionRemove); }
 Status opRegFloodW(OpContext& c) { return withRegions(c, opRegionFlood); }
 Status opRegHomeW(OpContext& c) { return withRegions(c, opRegionHome); }
 Status opRegDefaultW(OpContext& c) { return withRegions(c, opRegionDefault); }
-Status opMgmtGetW(OpContext& c) { return withMgmt(c, opMgmtGet); }
-Status opMgmtBindW(OpContext& c) { return withMgmt(c, opMgmtBind); }
-Status opMgmtRotateW(OpContext& c) { return withMgmt(c, opMgmtRotate); }
-Status opMgmtUnbindW(OpContext& c) { return withMgmt(c, opMgmtUnbind); }
-Status opIdentityRotation(OpContext& c) { self(c)->writeRotation(*c.out); return ST_OK; }
-// identity.get: the node key and device id, with the device id's signature, as hello gives them (OPERATIONS.md 5.1).
-Status opIdentityGet(OpContext& c) {
-  ConsoleIface* m = self(c);
-  JsonWriter& w = *c.out;
-  char nk[65];
-  hexOf(nk, m->host().node_key, 32);
-  w.key("device_id"); w.str(m->deviceIdHex());
-  w.key("node_key"); w.str(nk);
-  if (m->host().identity) return writeDeviceIdSig(c, *m->host().identity, m->deviceIdHex());
-  return ST_OK;
-}
-// clock.get: wall-clock seconds; null while the clock is not set.
-Status opClockGet(OpContext& c) {
-  const ConsoleIface::Host& h = self(c)->host();
-  const uint32_t t = h.clock_s ? h.clock_s(h.user) : 0;
-  c.out->key("epoch"); if (t) c.out->unum(t); else c.out->null();
-  return ST_OK;
-}
-// clock.set: {"epoch": n}, forward only, through the native `time` line (which refuses a time not after the clock's).
 // The remote-admin ACL's roles, as the native permission byte's low two bits (helpers/ClientACL.h).
 const char* const ACL_ROLES[] = {"guest", "read-only", "read-write", "admin"};
 const unsigned ACL_PAGE = 8;
@@ -339,7 +81,7 @@ Status opAclList(OpContext& c) {
     uint8_t key[32], perms = 0;
     if (!h.acl_entry(h.user, i, key, &perms)) continue;
     char hex[65];
-    hexOf(hex, key, 32);
+    hexText(hex, key, 32);
     w.beginObject();
     w.key("key"); w.str(hex);
     w.key("role"); w.str(ACL_ROLES[perms & 3]);
@@ -395,36 +137,7 @@ Status opPasswordSet(OpContext& c) {
   c.out->key("which"); c.out->str(admin ? "admin" : "guest");
   return ST_OK;
 }
-Status opClockSet(OpContext& c) {
-  const ConsoleIface::Host& h = self(c)->host();
-  int64_t t;
-  if (c.req->args < 0 || !jsonGetInt(*c.doc, jsonFind(*c.doc, c.req->args, "epoch"), 1, 0xFFFFFFFFLL, &t)) return ST_INVALID;
-  char line[24], reply[80] = {0};
-  snprintf(line, sizeof(line), "time %lu", (unsigned long)t);
-  if (!h.run(h.user, line, reply, sizeof(reply))) { c.error = "refused"; return ST_FAILED; }
-  if (strncmp(reply, "OK", 2) != 0) { c.error = strstr(reply, "backwards") ? "backwards" : "refused"; return ST_FAILED; }
-  const uint32_t now = h.clock_s ? h.clock_s(h.user) : 0;
-  c.out->key("epoch"); if (now) c.out->unum(now); else c.out->null();
-  return ST_OK;
-}
-// advert.send: {"flood": true} floods the self advert; without it, zero hop. The native CLI line sends it, so the CLI's
-// gate decides it as this caller too.
 Status opPacketTransmit(OpContext& c) { return self(c)->rawTransmit(c); }
-Status opRfRequest(OpContext& c) { return self(c)->rfRequest(c); }
-
-Status opAdvertSend(OpContext& c) {
-  const ConsoleIface::Host& h = self(c)->host();
-  bool flood = false;
-  const int tf = c.req->args >= 0 ? jsonFind(*c.doc, c.req->args, "flood") : -1;
-  if (tf >= 0 && !jsonGetBool(*c.doc, tf, &flood)) return ST_INVALID;
-  char reply[64] = {0};
-  if (!h.run(h.user, flood ? "advert" : "advert.zerohop", reply, sizeof(reply)) || strncmp(reply, "OK", 2) != 0) {
-    c.error = "refused";
-    return ST_FAILED;
-  }
-  c.out->key("flood"); c.out->boolean(flood);
-  return ST_OK;
-}
 // One action CLI line that answers with ok_prefix when done; `refused` for anything else (the CLI gate, or the line's own
 // refusal).
 Status actionLine(OpContext& c, const char* line, const char* ok_prefix) {
@@ -770,76 +483,8 @@ Status opGpsAdvertSet(OpContext& c) {
   return st;
 }
 #endif
-// device.reboot: answered first, then the reboot (1.5 s, or the LoRa delay so that the answer goes out).
-Status opDeviceReboot(OpContext& c) { self(c)->rebootSoon(); return ST_OK; }
-Status opDeviceResetW(OpContext& c) {
-  ResetHost h = self(c)->resetHost();
-  return opDeviceReset(c, h);
-}
-// identity.key.export: the console's stock path is `get prv.key`; the same custody here (KeyExportOps.h), no phone.
-Status opKeyExportW(OpContext& c) {
-  ConsoleIface* m = self(c);
-  const Cli::Context& ctx = m->callerContext();
-  const Dep::Member* member = m->auth().signingMember();
-  KeyExportHost h{m->host().identity, m->host().identity != nullptr, false, Cli::principalOf(ctx),
-                  ctx.posture != Posture::NORMAL, m->auth().state(), member ? member->public_key : nullptr,
-                  member ? member->instance_id : nullptr, m->auth().signingJob()};
-  return opKeyExport(c, h);
-}
-Status opDeployProvision(OpContext& c) { return self(c)->auth().opProvision(c); }
-Status opDeployUpdate(OpContext& c) { return self(c)->auth().opUpdate(c); }
-Status opDeployReset(OpContext& c) { return self(c)->auth().opReset(c); }
-Status opDeploySetUnlock(OpContext& c) { return self(c)->auth().opSetUnlock(c); }
-Status opContinuityPut(OpContext& c) { return self(c)->auth().opContinuityPut(c); }
-Status opContinuityExport(OpContext& c) { return self(c)->auth().opContinuityExport(c); }
-Status opDeployUnlockChallenge(OpContext& c) { return self(c)->auth().opUnlockChallenge(c); }
-Status opDeployUnlock(OpContext& c) { return self(c)->auth().opUnlock(c); }
-Status opJobGet(OpContext& c) { return self(c)->jobs().opGet(c); }
-Status opJobList(OpContext& c) { return self(c)->jobs().opList(c); }
-Status opJobAck(OpContext& c) { return self(c)->jobs().opAck(c); }
-Status opJobCancel(OpContext& c) { return self(c)->jobs().opCancel(c); }
-Status opJobConfirm(OpContext& c) { return self(c)->jobs().opConfirm(c); }
-Status opUpdManifest(OpContext& c) { return self(c)->updates().opManifest(c, millis()); }
-Status opUpdStatus(OpContext& c) { return self(c)->updates().opStatus(c); }
-Status opUpdOffer(OpContext& c) { return self(c)->updates().opOffer(c, millis()); }
-Status opUpdChunk(OpContext& c) { return self(c)->updates().opChunk(c, millis()); }
-#ifdef UPD_FLOOR_RECOVER
-Status opUpdFloorRecover(OpContext& c) { return self(c)->updates().opFloorRecover(c, self(c)->auditCaller()); }
-#endif
-#ifdef UPD_LORA
-Status opUpdManifestPart(OpContext& c) { return self(c)->updates().opManifestPart(c, millis()); }
-#endif
-
+// The servers' own operations; those the Companion answers too are in SharedOps.h.
 const OpEntry OPS[] = {
-  {"hello", opHello, PRIV_READ, false},
-  {"status.get", opStatus, PRIV_READ, false},
-  {"config.schema", opSchema, PRIV_READ, false},
-  {"config.get", opGet, PRIV_READ, false},
-  {"config.apply", opApply, PRIV_WRITE, true},
-  {"report.now", opReportNow, PRIV_WRITE, false},
-  {"standing.put", opStandingPut, PRIV_WRITE, true},
-  {"standing.list", opStandingList, PRIV_READ, false},
-  {"standing.remove", opStandingRemove, PRIV_WRITE, true},
-  {"report.list", opReportList, PRIV_READ, false},
-  {"report.ack", opReportAck, PRIV_WRITE, false},
-  {"posture.set", opPostureW, PRIV_WRITE, true},
-  {"sub.start", opSubStart, PRIV_READ, false},
-  {"sub.stop", opSubStop, PRIV_READ, false},
-  {"deployment.get", opDeployGet, PRIV_READ, false},
-  {"deployment.provision", opDeployProvision, PRIV_WRITE, true},
-  {"deployment.authority_update", opDeployUpdate, PRIV_WRITE, true},
-  {"deployment.reset", opDeployReset, PRIV_WRITE, true},
-  {"deployment.set_unlock", opDeploySetUnlock, PRIV_WRITE, true},
-  {"deployment.continuity.put", opContinuityPut, PRIV_WRITE, true},
-  {"deployment.continuity.export", opContinuityExport, PRIV_READ, false},   // never cached: the handler checks the caller
-  // The handshake is never cached: a stored "unlocked" must not answer a request after the unlock has lapsed.
-  {"deployment.unlock_challenge", opDeployUnlockChallenge, PRIV_WRITE, false},
-  {"deployment.unlock", opDeployUnlock, PRIV_WRITE, false},
-  {"identity.rotate", opIdentityRotate, PRIV_WRITE, false},   // never answered from the cache: it must run once
-  {"identity.rotation", opIdentityRotation, PRIV_READ, false},
-  {"identity.get", opIdentityGet, PRIV_READ, false},
-  {"clock.get", opClockGet, PRIV_READ, false},
-  {"clock.set", opClockSet, PRIV_WRITE, true},
   {"acl.list", opAclList, PRIV_READ, false},
   {"acl.put", opAclPut, PRIV_WRITE, true},
   {"password.set", opPasswordSet, PRIV_WRITE, true},
@@ -851,10 +496,10 @@ const OpEntry OPS[] = {
   {"log.erase", opLogErase, PRIV_WRITE, true},
   {"log.read", opLogRead, PRIV_WRITE, false},
   {"radio.temp", opRadioTemp, PRIV_WRITE, true},
-  {"neighbour.list", opNeighbourList, PRIV_READ, false},   // `neighbors` is registered as a read
-  {"neighbour.remove", opNeighbourRemove, PRIV_WRITE, true},
-  {"neighbour.discover", opNeighbourDiscover, PRIV_WRITE, true},
-  {"room.post", opRoomPost, PRIV_WRITE, true},
+  {"neighbour.list", opNeighbourList, PRIV_READ, false, OFFER_IF_NEIGHBOURS},   // `neighbors` is registered as a read
+  {"neighbour.remove", opNeighbourRemove, PRIV_WRITE, true, OFFER_IF_NEIGHBOURS},
+  {"neighbour.discover", opNeighbourDiscover, PRIV_WRITE, true, OFFER_IF_NEIGHBOURS},
+  {"room.post", opRoomPost, PRIV_WRITE, true, OFFER_IF_ROOM},
   {"board.get", opBoardGet, PRIV_READ, false},
   {"board.adc.set", opBoardAdcSet, PRIV_WRITE, true},
   {"power.saving.set", opPowerSavingSet, PRIV_WRITE, true},
@@ -868,65 +513,70 @@ const OpEntry OPS[] = {
   {"gps.setloc", opGpsSetloc, PRIV_WRITE, true},
   {"gps.advert.set", opGpsAdvertSet, PRIV_WRITE, true},
 #endif
-  {"advert.send", opAdvertSend, PRIV_WRITE, true},
-  {"packet.transmit", opPacketTransmit, PRIV_WRITE, true},
-  {"rf.request", opRfRequest, PRIV_WRITE, false},   // the target verifies the message: the relay adds no authority
-  // One console line, signed (CliRunOps.h): the handler refuses an unsigned caller, the line is decided by the table.
-  {"cli.run", opCliRunW, PRIV_WRITE, true},
-  {"device.reboot", opDeviceReboot, PRIV_REBOOT, true},
-  {"device.reset", opDeviceResetW, PRIV_DESTRUCTIVE, true},
-  {"audit.list", opAuditListW, PRIV_READ, false},   // the posture class is checked in the handler
-  {"debug.list", opDebugListW, PRIV_READ, false},   // a key to the device, on a link that may carry it: checked in the handler
-#if defined(ENABLE_WIFI_INTERFACE) || defined(ENABLE_MQTT)
-  {"net.profile.clear", opNetClear, PRIV_WRITE, true},
-  {"net.restart", opNetRestartW, PRIV_REBOOT, true},   // the reboot class: it interrupts the links, as a reboot does (#800)
-#endif
-#ifdef ENABLE_MQTT
-  {"mqtt.profile.anchor", opNetAnchor, PRIV_WRITE, true},
-#endif
-  {"identity.key.export", opKeyExportW, PRIV_READ, false},   // the handler decides who may have it: never cached
-  // One channel slot, for the management channel (MANAGEMENT_CHANNEL.md section 6); bind, rotate and unbind confirm-or-revert
-  // for anyone but the cable.
-  {"channel.list", opChanList, PRIV_READ, false},
-  {"channel.get", opChanGet, PRIV_READ, false},
-  {"channel.put", opChanPut, PRIV_WRITE, true},
-  {"channel.remove", opChanRemove, PRIV_WRITE, true},
-  {"mgmt.channel.get", opMgmtGetW, PRIV_READ, false},
-  {"mgmt.channel.bind", opMgmtBindW, PRIV_WRITE, true},
-  {"mgmt.channel.rotate", opMgmtRotateW, PRIV_WRITE, true},
-  {"mgmt.channel.unbind", opMgmtUnbindW, PRIV_WRITE, true},
+  {"packet.transmit", opPacketTransmit, PRIV_WRITE, true, OFFER_IF_RAW_TX},
   // The native region tree; every change confirm-or-revert for anyone but the cable (OPERATIONS.md, "Region scopes").
-  {"region.list", opRegListW, PRIV_READ, false},
-  {"region.put", opRegPutW, PRIV_WRITE, true},
-  {"region.remove", opRegRemoveW, PRIV_WRITE, true},
-  {"region.flood", opRegFloodW, PRIV_WRITE, true},
-  {"region.home", opRegHomeW, PRIV_WRITE, true},
-  {"region.default", opRegDefaultW, PRIV_WRITE, true},
-  // As on the Companion: ack is of the read class, cancel and confirm write; the three keep their result.
-  {"job.get", opJobGet, PRIV_READ, false},
-  {"job.list", opJobList, PRIV_READ, false},
-  {"job.ack", opJobAck, PRIV_READ, true},
-  {"job.cancel", opJobCancel, PRIV_WRITE, true},
-  {"job.confirm", opJobConfirm, PRIV_WRITE, true},
-  // Staging a manifest changes nothing persistent; it is for any caller with read (UPDATES.md section 8).
-  {"update.manifest", opUpdManifest, PRIV_READ, false},
-#ifdef UPD_LORA
-  {"update.manifest.part", opUpdManifestPart, PRIV_READ, false},
-#endif
-  {"update.status", opUpdStatus, PRIV_READ, false},
-  // The offer is of the update class and keeps its result: a retry gets the same job and transfer token back. A chunk
-  // is authorised by that token (DeployAuth::preAuthorize lets it through to the handler) and is not kept: its answer
-  // is the offset expected next, which a retry asks again.
-  {"update.offer", opUpdOffer, PRIV_UPDATE, true},
-  {"update.chunk", opUpdChunk, PRIV_READ, false},
-#ifdef UPD_FLOOR_RECOVER
-  // Signed only (the handler refuses any other caller), at once, and kept like the offer: the same signed bytes get the
-  // same answer back and never run twice.
-  {"update.floor.recover", opUpdFloorRecover, PRIV_UPDATE, true},
-#endif
+  {"region.list", opRegListW, PRIV_READ, false, OFFER_IF_REGIONS},
+  {"region.put", opRegPutW, PRIV_WRITE, true, OFFER_IF_REGIONS},
+  {"region.remove", opRegRemoveW, PRIV_WRITE, true, OFFER_IF_REGIONS},
+  {"region.flood", opRegFloodW, PRIV_WRITE, true, OFFER_IF_REGIONS},
+  {"region.home", opRegHomeW, PRIV_WRITE, true, OFFER_IF_REGIONS},
+  {"region.default", opRegDefaultW, PRIV_WRITE, true, OFFER_IF_REGIONS},
 };
 
 }  // namespace
+
+// ---- what the shared operations ask of the server (SharedOps.h)
+
+const OpEntry* ConsoleIface::transportOps(size_t* n) {
+  *n = sizeof(OPS) / sizeof(OPS[0]);
+  return OPS;
+}
+
+bool ConsoleIface::offers(Offer o) const {
+  switch (o) {
+    case OFFER_IF_RF: return rfBuilt();
+    case OFFER_IF_CONTINUITY: return _auth.continuityBuilt();   // the role's main gives its files (#537)
+    case OFFER_IF_REGIONS: return hasRegions();
+    case OFFER_IF_NEIGHBOURS: return _host.neighbour != nullptr;
+    case OFFER_IF_ROOM: return strcmp(_host.role, "room") == 0;
+    case OFFER_IF_RAW_TX: return rawTxBuilt();
+    default: return false;
+  }
+}
+
+// The console's longest request line (DEVICE_INTERFACE section 7). After the list, so it does not take the list's room: a
+// plain hello stays one page, and its 29 bytes fit the 36 the plain budget leaves under the 1,536-byte result.
+void ConsoleIface::helloAfterList(JsonWriter& w) {
+  if (onLora() || onBroker()) return;
+  w.key("limits"); w.beginObject();
+  w.key("line_bytes"); w.unum(ConsoleIface::MAX_LINE);
+  w.endObject();
+}
+
+void ConsoleIface::writeStatusHealth(JsonWriter& w) { writeHealth(w, this); }
+
+uint32_t ConsoleIface::clockKnown() { return _host.clock_s ? _host.clock_s(_host.user) : 0; }
+const char* ConsoleIface::clockForward(uint32_t t, uint32_t* now) {   // the native `time` line, which refuses a time not after the clock's
+  char line[24], reply[80] = {0};
+  snprintf(line, sizeof(line), "time %lu", (unsigned long)t);
+  if (!_host.run(_host.user, line, reply, sizeof(reply))) return "refused";
+  if (strncmp(reply, "OK", 2) != 0) return strstr(reply, "backwards") ? "backwards" : "refused";
+  *now = clockKnown();
+  return nullptr;
+}
+const char* ConsoleIface::advertise(bool flood) {   // the native CLI line, so the CLI's gate decides it as this caller too
+  char reply[64] = {0};
+  const bool ran = _host.run(_host.user, flood ? "advert" : "advert.zerohop", reply, sizeof(reply));
+  return ran && strncmp(reply, "OK", 2) == 0 ? nullptr : "refused";
+}
+
+// The console's stock path is `get prv.key`; the same custody here (KeyExportOps.h), no phone.
+KeyExportHost ConsoleIface::keyExportHost() {
+  const Dep::Member* member = _auth.signingMember();
+  return KeyExportHost{_host.identity, _host.identity != nullptr, false, Cli::principalOf(_ctx),
+                       _ctx.posture != Posture::NORMAL, _auth.state(), member ? member->public_key : nullptr,
+                       member ? member->instance_id : nullptr, _auth.signingJob()};
+}
 
 static bool consoleReset(void* user, ResetScope s, uint8_t caller) {
   const ConsoleIface::Host& h = static_cast<ConsoleIface*>(user)->host();
@@ -947,7 +597,7 @@ ResetHost ConsoleIface::resetHost() {
 
 void ConsoleIface::begin(const Host& host, const uint8_t device_id[16], uint32_t epoch, bool epoch_saved) {
   _host = host;
-  hexOf(_id_hex, device_id, 16);
+  hexText(_id_hex, device_id, 16);
   _epoch = epoch;
   _ctx = Cli::Context(Cli::T_USB, Cli::A_CABLE, _host.posture(_host.user));
   Debug::clockUser() = this;
@@ -1039,58 +689,10 @@ bool ConsoleIface::mgmtReadSlot(void* user, int slot, char name[CHANNEL_NAME_MAX
   return slot == 0 && static_cast<ConsoleIface*>(user)->_mgmt_slot.read(name, key);
 }
 
-bool ConsoleIface::mayRead() { return Cli::decide(_ctx, Cli::C_READ).allow; }
-
-// The statement the old key signed before the swap (AUTHORITY.md section 11), as a member of the current object.
-bool ConsoleIface::rotationStored() {
-  char text[256], sig[89];
-  return _host.read_rotation && _host.read_rotation(_host.user, text, sizeof(text), sig, sizeof(sig));
+bool ConsoleIface::readRotation(char* text, size_t tcap, char* sig, size_t scap) {
+  return _host.read_rotation && _host.read_rotation(_host.user, text, tcap, sig, scap);
 }
-
-bool ConsoleIface::writeRotation(JsonWriter& w) {
-  char text[256], sig[89];
-  if (!_host.read_rotation || !_host.read_rotation(_host.user, text, sizeof(text), sig, sizeof(sig))) return false;
-  w.key("rotation");
-  w.beginObject();
-  w.key("statement"); w.str(text);
-  w.key("sig"); w.str(sig);
-  w.endObject();
-  return true;
-}
-
-// identity.rotate. The result is signed with the key being retired (compute() does it from _old_id), so the manager that
-// enrolled that key can verify the answer and learn the new one from it.
-Status ConsoleIface::rotateIdentity(OpContext& c) {
-  Status st = _auth.rotateGate(c);
-  if (st != ST_OK) return st;
-  if (!_host.rotate || !_host.identity) { c.error = "unsupported"; return ST_FAILED; }
-  char oldhex[65], newhex[65];
-  hexOf(oldhex, _host.node_key, 32);
-  mesh::LocalIdentity* old = new (std::nothrow) mesh::LocalIdentity(*_host.identity);
-  if (!old) { c.error = "no-memory"; return ST_BUSY; }
-  const char* err = "failed";
-  uint32_t job = 0;
-  {
-    int64_t j;
-    if (c.doc && jsonGetInt(*c.doc, jsonFind(*c.doc, 0, "job_id"), 0, 0xFFFFFFFFLL, &j)) job = (uint32_t)j;
-  }
-  const int r = _host.rotate(_host.user, _id_hex, job, &err);
-  if (r == 0) { wipe(old, sizeof(*old)); delete old; c.error = err; return ST_FAILED; }
-  _old_id = old;   // signs this result; compute() wipes it
-  if (r == 2) { c.error = "contacts_not_dropped"; return ST_FAILED; }
-  hexOf(newhex, _host.node_key, 32);
-  JsonWriter& w = *c.out;
-  w.key("old_public_key"); w.str(oldhex);
-  w.key("new_public_key"); w.str(newhex);
-  w.key("removed"); w.beginArray();
-  w.str("node_key");
-  for (const char* const* p = _host.removed; p && *p; p++) w.str(*p);
-  w.endArray();
-  w.key("kept"); w.beginArray();
-  w.str("configuration"); w.str("record"); w.str("posture"); w.str("device_id");
-  w.endArray();
-  return ST_OK;
-}
+int ConsoleIface::rotateKey(uint32_t job, const char** err) { return _host.rotate(_host.user, _id_hex, job, err); }
 
 // Whether the caller may use a stream of this class. The console: the CLI privilege table, as for any console line. The
 // broker, as on the Companion: the caller's real context, and a stream beyond read also needs the session itself to be
@@ -1386,7 +988,11 @@ int ConsoleIface::run(const Cli::Context& ctx, const char* msg, size_t len, char
   _auth.stampContext(_ctx, _on_mqtt ? nullptr : &_unlock);   // the cable's unlock reaches the table as a flag
   _auth.setContext(_ctx);
   if (_on_mqtt) _mqtt_may_read = Cli::decide(ctx, Cli::C_READ).allow;
-  Dispatcher d(OPS, sizeof(OPS) / sizeof(OPS[0]), authorize, this, this);
+  size_t shared, own;
+  const OpEntry* const ops = SharedOps<ConsoleIface>::table(&shared);
+  Dispatcher d(ops, shared, authorize, this, this);
+  const OpEntry* const more = transportOps(&own);
+  d.setMoreOps(more, own);
   d.setDenyReason(denyReason);
   d.setAnswering(&_auth.answering());
   d.setCaller((uint8_t)Cli::principalOf(_ctx));   // one console, one broker session: the principal tells them apart
@@ -2127,7 +1733,7 @@ void ConsoleIface::onRfReply(const uint8_t* key, const uint8_t* frame, size_t n)
   char* ev = static_cast<char*>(malloc(OUT_MAX));
   if (data && ev) {
     char hex[65];
-    hexOf(hex, key, 32);
+    hexText(hex, key, 32);
     bool known = false;
     const uint32_t ts = knownSeconds(&known);
     const uint32_t seq = ++_clock.seq[SID_RF];

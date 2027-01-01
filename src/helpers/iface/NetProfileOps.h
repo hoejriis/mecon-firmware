@@ -34,7 +34,6 @@ static const uint32_t NET_RESTART_DELAY_MS = 2000;
 // The host for this build: the profile counts and the profiles in use come from the Wi-Fi and MQTT controllers, on the
 // builds that have them.
 NetProfileHost netProfileHost(bool (*run)(void*, const char*, char*, size_t), void* user, bool cable);
-bool netProfileOpsBuilt();   // a build with Wi-Fi or MQTT: the two operations are offered
 
 Status opNetProfileClear(OpContext& c, NetProfileHost& h);   // {"kind":"wifi"|"mqtt","profile":n}
 // {"link":"all"|"wifi"|"mqtt"}, "all" when absent. Answers {"wifi":bool,"mqtt":bool}: the links whose restart was scheduled.
