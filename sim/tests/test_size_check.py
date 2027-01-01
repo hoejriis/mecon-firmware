@@ -25,9 +25,21 @@ def test_within_row_and_floor_is_clean():
     assert run(701440, mem("w", 690000, NRF)) == ([], [])
 
 
-def test_over_row_fails():
-    bad, warn = run(701440, mem("w", 701441, NRF))
-    assert len(bad) == 1 and "flash 701,441 B is over its budget of 701,440 B (+1 B)" in bad[0]
+def test_growth_within_the_family_margin_passes_and_a_byte_more_fails():
+    for platform, room in ((ESP, 8192), (NRF, 6144)):
+        assert run(600000, mem("w", 600000 + room, platform)) == ([], []), platform
+        bad, _ = run(600000, mem("w", 600001 + room, platform))
+        assert len(bad) == 1, platform
+        # the build, its growth, its margin and what is left of the part
+        for part in ("w: flash", "%s B over its row of 600,000 B" % format(room + 1, ","), "margin is %s B" % format(room, ","),
+                     "%s B of the 708,608 B flash part is free" % format(PART - 600001 - room, ",")):
+            assert part in bad[0], (part, bad[0])
+
+
+def test_static_ram_has_a_margin_of_its_own():
+    assert run(600000, mem("w", 600000, ESP, ram=2000 + 1024)) == ([], [])
+    bad, _ = run(600000, mem("w", 600000, ESP, ram=2001 + 1024))
+    assert len(bad) == 1 and "ram 3,025 B is 1,025 B over its row" in bad[0] and "RAM is free" in bad[0]
 
 
 def test_under_4k_headroom_fails_even_under_its_row():

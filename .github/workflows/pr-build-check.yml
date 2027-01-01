@@ -29,7 +29,8 @@ jobs:
   # Which environments: on main and dev, the whole list (#463). The shorter list (one per platform family) served pull
   # requests, which no longer run this workflow (Issue #45); it stays for a pull_request trigger a fork may add back.
   # A push whose tree its pull request's run already gated builds nothing (ci/main_inherit.py, the same rule as ci.yml;
-  # Issue #170): the nightly All boards run builds the release variants each night and every other environment within a week.
+  # Issue #170), and one where only main moved under that pull request builds the shorter list: the nightly All boards run
+  # builds the release variants each night and every other environment within a week.
   plan:
     # a short job: the short lane (one slot, 15 min at most) keeps it from queueing behind multi-hour builds (Issue #48)
     runs-on: short
@@ -45,10 +46,12 @@ jobs:
           FORGE_TOKEN: ${{ github.token }}
           FULL: ${{ github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-ci') }}
         run: |
-          python3 ci/main_inherit.py "${{ github.event_name }}" "$GITHUB_SERVER_URL" "${{ github.repository }}" \
-            "${{ github.sha }}" > inherit.txt
-          cat inherit.txt
-          if grep -qx inherited=true inherit.txt; then
+          python3 ci/main_inherit.py scope "${{ github.event_name }}" "$GITHUB_SERVER_URL" "${{ github.repository }}" \
+            "${{ github.sha }}" > scope.txt
+          cat scope.txt
+          # a scoped push (only main moved under its pull request) builds the pull request's shorter list
+          if grep -qx scope=scoped scope.txt; then FULL=false; fi
+          if grep -qx scope=subset scope.txt; then
             echo 'envs=[]' >> "$GITHUB_OUTPUT"
           elif [ "$FULL" = "true" ]; then
             echo 'envs=["Heltec_v3_companion_radio_ble", "Heltec_v3_repeater", "Heltec_v3_room_server", "RAK_4631_companion_radio_ble", "RAK_4631_companion_radio_ethernet", "RAK_4631_repeater", "RAK_4631_repeater_ethernet", "RAK_4631_room_server", "RAK_4631_room_server_ethernet", "PicoW_repeater", "wio-e5-mini_repeater", "nucleo_wl55jc_repeater", "LilyGo_Tlora_C6_repeater_", "wio_wm1110_repeater", "Tbeam_SX1276_repeater"]' >> "$GITHUB_OUTPUT"
