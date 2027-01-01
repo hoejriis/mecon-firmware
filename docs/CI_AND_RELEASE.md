@@ -16,7 +16,7 @@ Release assets (images, manifests, `update-set.json`) exist only on the forge's 
 
 | Job | What it does |
 |---|---|
-| `changes` | Decides whether the heavy jobs may run (`ci/heavy_gate.py`, see below). Decides from the changed paths which workflows have work (`ci/ci_paths.py`), whether a push to `main` runs the full set or the gate subset (`ci/main_inherit.py`, below), and checks the documentation links (`ci/doc_links.py`). |
+| `changes` | Decides whether the heavy jobs may run (`ci/heavy_gate.py`, see below). Decides from the changed paths which workflows have work (`ci/ci_paths.py`), whether a push to `main` runs the full set or the gate subset (`ci/main_inherit.py`, below), and checks the documentation links (`ci/doc_links.py`) and that every upstream file changed here has a row in the [upstream delta register](UPSTREAM_DELTA.md) (`ci/upstream_check.py`, which also puts the counts in the run's summary). |
 | `unit` | `run-unit-tests.yml`: the native unit tests, the generated-file checks and the release-key tool tests. |
 | `floor` | `floor-layout.yml`: every nRF52 build with a security floor page ends its image below it (`ci/floor_layout.py`). |
 | `sim` | `sim-tests.yml`: the simulated-board suite (`docs/SIMULATION.md`), planned by `ci/sim_plan.py` from the source areas in `ci/sim_areas.py`. |
