@@ -128,10 +128,8 @@ def capped(p, times, limit=sim_pack.OWN_BUILD_S):
     return "full" if not isinstance(p, str) and estimate(p, times) > limit else p
 
 
-def main(argv):
-    if len(argv) != 2:
-        sys.exit(__doc__)
-    changed = [l.strip() for l in open(argv[1]) if l.strip()]
+def load():
+    """(tests, shared) for plan(), from the checkout."""
     d = os.path.join(ROOT, TESTS)
     tests = {TESTS + f: open(os.path.join(d, f), encoding="utf-8").read()
              for f in sorted(os.listdir(d)) if f.startswith("test_") and f.endswith(".py")}
@@ -146,10 +144,20 @@ def main(argv):
             for f in files:
                 if f.endswith(".py") and f != "__init__.py":
                     modules[f[:-3]] = open(os.path.join(dirpath, f), encoding="utf-8", errors="replace").read()
-    shared = shared_closure(shared, modules)
-    p = plan(changed, tests, shared) if changed else "full"
+    return tests, shared_closure(shared, modules)
+
+
+def shard_times():
+    return json.load(open(os.path.join(ROOT, "sim", "shard_times.json"), encoding="utf-8"))
+
+
+def main(argv):
+    if len(argv) != 2:
+        sys.exit(__doc__)
+    changed = [l.strip() for l in open(argv[1]) if l.strip()]
+    p = plan(changed, *load()) if changed else "full"
     if not isinstance(p, str):
-        p = capped(p, json.load(open(os.path.join(ROOT, "sim", "shard_times.json"), encoding="utf-8")))
+        p = capped(p, shard_times())
     print(p if isinstance(p, str) else "files " + " ".join(p))
 
 

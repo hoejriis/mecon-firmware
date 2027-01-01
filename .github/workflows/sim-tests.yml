@@ -94,6 +94,9 @@ jobs:
             # --no-renames: a file moved out of a FULL path lists its old path too
             # from where the PR left its base
             if BASE=$(git merge-base "$BASE_SHA" HEAD); then git diff --name-only --no-renames "$BASE" HEAD > changed.txt; p=$(python3 ci/sim_plan.py changed.txt); fi
+            # What this run's changes job says an earlier head already ran is not run again (ci/reuse_head.py, Issue #221)
+            r=$(SERVER_URL="$GITHUB_SERVER_URL" REPO="${{ github.repository }}" python3 ci/reuse_head.py sim "$BASE_SHA" "${HEAD_SHA:-${{ github.sha }}}" changed.txt)
+            if [ "$r" != "own plan" ]; then p=$r; fi
           fi
           # A push to main where only main moved under its pull request is planned like a pull request, from the files
           # ci/main_inherit.py lists (it writes changed.txt)
