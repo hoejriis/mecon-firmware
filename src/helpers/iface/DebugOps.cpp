@@ -7,6 +7,9 @@
 #include "../AuditLog.h"
 #include "../cli/MeconCli.h"
 
+// Size over speed, as in DebugRing.cpp.
+#pragma GCC optimize("Os")
+
 namespace Iface {
 
 const char* debugRefusal(const Cli::Context& req, const Cli::Context& link, bool enrolled, uint8_t cls, uint8_t* caller) {

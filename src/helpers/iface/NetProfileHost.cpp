@@ -30,12 +30,4 @@ NetProfileHost netProfileHost(bool (*run)(void*, const char*, char*, size_t), vo
   return h;
 }
 
-bool netProfileOpsBuilt() {
-#if defined(ENABLE_WIFI_INTERFACE) || defined(ENABLE_MQTT)
-  return true;
-#else
-  return false;
-#endif
-}
-
 }  // namespace Iface

@@ -1,5 +1,8 @@
 #include "BleEvents.h"
 
+// Size over speed: a few short entries a second at most, and the nRF52 Companions have little flash left.
+#pragma GCC optimize("Os")
+
 namespace BleEvents {
 
 static_assert(Debug::E_BLE_CONNECT + AUTHENTICATED == Debug::E_BLE_AUTHENTICATED &&

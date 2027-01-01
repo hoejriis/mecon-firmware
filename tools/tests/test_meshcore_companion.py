@@ -18,6 +18,7 @@ sys.path.insert(0, os.path.join(HERE, "..", "bench"))
 sys.path.insert(0, os.path.join(HERE, ".."))
 import ble_transport  # noqa: E402
 import companion_checks as cc  # noqa: E402
+import mecon_debug  # noqa: E402
 import meshcore_companion as mc  # noqa: E402
 import mecon_iface  # noqa: E402
 
@@ -519,6 +520,80 @@ def test_dm_ack_native_path_needs_only_the_sent_code_and_push(dev):
     ok, ev = cc.check_dm_ack(dev.c, RECIPIENT[:6].hex(), "hello", 2, native=True)
     assert ok, ev
     assert any(x.startswith("RESP_CODE_SENT") for x in ev) and not any("message events" in x for x in ev)
+
+
+# ---- the debug ring after a check (--key) -----------------------------------------------------------------------------------
+
+def entry(seq, ev, **members):
+    return dict({"seq": seq, "up_ms": seq * 1000, "ts": None, "sub": "msg", "ev": ev}, **members)
+
+
+TX = entry(4, "tx", id="01234567", path="flood", hops=0)
+ACK = entry(6, "ack", id="01234567", dir="in", ms=4321)
+
+
+class RingDevice:
+    """The fake Companion with a debug ring that answers a signed debug.list (or refuses it), two entries a page."""
+
+    def __init__(self, dev, adds, refuse=None):
+        self.dev, self.adds, self.refuse, self.real, self.signed = dev, adds, refuse, dev.iface, 0
+        self.ring = [{"seq": 0, "up_ms": 1, "ts": None, "sub": "boot", "ev": "reset", "code": None, "name": "poweron"},
+                     entry(1, "tx", id="01234567", path="flood", hops=0), entry(2, "ack", id="01234567", dir="in", ms=1)]
+        dev.iface = self.iface
+
+    def iface(self, req):
+        if "mecon_auth" in req:
+            body = json.loads(req["body"])
+            assert body["op"] == "debug.list" and body["job_id"] > 7 and body["channel_nonce"]
+            self.signed += 1
+            if self.refuse:
+                return self.dev.reply({"v": 1, "id": body["id"], "status": "refused", "error": self.refuse})
+            frm = body["args"]["from"]
+            page = [e for e in self.ring if e["seq"] >= frm][:2]
+            nxt = page[-1]["seq"] + 1 if page and page[-1] is not self.ring[-1] else None
+            return self.dev.reply({"v": 1, "id": body["id"], "status": "ok", "result": {"entries": page, "next": nxt}})
+        if req["op"] == "hello":
+            return self.dev.reply({"v": 1, "id": req["id"], "status": "ok", "result": {"node_key": "ab" * 32, "channel_nonce": "cd" * 16}})
+        if req["op"] == "deployment.get":
+            return self.dev.reply({"v": 1, "id": req["id"], "status": "ok", "result": {
+                "state": "provisioned", "deployment_id": "ef" * 16, "authority_revision": 1,
+                "members": [{"instance_id": mecon_debug.test_key().instance_id, "mark": 7}]}})
+        self.real(req)
+        if req["op"] == "message.send":
+            self.ring += self.adds
+
+
+def dm_with_ring(dev, adds, refuse=None):
+    r = RingDevice(dev, adds, refuse)
+    ok, ev = cc.with_ring(dev.c, mecon_debug.test_key(), lambda: cc.check_dm_ack(dev.c, RECIPIENT[:6].hex(), "hello", 2),
+                          lambda es, seen: cc.ring_after_dm_ack(es, cc._sent_hash(seen)))
+    return ok, ev, r
+
+
+def test_dm_ack_finds_its_message_and_acknowledgement_in_the_ring(dev):
+    ok, ev, r = dm_with_ring(dev, [TX, ACK])
+    assert ok, ev
+    assert r.signed > 2 and any("arrived after 4321 ms" in x for x in ev)
+    assert not any("ms=1" == x.split()[-1] for x in ev)   # what the ring held before is not the check's
+
+
+@pytest.mark.parametrize("adds", [[], [TX], [ACK], [dict(TX, id="99999999"), dict(ACK, id="99999999")], [dict(TX, fwd=True), ACK],
+                                  [TX, dict(ACK, dir="out")]])
+def test_dm_ack_fails_when_the_ring_lacks_its_trace(dev, adds):
+    ok, ev, _ = dm_with_ring(dev, adds)
+    assert not ok and any(x.startswith("debug ring:") for x in ev), ev
+
+
+def test_a_ring_that_cannot_be_read_is_a_fail_with_the_reason(dev):
+    ok, ev, _ = dm_with_ring(dev, [TX, ACK], refuse="untrusted-transport")
+    assert not ok and ev == ["debug ring not read: debug.list: refused untrusted-transport"]
+
+
+def test_the_ring_after_ping_needs_a_message_sent_and_one_opened():
+    tx, rx = entry(1, "tx", id="0" * 8, path="channel", hops=0), entry(2, "rx", id="1" * 8, path="channel", hops=1, rssi=-80, snr=5)
+    assert cc.ring_after_ping([tx, rx])[0]
+    for es in ([], [tx], [rx], [tx, dict(rx, fwd=True)], [dict(tx, fwd=True), rx], [tx, dict(rx, path="direct")]):
+        assert not cc.ring_after_ping(es)[0], es
 
 
 # ---- BLE helpers (no bleak, no radio) ----------------------------------------------------------------------------------------
