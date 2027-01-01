@@ -2,10 +2,15 @@
 """Which simulated-board tests a pull request runs (the Simulated boards workflow; #30: the runners are shared and limited).
 
     sim_plan.py <file listing the changed paths, one per line>
+    sim_plan.py --programs "<a line printed by the first form>"
 
 Prints one line: `full`, `none`, or `files <shards> <entry> ...`, an entry being a test file or `role=<role>`: every test that
 boots the role (sim/boots.py). `pytest sim/tests --plan "<entry> ..." --shard <i>/<shards>` runs it. Which rule added what
 goes to stderr, one line per changed path.
+
+The second form prints which programs that plan's build needs (Issue #257): `all`, `none` (its tests start no node) or the
+sim environments, from the node kinds sim/boots.py reads for the selected tests. `all` for a full run and whenever the
+reading cannot tell.
 
 - full: a change to anything the simulated boards are built from or run on (FULL below), to a firmware source the map
   places in SHARED or does not place at all. The suite is integration tests: a change in a shared helper breaks tests
@@ -216,7 +221,25 @@ def line(p, times):
     return p if isinstance(p, str) else "files %d %s" % (shards(p, times), " ".join(p)) if p else "none"
 
 
+def programs(planned, known=None, env_of=None):
+    """What the build builds for a line of `line`: "all", "none" or "sim_<a> sim_<b> ...". Any doubt or error: "all"."""
+    try:
+        words = planned.split()
+        if words == ["none"]:
+            return "none"
+        if len(words) < 3 or words[0] != "files":
+            return "all"
+        got = boots.programs(words[2:], known or boots.load(), boots.envs() if env_of is None else env_of)
+        return "all" if got is None else " ".join(got) or "none"
+    except Exception as e:  # noqa: BLE001 - an unknown answer builds everything
+        print("programs: cannot tell (%s): every one" % type(e).__name__, file=sys.stderr)
+        return "all"
+
+
 def main(argv):
+    if len(argv) == 3 and argv[1] == "--programs":
+        print(programs(argv[2]))
+        return
     if len(argv) != 2:
         sys.exit(__doc__)
     changed = [l.strip() for l in open(argv[1]) if l.strip()]

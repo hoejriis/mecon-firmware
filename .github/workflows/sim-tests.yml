@@ -47,6 +47,7 @@ jobs:
       files: ${{ steps.plan.outputs.files }}
       shards: ${{ steps.plan.outputs.shards }}
       report: ${{ steps.plan.outputs.report }}
+      envs: ${{ steps.plan.outputs.envs }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -102,6 +103,10 @@ jobs:
             if grep -qx scope=scoped scope.txt; then p=$(python3 ci/sim_plan.py changed.txt); fi
           fi
           echo "plan: $p"
+          # the programs the planned tests start: the build builds only those ("all" when that cannot be told)
+          envs=$(python3 ci/sim_plan.py --programs "$p") || envs=all
+          echo "programs: $envs"
+          echo "envs=$envs" >> "$GITHUB_OUTPUT"
           list=''
           case "$p" in
             full)  echo "mode=full" >> "$GITHUB_OUTPUT"; ids='0 1 2 3 4 5' ;;
@@ -120,7 +125,8 @@ jobs:
           echo "shards=[$shards]" >> "$GITHUB_OUTPUT"
 
   build:
-    # The sim_* environments, built once for every shard: the shards take the programs from here.
+    # The sim_* environments the plan needs (all of them on a full run), built once for every shard: the shards take the
+    # programs from here.
     needs: plan
     if: needs.plan.outputs.mode != 'none'
     runs-on: ${{ needs.plan.outputs.mode == 'none' && 'short' || 'mecon-fw-ci' }}   # no work: skipped on the short lane, not queued behind builds
@@ -129,13 +135,23 @@ jobs:
       - uses: actions/checkout@v4
         with:
           ref: ${{ github.event.review && github.event.pull_request.head.sha || '' }}
-      - name: Build every sim_* environment
+      - name: Build the sim_* environments the plan needs
+        env:
+          ENVS: ${{ needs.plan.outputs.envs }}
         run: |
-          envs=$(pio project config --json-output | python3 -c "import json,sys; print(' '.join('-e '+s[0][4:] for s in json.load(sys.stdin) if s[0].startswith('env:sim_')))")
+          case "$ENVS" in
+            ''|all) envs=$(pio project config --json-output | python3 -c "import json,sys; print(' '.join('-e '+s[0][4:] for s in json.load(sys.stdin) if s[0].startswith('env:sim_')))") ;;
+            none) envs='' ;;   # no planned test starts a node
+            *) envs=$(for e in $ENVS; do printf ' -e %s' "$e"; done) ;;
+          esac
           echo "$envs"
-          pio run ${PIO_JOBS:+-j $PIO_JOBS} $envs
           # an artifact drops the executable bit: the programs travel in a tar
-          tar -cf sim-programs.tar .pio/build/sim_*/program
+          if [ -n "$envs" ]; then   # `pio run` without -e would build the default environments
+            pio run ${PIO_JOBS:+-j $PIO_JOBS} $envs
+            tar -cf sim-programs.tar .pio/build/sim_*/program
+          else
+            tar -cf sim-programs.tar -T /dev/null
+          fi
           tar -tf sim-programs.tar | wc -l
       - uses: forgejo/upload-artifact@v4
         with:
@@ -174,12 +190,13 @@ jobs:
       - uses: forgejo/download-artifact@v4
         with:
           name: sim-programs
-      - run: tar -xf sim-programs.tar && ls .pio/build/*/program | wc -l
+      - run: tar -xf sim-programs.tar && { ls .pio/build/*/program 2>/dev/null || true; } | wc -l
       - name: Run this shard, the planned files, or on a dispatch with arguments those arguments on the first shard only
         env:
           PYTEST_ARGS: ${{ github.event.inputs.pytest_args }}
           MODE: ${{ needs.plan.outputs.mode }}
           FILES: ${{ needs.plan.outputs.files }}
+          SIM_PROGRAMS: ${{ needs.plan.outputs.envs }}
           # Only a run that reports needs the results as a file (ci/night_sim.py reads them)
           JUNIT: ${{ needs.plan.outputs.report == 'true' && format('--junitxml=night-{0}.xml', matrix.shard.id) || '' }}
         run: |

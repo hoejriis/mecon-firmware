@@ -11,9 +11,15 @@ import loadinfo  # noqa: E402
 from sim.ether import Ether  # noqa: E402
 
 
+def _wanted(programs, built):
+    """The programs of harness.BIN this run needs. built: $SIM_PROGRAMS, set by a planned run in CI, which builds only the
+    programs its tests start (ci/sim_plan.py --programs): "all" or unset, "none", or "sim_<a> sim_<b> ..."."""
+    return {kind: path for kind, path in programs.items() if (built or "all") == "all" or "sim_" + kind in built.split()}
+
+
 @pytest.fixture(scope="session", autouse=True)
 def _binaries_present():
-    for kind, path in harness.BIN.items():
+    for kind, path in _wanted(harness.BIN, os.environ.get("SIM_PROGRAMS")).items():
         if not os.path.exists(path):
             pytest.fail("missing %s; build it first: pio run -e sim_%s" % (path, kind))
 

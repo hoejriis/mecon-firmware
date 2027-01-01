@@ -8,7 +8,8 @@ only role directories runs the tests that boot them. The roles are derived, not 
 - for a parametrized test, the kinds in its own parameters: `test_x[repeater]` boots a Repeater, not every kind in the list.
 
 The reading errs towards too many roles. A test it cannot read counts as booting every role. The `nodes` fixture
-(sim/tests/conftest.py) calls `check` at every boot, so a test that boots a role not derived for it fails, on every run."""
+(sim/tests/conftest.py) calls `check` at every boot, so a test that boots a role or a kind not derived for it fails, on every
+run. The kinds also say which programs a plan's build needs (`programs`, Issue #257)."""
 import ast
 import os
 import re
@@ -26,14 +27,42 @@ def role(kind):
     raise ValueError("node kind %s belongs to no role in sim/boots.py" % kind)
 
 
-def kinds(harness=None):
-    """The node kinds of sim/harness.py, read from its text (importing it needs the bench modules)."""
+def _bin(harness=None):
+    """The BIN dictionary of sim/harness.py as a syntax tree, read from its text (importing it needs the bench modules)."""
     if harness is None:
         harness = open(os.path.join(SIM, "harness.py"), encoding="utf-8").read()
     for node in ast.parse(harness).body:
         if isinstance(node, ast.Assign) and any(getattr(t, "id", None) == "BIN" for t in node.targets):
-            return frozenset(k.value for k in node.value.keys)
+            return node.value
     raise ValueError("no BIN in sim/harness.py")
+
+
+def kinds(harness=None):
+    """The node kinds of sim/harness.py."""
+    return frozenset(k.value for k in _bin(harness).keys)
+
+
+def envs(harness=None):
+    """{node kind: the PlatformIO environment of its program}. Raises for a program it cannot place."""
+    out = {}
+    d = _bin(harness)
+    for k, v in zip(d.keys, d.values):
+        found = re.findall(r"\.pio/build/(sim_\w+)/program['\"]", ast.unparse(v))
+        if len(found) != 1:
+            raise ValueError("no sim environment for node kind %s" % k.value)
+        out[k.value] = found[0]
+    return out
+
+
+def _unread_bin(nodes):
+    """Whether the trees use harness.BIN other than as BIN["<kind>"]: then the programs they start cannot be read."""
+    named, literal = 0, 0
+    for top in nodes:
+        for x in ast.walk(top):
+            named += getattr(x, "id", getattr(x, "attr", None)) == "BIN"
+            if isinstance(x, ast.Subscript) and getattr(x.value, "id", getattr(x.value, "attr", None)) == "BIN":
+                literal += isinstance(x.slice, ast.Constant)
+    return named > literal
 
 
 def _docstring(node):
@@ -66,13 +95,17 @@ class Boots:
         """texts: {test module name: its source}. known: the node kinds."""
         self.kinds = frozenset(known)
         self.defs, self.imports, self.modules = {}, {}, set(texts)
+        self.hidden = set()   # modules with a test defined inside a block, which `defs` does not list
         for m, text in texts.items():
             tree = ast.parse(text)
             defs, imports = {}, {}
             for x in tree.body:
                 if isinstance(x, (ast.FunctionDef, ast.ClassDef)):
                     defs.setdefault(x.name, []).append(x)
-                else:   # an assignment, or a block (if, try, with, for) that makes one
+                else:
+                    if any(isinstance(d, (ast.FunctionDef, ast.ClassDef)) and d.name.startswith(("test", "Test"))
+                           for d in ast.walk(x)):
+                        self.hidden.add(m)   # an assignment, or a block (if, try, with, for) that makes one
                     for t in ast.walk(x):
                         if isinstance(t, ast.Name) and isinstance(t.ctx, ast.Store):
                             defs.setdefault(t.id, []).append(x)
@@ -88,7 +121,7 @@ class Boots:
         self.cache = {}
 
     def _closure(self, module, strings, names):
-        got, seen, todo = set(strings), set(), [(module, n) for n in names]
+        got, seen, todo, unread = set(strings), set(), [(module, n) for n in names], False
         whole = {t for n, (t, what) in self.imports[module].items() if what is None and n in names}
         todo += [(t, n) for t in whole for n in names]   # `import test_x as t`: t.boot is the attribute name `boot`
         while todo:
@@ -104,10 +137,12 @@ class Boots:
                 continue
             for node in self.defs[m].get(n, []):
                 s, used = _read([node])
+                unread = unread or _unread_bin([node])
                 got |= s
                 todo += [(m, u) for u in used]
                 todo += [(t, u) for a, (t, what) in self.imports[m].items() if what is None and a in used for u in used]
-        return got & self.kinds
+        # harness.BIN walked or indexed by a variable: every program
+        return set(self.kinds) if unread else got & self.kinds
 
     def _test(self, module, name):
         """(kinds the body reaches, kinds the decorators name) of a test function; None when it is not found."""
@@ -121,20 +156,31 @@ class Boots:
                               for a in fn.args.args if a.arg in re.split(r"[,\s]+", c.args[0].value)}
                     body = fn.body[1:] if _docstring(fn) is not None else fn.body
                     strings, names = _read(body + [fn.args])
-                    out = (self._closure(module, strings, names - params), self._closure(module, *_read(fn.decorator_list)))
+                    reached = self._closure(module, strings, names - params)
+                    if _unread_bin(body):
+                        reached = set(self.kinds)
+                    out = (reached, self._closure(module, *_read(fn.decorator_list)))
             self.cache[key] = out
         return self.cache[key]
 
-    def roles(self, test_id):
-        """The roles of "test_x.py::test_y[param]"; every role for a test that is not found."""
+    def started(self, test_id):
+        """The node kinds "test_x.py::test_y[param]" boots, or None for a test that is not found. Without a parameter: every
+        kind any of its parameters can boot."""
         file, _, name = test_id.partition("::")
         name, _, param = name.partition("[")
         found = self._test(os.path.basename(file)[:-3], name)
         if found is None:
-            return frozenset(ROLES)
+            return None
         body, listed = found
         own = {k for k in self.kinds if re.search(r"(^|-)" + re.escape(k) + r"(-|$)", param[:-1])}
-        return frozenset(role(k) for k in body | (own or listed))
+        return frozenset(body | (own or listed))
+
+    def roles(self, test_id):
+        """The roles of "test_x.py::test_y[param]"; every role for a test that is not found."""
+        got = self.started(test_id)
+        if got is None:
+            return frozenset(ROLES)
+        return frozenset(role(k) for k in got)
 
     def check(self, test_id, kind):
         """Fails when a test boots a role the plan would not have run it for."""
@@ -142,6 +188,10 @@ class Boots:
         assert role(kind) in got, (
             "%s boots a %s, but sim/boots.py derives only %s for it: a pull request that changes that role would not run it. "
             "Name the kind as a string in the test or its helper" % (test_id, kind, ", ".join(sorted(got)) or "no role"))
+        read = self.started(test_id)
+        assert read is None or kind in read, (
+            "%s boots a %s, but sim/boots.py derives only %s for it: a planned run would not build its program, so it would "
+            "not run it. Name the kind as a string in the test or its helper" % (test_id, kind, ", ".join(sorted(read))))
 
 
 def load(texts=None):
@@ -156,6 +206,27 @@ def selects(entries, test_id, boots):
     """Whether a plan (ci/sim_plan.py: test files and "role=<role>") runs "test_x.py::test_y[param]"."""
     file = "sim/tests/" + os.path.basename(test_id.partition("::")[0])
     return file in entries or any("role=" + r in entries for r in boots.roles(test_id))
+
+
+def programs(entries, boots, env_of):
+    """The sorted sim environments whose programs the tests of a plan start (env_of: `envs`), or None when that cannot be
+    told: an entry or a selected test that the reading does not know."""
+    files = {"sim/tests/%s.py" % m for m in boots.modules}
+    if any(e not in files and e not in {"role=" + r for r in ROLES} for e in entries):
+        return None
+    got = set()
+    for m in boots.modules:
+        names = set(boots.defs[m]) | {n for n, (_, what) in boots.imports[m].items() if what is not None}
+        if m in boots.hidden and selects(entries, m + ".py::test", boots):
+            return None
+        for name in names:
+            test = "%s.py::%s" % (m, name)
+            if name.startswith(("test", "Test")) and selects(entries, test, boots):   # what pytest collects
+                kinds_of_test = boots.started(test)
+                if kinds_of_test is None:
+                    return None
+                got |= kinds_of_test
+    return sorted(env_of[k] for k in got)
 
 
 def both(ours, theirs, boots):
