@@ -11,8 +11,9 @@ After a main run that did not pass, what it covered must be planned again, or ma
 So when main's previous commit has no passed gate of its own (failed, cancelled, still running, or none) the push is never
 subset: the newest of main's first parents whose gate passed is looked for, at most WALK_LIMIT commits back, and the run is
 scoped over every file changed by each commit since that one, and what main brought under each one's pull request (its
-head against the commit: its own run may have planned that too), together with the pull request's own change (Issue #264). A failure outside what those files select (a board or simulator
-area they do not reach) is not run again here: the nightly runs are the backstop for it.
+head against the commit: its own run may have planned that too), together with the pull request's own change (Issue #264).
+A failure outside what those files select (a board or simulator area they do not reach) is not run again here: the nightly
+runs are the backstop for it.
 - full: everything else.
   - the commit is not that pull request's merge commit;
   - the head's newest gate status is not success (failed, pending, or none);
