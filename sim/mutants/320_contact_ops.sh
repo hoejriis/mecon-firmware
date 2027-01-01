@@ -26,12 +26,13 @@ mutate contact_remove_is_a_read examples/companion_radio/MeconIface.cpp '  {"con
 mutate contact_put_not_kept_for_a_retry examples/companion_radio/MeconIface.cpp '  {"contact.put", opContPut, PRIV_WRITE, true},' '  {"contact.put", opContPut, PRIV_WRITE, false},' sim/tests/test_contact_ops.py::test_a_repeated_request_is_the_same_state_and_the_same_answer
 mutate contact_update_not_scheduled_for_save examples/companion_radio/MeconIface.cpp '    have->lastmod = now;
     mesh->markContactsDirty();' '    have->lastmod = now;' sim/tests/test_contact_ops.py::test_every_change_is_written_by_the_lazy_save_without_a_reboot
-mutate hello_capabilities_not_paged examples/companion_radio/MeconIface.cpp '    if (w.size() + strlen(cap) + 3 > room) { next = (int)idx - 1; return; }' '' sim/tests/test_contact_ops.py::test_hello_with_a_nonce_on_an_enrolled_device_pages_its_capabilities_instead_of_failing
-mutate hello_cursor_ignored examples/companion_radio/MeconIface.cpp '    if (idx++ < (unsigned)from || next >= 0) return;' '    if (idx++ < 0u || next >= 0) return;' sim/tests/test_contact_ops.py::test_hello_with_a_nonce_on_an_enrolled_device_pages_its_capabilities_instead_of_failing
+mutate hello_capabilities_not_paged src/helpers/iface/SharedOps.h '      if (w.size() + strlen(cap) + 3 > room) { next = (int)idx - 1; return; }' '' sim/tests/test_contact_ops.py::test_hello_with_a_nonce_on_an_enrolled_device_pages_its_capabilities_instead_of_failing "sim/tests/test_regions.py::test_an_enrolled_servers_signed_hello_pages_its_capabilities[repeater]"
+mutate hello_cursor_ignored src/helpers/iface/SharedOps.h '      if (idx++ < (unsigned)from || next >= 0) return;' '      if (idx++ < 0u || next >= 0) return;' sim/tests/test_contact_ops.py::test_hello_with_a_nonce_on_an_enrolled_device_pages_its_capabilities_instead_of_failing
 # contact and channel lists are in the private class
 mutate contact_list_is_a_read examples/companion_radio/MeconIface.cpp 'Status opContList(OpContext& c) { return mayReadPrivate(c) ? withContacts(c, opContactList) : ST_REFUSED; }' 'Status opContList(OpContext& c) { return withContacts(c, opContactList); }' sim/tests/test_operations_matrix.py::test_a_list_of_private_data_is_in_the_private_class
-mutate hello_streams_not_on_the_first_page examples/companion_radio/MeconIface.cpp '  add(CAPABILITIES[0]);
-  const size_t hello_first = 1;' '  for (size_t i = 0; i < sizeof(CAPABILITIES) / sizeof(CAPABILITIES[0]); i++) add(CAPABILITIES[i]);
-  const size_t hello_first = sizeof(CAPABILITIES) / sizeof(CAPABILITIES[0]);' sim/tests/test_contact_ops.py::test_hello_with_a_nonce_on_an_enrolled_device_pages_its_capabilities_instead_of_failing
+mutate hello_streams_not_on_the_first_page src/helpers/iface/SharedOps.h '    add("hello");
+' '    add("hello");
+    { size_t k; const OpEntry* o = table(&k); for (size_t i = 1; i < k; i++) add(o[i].name); }
+' sim/tests/test_contact_ops.py::test_hello_with_a_nonce_on_an_enrolled_device_pages_its_capabilities_instead_of_failing
 mutate cli_reboot_drops_the_pending_contact_save examples/companion_radio/MyMesh.cpp '  if (strcmp(command, "reboot") == 0) {
     if (dirty_contacts_expiry) saveContacts();' '  if (strcmp(command, "reboot") == 0) {' sim/tests/test_contact_ops.py::test_a_cli_reboot_right_after_a_change_keeps_it

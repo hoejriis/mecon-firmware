@@ -1,8 +1,8 @@
 # ble.pin.set, the tz.offset key, clock.back and contact.capacity (#494)
 T=sim/tests/test_companion_settings_ops.py
 F=examples/companion_radio/MeconIface.cpp
-mutate pinset_cached $F '  {"ble.pin.set", opBlePinSet, PRIV_WRITE, false},' '  {"ble.pin.set", opBlePinSet, PRIV_WRITE, true},' "$T"
-mutate pinset_any_class $F '  {"ble.pin.set", opBlePinSet, PRIV_WRITE, false},' '  {"ble.pin.set", opBlePinSet, PRIV_READ, false},' "$T"
+mutate pinset_cached examples/companion_radio/MeconIface.cpp '{"ble.pin.set", opBlePinSet, PRIV_WRITE, false, OFFER_BLE}' '{"ble.pin.set", opBlePinSet, PRIV_WRITE, true, OFFER_BLE}' "$T"
+mutate pinset_any_class examples/companion_radio/MeconIface.cpp '{"ble.pin.set", opBlePinSet, PRIV_WRITE, false, OFFER_BLE}' '{"ble.pin.set", opBlePinSet, PRIV_READ, false, OFFER_BLE}' "$T"
 mutate clockback_any_caller $F '  if (Cli::principalOf(m->callerContext()) != Cli::P_CABLE) { c.error = "cable-only"; return ST_REFUSED; }' '' "$T"
 mutate capacity_unmigrated_dropped $F '  w.key("unmigrated"); w.unum(mesh->unmigratedContacts());' '' "$T"
 mutate capacity_ram_wrong $F '  w.key("ram_bytes"); w.unum(st.ram_bytes);' '  w.key("ram_bytes"); w.unum(st.loads);' "$T"

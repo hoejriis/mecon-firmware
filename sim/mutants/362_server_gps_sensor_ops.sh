@@ -6,9 +6,9 @@ mutate srv_sensor_list_cursor_ignored $F '  snprintf(line, sizeof(line), "sensor
 mutate srv_sensor_get_null_ok $F '  if (strncmp(reply, "> ", 2) != 0) { c.error = "unknown-setting"; return ST_FAILED; }' '' "$T"
 mutate srv_sensor_set_spaces $F '  if (strchr(value, '"' '"')) { c.error = "bad-value"; return ST_INVALID; }' '' "$T"
 mutate srv_sensor_set_read_class $F '  {"sensor.set", opSensorSet, PRIV_WRITE, true},' '  {"sensor.set", opSensorSet, PRIV_READ, true},' "$T"
-mutate srv_gps_caps_always $F '  for (const char* gcap : GPS_CAPABILITIES) add(gcap);
-#endif' '#endif
-  for (const char* gcap : {"gps.get", "gps.set", "gps.sync", "gps.setloc", "gps.advert.set"}) add(gcap);' "$T"
+mutate srv_gps_caps_always src/helpers/iface/ConsoleIface.cpp '#if ENV_INCLUDE_GPS == 1
+  {"gps.get", opGpsGet, PRIV_READ, false},' '  {"gps.get", opBoardGet, PRIV_READ, false},
+#if ENV_INCLUDE_GPS == 1' "$T"
 mutate srv_gps_fix_wrong $F '  w.key("fix"); if (powered) w.boolean(loc->isValid()); else w.null();' '  w.key("fix"); if (powered) w.boolean(true); else w.null();' "$T"
 mutate srv_gps_diag_any_reply $F '  w.key("diag"); if (diag && strncmp(d, "req:", 4) == 0) w.str(d); else w.null();' '  w.key("diag"); if (true) w.str(d); else w.null();' "$T"
 mutate srv_gps_advert_any_reply $F '  const bool policy = h.run(h.user, "gps advert", r, sizeof(r)) && strncmp(r, "> ", 2) == 0;' '  const bool policy = h.run(h.user, "gps advert", r, sizeof(r));' "$T"

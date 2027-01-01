@@ -52,7 +52,7 @@ Directories and files this project adds under `src/helpers/`:
 | `NrfWorker.*` | An 8 KB worker task on nRF52 for interface requests and received packets, whose loop stack is too small for them |
 | `esp32/SerialNimBLEInterface.*` | The NimBLE BLE transport for ESP32 Companions |
 
-The Companion's own interface glue is in `examples/companion_radio/` (`MeconIface.*`, `MeconDeploy.cpp`, `MeconMgmt.cpp`). The Repeater and Room server use `iface/ConsoleIface` from the shared code.
+The Companion's own interface glue is in `examples/companion_radio/` (`MeconIface.*`, `MeconDeploy.cpp`, `MeconMgmt.cpp`). The Repeater and Room server use `iface/ConsoleIface` from the shared code. The operations both answer are defined once, in `iface/SharedOps.h`: one table entry (name, handler, class, whether the result is kept, when `hello` offers it) and one handler, which asks the transport for what differs. `hello` lists what the tables hold. An operation of one side alone is in that side's own table.
 
 ## Extension boundaries
 
