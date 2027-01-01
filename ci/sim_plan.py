@@ -9,8 +9,8 @@ goes to stderr, one line per changed path.
 
 - full: a change to anything the simulated boards are built from or run on (FULL below), to a firmware source the map
   places in SHARED or does not place at all. The suite is integration tests: a change in a shared helper breaks tests
-  named for another area. main, a dispatch and a full-ci pull
-  request run full without asking this script.
+  named for another area. A dispatch, a full-ci pull request and a push to main that needs the full set
+  (ci/main_inherit.py) run full without asking this script.
 - full also for a changed module every test runs through: one the harness or conftest.py imports, directly or through
   another module, by whole module name (the harness imports tools/bench/meshcore_companion.py, which imports tools/mecon_iface.py).
 - files, for a firmware source (src/, examples/, variants/; Issue #44): ci/sim_areas.py places every tracked source in
@@ -35,7 +35,7 @@ goes to stderr, one line per changed path.
   sim_areas.NO_DIRECTORY_MATCH, which no test opens), and every changed test file itself. The list is split
   over as many shards as its measured time (sim/shard_times.json) needs, at most the six of a full run.
 - none: no test names a changed file or its directory. Name matching sees literal names only: a test that builds a
-  path at run time from parts is not seen, which is why main runs every test on each merge.
+  path at run time from parts is not seen, which is why the nightly run runs every test on main.
 """
 import json
 import math

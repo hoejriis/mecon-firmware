@@ -193,3 +193,16 @@ def test_a_short_packet_does_not_overtake_the_long_one_sent_before_it():
     _tx(e, "a", 20_000, b"short")
     _deliver_all(e, 0.12)
     assert [p[8:] for name, typ, p in sent if name == "r" and typ == "R"] == [b"long", b"short"]
+
+
+def test_lose_drops_the_numbered_packets_of_one_link_and_no_others():
+    e = _ether("a", "r", "s", lockstep=True)
+    _tx(e, "a", 1000)                          # before lose(): not counted
+    e._vnow += 10_000
+    e.lose("a", "r", [1, 3])
+    for _ in range(5):
+        _tx(e, "a", 1000)
+        e._vnow += 10_000
+    e._deliver_due(e._vnow)
+    assert [t.lost for t in e.tx_log] == [[], [], [("r", "loss")], [], [("r", "loss")], []]
+    assert all("s" in t.delivered_to for t in e.tx_log), "the other receiver has them all"

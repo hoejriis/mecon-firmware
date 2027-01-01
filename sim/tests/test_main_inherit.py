@@ -1,5 +1,6 @@
 """ci/main_inherit.py: a push to main inherits its pull request's run only for the same tree (Issue #57)."""
 import os
+import subprocess
 import sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "..", "ci"))
@@ -12,8 +13,19 @@ def test_same_tree_gives_the_subset():
     assert D("push", True, "t1", "t1", True) == "subset"
 
 
-def test_a_different_tree_gives_the_full_set():
-    assert D("push", True, "t1", "t2", True) == "full"
+def test_a_different_tree_gives_a_scoped_run():
+    assert D("push", True, "t1", "t2", True) == "scoped"
+
+
+def test_a_different_tree_is_scoped_only_after_every_other_check():
+    assert D("pull_request", True, "t1", "t2", True) == "full"
+    assert D("schedule", True, "t1", "t2", True) == "full"
+    assert D("push", False, "t1", "t2", True) == "full"
+    assert D("push", True, "t1", "t2", False) == "full"
+    assert D("push", True, "t1", "t2", True, "failure") == "full"
+    assert D("push", True, "t1", "t2", True, None) == "full"
+    assert D("push", True, "t1", "t2", True, "success", False) == "full"
+    assert D("push", True, None, "t2", True) == "full"
 
 
 def test_no_pull_request_gives_the_full_set():
@@ -104,7 +116,6 @@ def test_main_runs_the_full_set_when_the_status_api_fails(capsys, monkeypatch):
 
 
 def test_a_missing_head_is_fetched_from_the_pull_request_ref(monkeypatch):
-    import subprocess
     calls, have = [], {"head": False}
 
     def git(*a):
@@ -142,8 +153,7 @@ def test_the_summary_says_why_a_push_runs_the_subset(monkeypatch, tmp_path):
 
 
 def test_the_summary_says_why_a_push_runs_the_full_set(monkeypatch, tmp_path):
-    for kw, why in (({"trees": ("a", "b")}, "main moved under the pull request"),
-                    ({"state": "failure"}, "is failure, not success"),
+    for kw, why in (({"state": "failure"}, "is failure, not success"),
                     ({"state": None}, "is missing, not success"),
                     ({"merge": "other"}, "not the pull request's merge commit"),
                     ({"server": "https://github.com"}, "not on the forge")):
@@ -173,3 +183,105 @@ def test_an_unwritable_summary_does_not_change_the_decision(monkeypatch, tmp_pat
     monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(tmp_path / "no" / "such" / "dir"))
     main_inherit.main(["x", "push", "https://forge.example", "o/r", "abc"])
     assert capsys.readouterr().out.strip() == "inherited=true"
+
+
+# ---- a scoped push: the union of what main brought and the pull request's own change
+
+
+def _repo(tmp_path, monkeypatch, squash=True):
+    """A branch, main moving under it, then its merge. Returns (head, sha of the merge)."""
+    monkeypatch.chdir(tmp_path)
+
+    def git(*a):
+        return subprocess.check_output(("git", "-c", "user.name=t", "-c", "user.email=t@example.invalid",
+                                        "-c", "commit.gpgsign=false") + a, text=True).strip()
+
+    def commit(name, text):
+        os.makedirs(os.path.dirname(name) or ".", exist_ok=True)
+        with open(name, "w") as f:
+            f.write(text)
+        git("add", name)
+        git("commit", "-q", "-m", name)
+
+    git("init", "-q", "-b", "main")
+    commit(main_inherit.BUDGET, "a 1 1\n")
+    commit("old.cpp", "moved\n")
+    git("checkout", "-q", "-b", "pr")
+    commit("src/first.cpp", "1\n")
+    commit(main_inherit.BUDGET, "a 2 1\n")
+    head = git("rev-parse", "HEAD")
+    git("checkout", "-q", "main")
+    git("mv", "old.cpp", "new.cpp")
+    git("commit", "-q", "-m", "moved")
+    commit("lib/brought.h", "2\n")
+    if squash:
+        git("merge", "-q", "--squash", "pr")
+        git("commit", "-q", "-m", "squash")
+    else:   # one commit on main for each of the branch's
+        git("cherry-pick", head + "~1", head)
+    return head, git("rev-parse", "HEAD")
+
+
+UNION = [main_inherit.BUDGET, "lib/brought.h", "new.cpp", "old.cpp", "src/first.cpp"]
+
+
+def test_the_union_is_what_main_brought_and_the_pull_requests_own_change(tmp_path, monkeypatch):
+    head, sha = _repo(tmp_path, monkeypatch)
+    assert main_inherit.moved_files(head, sha) == UNION
+
+
+def test_a_git_failure_gives_no_union(tmp_path, monkeypatch):
+    head, sha = _repo(tmp_path, monkeypatch)
+    assert main_inherit.moved_files("0" * 40, sha) is None
+    assert main_inherit.moved_files(head, "0" * 40) is None
+
+
+def test_a_merge_of_several_commits_gives_no_union(tmp_path, monkeypatch):
+    head, sha = _repo(tmp_path, monkeypatch, squash=False)
+    assert main_inherit.moved_files(head, sha) is None
+
+
+def _scope(monkeypatch, capsys, head, sha, state="success"):
+    monkeypatch.setattr(main_inherit, "lookup", lambda *a: (7, head, sha))
+    monkeypatch.setattr(main_inherit, "gate_state", lambda *a: state)
+    monkeypatch.delenv("GITHUB_STEP_SUMMARY", raising=False)
+    main_inherit.main(["x", "scope", "push", "https://forge.example", "o/r", sha])
+    return capsys.readouterr()
+
+
+def test_the_scope_mode_writes_the_planners_inputs(tmp_path, monkeypatch, capsys):
+    head, sha = _repo(tmp_path, monkeypatch)
+    got = _scope(monkeypatch, capsys, head, sha)
+    assert got.out == "scope=scoped\n"
+    assert got.err.startswith("Main run: **scoped run**, because main moved") and got.err.endswith(", 5 changed files.\n")
+    assert (tmp_path / "changed.txt").read_text().split() == UNION
+    assert (tmp_path / "budget-base.txt").read_text() == "a 1 1\n"     # main before the merge
+    assert (tmp_path / "budget-base-2.txt").read_text() == "a 2 1\n"   # the pull request's head
+
+
+def test_the_scope_mode_is_full_without_a_passed_gate_and_writes_nothing(tmp_path, monkeypatch, capsys):
+    head, sha = _repo(tmp_path, monkeypatch)
+    assert _scope(monkeypatch, capsys, head, sha, state="failure").out == "scope=full\n"
+    assert not (tmp_path / "changed.txt").exists()
+
+
+def test_the_scope_mode_is_full_when_the_files_cannot_be_listed(tmp_path, monkeypatch, capsys):
+    head, sha = _repo(tmp_path, monkeypatch)
+    monkeypatch.setattr(main_inherit, "moved_files", lambda *a: None)
+    got = _scope(monkeypatch, capsys, head, sha)
+    assert got.out == "scope=full\n" and "could not be listed" in got.err
+
+
+def test_the_scope_mode_is_full_when_a_budget_cannot_be_read(tmp_path, monkeypatch, capsys):
+    head, sha = _repo(tmp_path, monkeypatch)
+    monkeypatch.setattr(main_inherit, "BUDGET", "ci/no-such-file")
+    assert _scope(monkeypatch, capsys, head, sha).out == "scope=full\n"
+
+
+def test_the_old_mode_does_not_inherit_a_scoped_push_and_writes_no_files(tmp_path, monkeypatch, capsys):
+    head, sha = _repo(tmp_path, monkeypatch)
+    monkeypatch.setattr(main_inherit, "lookup", lambda *a: (7, head, sha))
+    monkeypatch.setattr(main_inherit, "gate_state", lambda *a: "success")
+    main_inherit.main(["x", "push", "https://forge.example", "o/r", sha])
+    assert capsys.readouterr().out == "inherited=false\n"
+    assert not (tmp_path / "changed.txt").exists()
