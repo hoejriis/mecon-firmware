@@ -5,11 +5,13 @@ does for the app, and a caller the CLI table does not trust writes nothing."""
 import os
 import sys
 import time
+from types import SimpleNamespace
 
 from sim.harness import (CompanionClient, ERR_TABLE_FULL, PUSH_CONTACT_DELETED, RESP_ERR, RESP_OK)
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "..", "tools"))
 import mecon_iface  # noqa: E402
+from test_regions import capabilities  # noqa: E402
 
 RTC = 1792800000
 DAY = 86400
@@ -69,8 +71,8 @@ def deleted(c, i):
 def test_a_contact_put_through_the_interface_is_the_contact_an_app_frame_reads_and_survives_a_reboot(nodes):
     n = nodes("companion_standalone", "ct1", seed=21, rtc=RTC).start()
     c, i = client(n)
-    h = i.request("hello")["result"]
-    assert {"contact.list", "contact.get", "contact.put", "contact.remove", "contact.protect"} <= set(h["capabilities"]), h
+    caps = capabilities(SimpleNamespace(i=i))
+    assert {"contact.list", "contact.get", "contact.put", "contact.remove", "contact.protect"} <= set(caps), caps
     r = put(i, key(1), "Ada", "repeater", lat_e6=55000000, lon_e6=12000000)
     assert r["status"] == "ok" and r["result"]["created"] is True and r["result"]["changed"] is True, r
     assert r["result"]["type"] == "repeater" and r["result"]["fav"] is False and r["result"]["hops"] == -1, r

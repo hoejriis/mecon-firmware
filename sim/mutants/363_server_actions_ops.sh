@@ -13,7 +13,7 @@ mutate act_radio_temp_minutes_loose $F '!jsonGetInt(*c.doc, jsonFind(*c.doc, c.r
 mutate act_neighbour_newest_dropped examples/simple_repeater/MyMesh.cpp '  memcpy(key, sorted[idx]->id.pub_key, PUB_KEY_SIZE);' '  memset(key, 0, PUB_KEY_SIZE);' "$T"
 mutate act_neighbour_remove_upper_ok $F '    if (!((*p >= '"'"'0'"'"' && *p <= '"'"'9'"'"') || (*p >= '"'"'a'"'"' && *p <= '"'"'f'"'"'))) return ST_INVALID;' '    ;' "$T"
 mutate act_neighbour_remove_noop $F '  snprintf(line, sizeof(line), "neighbor.remove %s", hex);' '  snprintf(line, sizeof(line), "neighbors");' "$T"
-mutate act_neighbour_caps_on_room $F '  if (m->host().neighbour) for (const char* ncap : NEIGHBOUR_CAPABILITIES) add(ncap);' '  for (const char* ncap : NEIGHBOUR_CAPABILITIES) add(ncap);' "$T"
+mutate act_neighbour_caps_on_room src/helpers/iface/ConsoleIface.cpp 'case OFFER_IF_NEIGHBOURS: return _host.neighbour != nullptr;' 'case OFFER_IF_NEIGHBOURS: return true;' "$T"
 mutate act_room_post_any_role $F '  if (strcmp(self(c)->host().role, "room") != 0) { c.error = "not-on-this-device"; return ST_FAILED; }' '' "$T"
 mutate act_discover_noop $F '  return actionLine(c, "discover.neighbors", "OK - Discover sent");' '  return ST_OK;' "$T"
 mutate act_log_read_over_broker $F '  if (m->onBroker()) {   // as `log`, the console only' '  if (false) {' "$T"

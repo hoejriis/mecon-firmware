@@ -4,8 +4,6 @@
 #include <helpers/Uptime.h>
 #include <helpers/BatterySleepRun.h>
 #include <helpers/BootTrace.h>
-#include <helpers/iface/DevIdHello.h>
-#include <helpers/iface/HelloBuild.h>
 #include <helpers/iface/Wipe.h>
 #ifdef ENABLE_MECON_IFACE
 #include "MyMesh.h"
@@ -22,8 +20,8 @@
 #include <helpers/ArduinoSerialInterface.h>
 #include <helpers/CryptoRNG.h>
 #include <helpers/iface/IfaceConfig.h>
-#include <helpers/iface/AuditOps.h>
 #include <helpers/iface/CliRunOps.h>
+#include <helpers/iface/SharedOps.h>
 #include <helpers/iface/Streams.h>
 #include <helpers/iface/Observe.h>
 #include <helpers/updates/UpdB64.h>
@@ -40,73 +38,11 @@ namespace {
 
 MeconIface* self(OpContext& c) { return static_cast<MeconIface*>(c.user); }
 
-void hexOf(char* out, const uint8_t* b, size_t n) {
-  static const char H[] = "0123456789abcdef";
-  for (size_t i = 0; i < n; i++) { out[2 * i] = H[b[i] >> 4]; out[2 * i + 1] = H[b[i] & 15]; }
-  out[2 * n] = 0;
-}
-
-// Where hello stops adding capabilities, as the size of the result so far: the result limit (1,536 bytes), less the
-// signature (99), the op and counters it adds (about 60), the closing of the array and result and a `next` member.
-const size_t HELLO_SIGNED_BUDGET = 1350;
-const size_t HELLO_PLAIN_BUDGET = 1500;
-// Over LoRa a whole reply is at most LORA_MSG_MAX (1,024 bytes): the signed envelope, about 230 bytes without a nonce,
-// leaves this much for the hello's body before it pages.
-const size_t HELLO_LORA_BUDGET = 700;
-
-const char* const CAPABILITIES[] = {"hello", "status.get", "config.schema", "config.get", "config.apply",
-                                    "sub.start", "sub.stop", "posture.set", "rf.request", "rf.bulk", "rf.status", "report.now", "standing.put", "standing.list", "standing.remove", "report.list", "report.ack", "deployment.get", "deployment.provision",
-                                    "deployment.authority_update", "deployment.reset", "deployment.set_unlock", "deployment.continuity.put", "deployment.continuity.export",
-                                    "deployment.unlock_challenge", "deployment.unlock", "identity.rotate", "identity.rotation", "identity.get", "clock.get", "clock.set", "clock.back", "advert.send", "device.reboot", "device.reset", "identity.key.export",
-                                    "job.get", "job.list", "job.ack", "job.cancel", "job.confirm",
-                                    "update.manifest", "update.status", "update.offer", "update.chunk",
-                                    "contact.list", "contact.get", "contact.put", "contact.remove", "contact.protect", "contact.capacity",
-                                    "message.send", "message.get", "message.list", "message.ack",
-                                    "inbox.list", "inbox.ack", "message.deliver", "lora.trace",
-                                    "identity.delegate.put", "identity.delegate.delete", "identity.delegate.list",
-                                    "scope.default.get", "scope.default.set", "scope.default.clear", "audit.list", "debug.list"
-                                    , "cli.run"
-#ifdef UPD_LORA
-                                    , "update.manifest.part"
-#endif
-#ifdef UPD_FLOOR_RECOVER
-                                    , "update.floor.recover"
-#endif
-#if defined(BLE_PIN_CODE)
-                                    , "ble.bonds", "ble.pin.get", "ble.pin.set"
-#endif
-#if defined(ENABLE_WIFI_INTERFACE) || defined(ENABLE_MQTT)
-                                    , "net.profile.clear", "net.restart"
-#endif
-#ifdef ENABLE_MQTT
-                                    , "mqtt.profile.anchor"
-#endif
-#ifdef MAX_GROUP_CHANNELS
-                                    , "channel.list", "channel.get", "channel.put", "channel.remove",
-                                    "mgmt.channel.get", "mgmt.channel.bind", "mgmt.channel.rotate", "mgmt.channel.unbind"
-#endif
-                                    };
-
-Status opHello(OpContext& c);
-Status opIdentityGet(OpContext& c);
-Status opClockGet(OpContext& c);
-Status opClockSet(OpContext& c);
-Status opAdvertSend(OpContext& c);
-Status opDeviceReboot(OpContext& c);
-Status opDeviceResetW(OpContext& c);
 Status opBleBonds(OpContext& c);
-Status opAuditListW(OpContext& c);
-Status opDebugListW(OpContext& c);
-Status opCliRunW(OpContext& c);
-Status opNetClear(OpContext& c);
-Status opNetAnchor(OpContext& c);
-Status opNetRestartW(OpContext& c);
 Status opBlePin(OpContext& c);
 Status opBlePinSet(OpContext& c);
 Status opClockBack(OpContext& c);
 Status opContactCapacity(OpContext& c);
-Status opKeyExportW(OpContext& c);
-Status opStatus(OpContext& c);
 Status opLoraTrace(OpContext& c);
 Status opMsgSend(OpContext& c);
 Status opMsgGet(OpContext& c);
@@ -115,36 +51,8 @@ Status opMsgAck(OpContext& c);
 Status opInbList(OpContext& c);
 Status opInbAck(OpContext& c);
 Status opMsgDeliver(OpContext& c);
-Status opSchema(OpContext& c);
-Status opGet(OpContext& c);
-Status opApply(OpContext& c);
-Status opRfRequest(OpContext& c);
 Status opRfBulk(OpContext& c);
 Status opRfStatus(OpContext& c);
-Status opReportNow(OpContext& c);
-Status opStandingPut(OpContext& c);
-Status opStandingList(OpContext& c);
-Status opStandingRemove(OpContext& c);
-Status opReportList(OpContext& c);
-Status opReportAck(OpContext& c);
-Status opPostureW(OpContext& c);
-Status opSubStart(OpContext& c);
-Status opSubStop(OpContext& c);
-Status opJobGet(OpContext& c) { return self(c)->jobs().opGet(c); }
-Status opJobList(OpContext& c) { return self(c)->jobs().opList(c); }
-Status opJobAck(OpContext& c) { return self(c)->jobs().opAck(c); }
-Status opJobCancel(OpContext& c) { return self(c)->jobs().opCancel(c); }
-Status opJobConfirm(OpContext& c) { return self(c)->jobs().opConfirm(c); }
-Status opUpdManifest(OpContext& c) { return self(c)->updates().opManifest(c, millis()); }
-Status opUpdStatus(OpContext& c) { return self(c)->updates().opStatus(c); }
-Status opUpdOffer(OpContext& c) { return self(c)->updates().opOffer(c, millis()); }
-Status opUpdChunk(OpContext& c) { return self(c)->updates().opChunk(c, millis()); }
-#ifdef UPD_FLOOR_RECOVER
-Status opUpdFloorRecover(OpContext& c) { return self(c)->updates().opFloorRecover(c, self(c)->auditCaller()); }
-#endif
-#ifdef UPD_LORA
-Status opUpdManifestPart(OpContext& c) { return self(c)->updates().opManifestPart(c, millis()); }
-#endif
 #if defined(SIM_FREE_HEAP) && defined(UPD_LORA)
 // Only in the simulator, until a later slice wires the LoRa link: one bulk frame, as hex, as the target heard it at this
 // moment, and the answer the transfer gave to it (hex, or null). No frame: only the answer that is waiting.
@@ -165,7 +73,7 @@ Status opUpdLoraFrame(OpContext& c) {
   uint8_t a[Iface::ANSWER_LEN];
   JsonWriter& w = *c.out;
   w.key("answer");
-  if (self(c)->updates().loraAnswer(a)) { char h[2 * sizeof(a) + 1]; hexOf(h, a, sizeof(a)); w.str(h); } else w.null();
+  if (self(c)->updates().loraAnswer(a)) { char h[2 * sizeof(a) + 1]; hexText(h, a, sizeof(a)); w.str(h); } else w.null();
   return ST_OK;
 }
 #endif
@@ -174,106 +82,38 @@ Status opContGet(OpContext& c);
 Status opContPut(OpContext& c);
 Status opContRemove(OpContext& c);
 Status opContProtect(OpContext& c);
-Status opChanList(OpContext& c);
-Status opChanGet(OpContext& c);
-Status opChanPut(OpContext& c);
-Status opChanRemove(OpContext& c);
-Status opMgmtGetW(OpContext& c);
-Status opMgmtBindW(OpContext& c);
-Status opMgmtRotateW(OpContext& c);
-Status opMgmtUnbindW(OpContext& c);
+Status opDelegatePut(OpContext& c) { return self(c)->auth().opDelegatePut(c); }
+Status opDelegateDelete(OpContext& c) { return self(c)->auth().opDelegateDelete(c); }
+Status opDelegateList(OpContext& c) { return self(c)->auth().opDelegateList(c); }
 Status opScopeGetW(OpContext& c);
 Status opScopeSetW(OpContext& c);
 Status opScopeClearW(OpContext& c);
 
-// The operation's class is the least it needs; each config key is decided again by its own CLI line (IfaceConfig).
+// Listed in hello only on a build with BLE. The operations are answered on every build.
+#if defined(BLE_PIN_CODE)
+const Offer OFFER_BLE = OFFER_ALWAYS;
+#else
+const Offer OFFER_BLE = OFFER_NEVER;
+#endif
+
+// The Companion's own operations; those the servers answer too are in SharedOps.h.
 const OpEntry OPS[] = {
-  {"hello", opHello, PRIV_READ, false},
-  {"status.get", opStatus, PRIV_READ, false},
   {"lora.trace", opLoraTrace, PRIV_READ, false},
-  {"config.schema", opSchema, PRIV_READ, false},
-  {"config.get", opGet, PRIV_READ, false},
-  {"config.apply", opApply, PRIV_WRITE, true},
-  {"rf.request", opRfRequest, PRIV_WRITE, false},
   {"rf.bulk", opRfBulk, PRIV_WRITE, false},
   {"rf.status", opRfStatus, PRIV_READ, false},
-  {"report.now", opReportNow, PRIV_WRITE, false},
-  {"standing.put", opStandingPut, PRIV_WRITE, true},
-  {"standing.list", opStandingList, PRIV_READ, false},
-  {"standing.remove", opStandingRemove, PRIV_WRITE, true},
-  {"report.list", opReportList, PRIV_READ, false},
-  {"report.ack", opReportAck, PRIV_WRITE, false},
   // The default flood scope (frames 63 and 64); a change confirm-or-revert for anyone but the cable.
   {"scope.default.get", opScopeGetW, PRIV_READ, false},
   {"scope.default.set", opScopeSetW, PRIV_WRITE, true},
   {"scope.default.clear", opScopeClearW, PRIV_WRITE, true},
-  {"posture.set", opPostureW, PRIV_WRITE, true},
-  {"sub.start", opSubStart, PRIV_READ, false},
-  {"sub.stop", opSubStop, PRIV_READ, false},
-  {"deployment.get", MeconIface::opDeployGet, PRIV_READ, false},
-  {"deployment.provision", MeconIface::opDeployProvision, PRIV_WRITE, true},
-  {"deployment.authority_update", MeconIface::opDeployUpdate, PRIV_WRITE, true},
-  {"deployment.reset", MeconIface::opDeployReset, PRIV_WRITE, true},
-  {"deployment.set_unlock", MeconIface::opDeploySetUnlock, PRIV_WRITE, true},
-  {"deployment.continuity.put", MeconIface::opContinuityPut, PRIV_WRITE, true},
-  {"deployment.continuity.export", MeconIface::opContinuityExport, PRIV_READ, false},   // never cached
-  // The handshake is never cached: a stored "unlocked" must not answer a request after the unlock has lapsed.
-  {"deployment.unlock_challenge", MeconIface::opDeployUnlockChallenge, PRIV_WRITE, false},
-  {"deployment.unlock", MeconIface::opDeployUnlock, PRIV_WRITE, false},
-  {"identity.rotate", MeconIface::opIdentityRotate, PRIV_WRITE, false},   // never answered from the cache: it must run once
-  {"identity.rotation", MeconIface::opIdentityRotation, PRIV_READ, false},
-  {"identity.get", opIdentityGet, PRIV_READ, false},
-  {"clock.get", opClockGet, PRIV_READ, false},
-  {"clock.set", opClockSet, PRIV_WRITE, true},
   // The cable alone (owner, 2026-11-04): the handler checks, since a signature passes the destructive class.
   {"clock.back", opClockBack, PRIV_DESTRUCTIVE, true},
-  {"advert.send", opAdvertSend, PRIV_WRITE, true},
-  {"device.reboot", opDeviceReboot, PRIV_REBOOT, true},
-  {"device.reset", opDeviceResetW, PRIV_DESTRUCTIVE, true},
-  {"ble.bonds", opBleBonds, PRIV_READ, false},
-  // The posture class (the CLI's `get audit`, the logs stream) is checked in the handler, as for sub.start logs.
-  {"audit.list", opAuditListW, PRIV_READ, false},
-  {"debug.list", opDebugListW, PRIV_READ, false},   // a key to the device, on a link that may carry it: checked in the handler
-  // One console line, signed (CliRunOps.h): the handler refuses an unsigned caller, the line is decided by the table.
-  {"cli.run", opCliRunW, PRIV_WRITE, true},
-#if defined(ENABLE_WIFI_INTERFACE) || defined(ENABLE_MQTT)
-  {"net.profile.clear", opNetClear, PRIV_WRITE, true},
-  {"net.restart", opNetRestartW, PRIV_REBOOT, true},   // the reboot class: it interrupts the links, as a reboot does (#800)
-#endif
-#ifdef ENABLE_MQTT
-  {"mqtt.profile.anchor", opNetAnchor, PRIV_WRITE, true},
-#endif
+  {"ble.bonds", opBleBonds, PRIV_READ, false, OFFER_BLE},
   // Never answered from the cache: a PIN must not sit in the result cache for a later caller's retry.
-  {"ble.pin.get", opBlePin, PRIV_READ, false},
+  {"ble.pin.get", opBlePin, PRIV_READ, false, OFFER_BLE},
   // Never answered from the cache either: a retry must not be told a PIN was set by an earlier caller's request.
-  {"ble.pin.set", opBlePinSet, PRIV_WRITE, false},
-  // The handler decides who may have it (KeyExportOps.h), so it is never answered from the cache.
-  {"identity.key.export", opKeyExportW, PRIV_READ, false},
-  // Reading a job and acknowledging its result are of the read class (the result belongs to whoever may read it);
-  // cancelling and confirming change the device. The three that change something keep their result (OPERATIONS.md 5.1).
-  {"job.get", opJobGet, PRIV_READ, false},
-  {"job.list", opJobList, PRIV_READ, false},
-  {"job.ack", opJobAck, PRIV_READ, true},
-  {"job.cancel", opJobCancel, PRIV_WRITE, true},
-  {"job.confirm", opJobConfirm, PRIV_WRITE, true},
-  // Staging a manifest changes nothing persistent; it is for any caller with read (UPDATES.md section 8).
-  {"update.manifest", opUpdManifest, PRIV_READ, false},
-#ifdef UPD_LORA
-  {"update.manifest.part", opUpdManifestPart, PRIV_READ, false},
-#endif
+  {"ble.pin.set", opBlePinSet, PRIV_WRITE, false, OFFER_BLE},
 #if defined(SIM_FREE_HEAP) && defined(UPD_LORA)
-  {"update.lora.frame", opUpdLoraFrame, PRIV_READ, false},
-#endif
-  {"update.status", opUpdStatus, PRIV_READ, false},
-  // The offer is of the update class and keeps its result: a retry gets the same job and transfer token back. A chunk
-  // is authorised by that token (DeployAuth::preAuthorize lets it through to the handler) and is not kept: its answer
-  // is the offset expected next, which a retry asks again.
-  {"update.offer", opUpdOffer, PRIV_UPDATE, true},
-  {"update.chunk", opUpdChunk, PRIV_READ, false},
-#ifdef UPD_FLOOR_RECOVER
-  // Signed only (the handler refuses any other caller), at once, and kept like the offer: the same signed bytes get the
-  // same answer back and never run twice.
-  {"update.floor.recover", opUpdFloorRecover, PRIV_UPDATE, true},
+  {"update.lora.frame", opUpdLoraFrame, PRIV_READ, false, OFFER_NEVER},
 #endif
 #ifdef MAX_GROUP_CHANNELS
   // The native contact table (OPERATIONS.md section 5.1): no shared secret in a read, no grant in a write.
@@ -295,19 +135,9 @@ const OpEntry OPS[] = {
   {"message.deliver", opMsgDeliver, PRIV_WRITE, true},
   // Delegated receive identities (AUTHORITY.md section 10b): the sealed key is never kept in the result cache, and a list
   // reads public keys only.
-  {"identity.delegate.put", MeconIface::opDelegatePut, PRIV_WRITE, false},
-  {"identity.delegate.delete", MeconIface::opDelegateDelete, PRIV_WRITE, true},
-  {"identity.delegate.list", MeconIface::opDelegateList, PRIV_READ, false},
-  // The native channel table; the secret is written, never read (OPERATIONS.md section 5.1).
-  {"channel.list", opChanList, PRIV_READ, false},
-  {"channel.get", opChanGet, PRIV_READ, false},
-  {"channel.put", opChanPut, PRIV_WRITE, true},
-  {"channel.remove", opChanRemove, PRIV_WRITE, true},
-  // The management channel binding (MANAGEMENT_CHANNEL.md); bind, rotate and unbind confirm-or-revert for a remote caller.
-  {"mgmt.channel.get", opMgmtGetW, PRIV_READ, false},
-  {"mgmt.channel.bind", opMgmtBindW, PRIV_WRITE, true},
-  {"mgmt.channel.rotate", opMgmtRotateW, PRIV_WRITE, true},
-  {"mgmt.channel.unbind", opMgmtUnbindW, PRIV_WRITE, true},
+  {"identity.delegate.put", opDelegatePut, PRIV_WRITE, false},
+  {"identity.delegate.delete", opDelegateDelete, PRIV_WRITE, true},
+  {"identity.delegate.list", opDelegateList, PRIV_READ, false},
 #endif
 };
 
@@ -317,43 +147,6 @@ const OpEntry OPS[] = {
 
 namespace {
 
-// identity.get: the node key and device id, with the device id's signature, as hello gives them (OPERATIONS.md 5.1).
-Status opIdentityGet(OpContext& c) {
-  MeconIface* m = self(c);
-  MyMesh* mesh = m->mesh();
-  JsonWriter& w = *c.out;
-  char nk[2 * PUB_KEY_SIZE + 1];
-  hexOf(nk, mesh->self_id.pub_key, PUB_KEY_SIZE);
-  w.key("device_id"); w.str(m->deviceIdHex());
-  w.key("node_key"); w.str(nk);
-  return writeDeviceIdSig(c, mesh->self_id, m->deviceIdHex());
-}
-// clock.get: wall-clock seconds; null while the clock is not set.
-Status opClockGet(OpContext& c) {
-  const uint32_t t = self(c)->mesh()->getRTCClock()->knownTime();
-  c.out->key("epoch"); if (t) c.out->unum(t); else c.out->null();
-  return ST_OK;
-}
-// clock.set: {"epoch": n}, forward only, as CMD_SET_DEVICE_TIME; the answer is the clock after it.
-Status opClockSet(OpContext& c) {
-  int64_t t;
-  if (c.req->args < 0 || !jsonGetInt(*c.doc, jsonFind(*c.doc, c.req->args, "epoch"), 1, 0xFFFFFFFFLL, &t)) return ST_INVALID;
-  MyMesh* mesh = self(c)->mesh();
-  if (!mesh->setClockForward((uint32_t)t)) { c.error = "backwards"; return ST_FAILED; }
-  c.out->key("epoch"); c.out->unum(mesh->getRTCClock()->getCurrentTime());
-  return ST_OK;
-}
-// advert.send: {"flood": true} floods the self advert in the default scope; without it, zero hop. As CMD_SEND_SELF_ADVERT.
-Status opAdvertSend(OpContext& c) {
-  bool flood = false;
-  const int tf = c.req->args >= 0 ? jsonFind(*c.doc, c.req->args, "flood") : -1;
-  if (tf >= 0 && !jsonGetBool(*c.doc, tf, &flood)) return ST_INVALID;
-  if (!self(c)->mesh()->sendSelfAdvert(flood)) { c.error = "busy"; return ST_FAILED; }   // no packet to build it in
-  c.out->key("flood"); c.out->boolean(flood);
-  return ST_OK;
-}
-// device.reboot: answered first, then the reboot (1.5 s, or the LoRa delay so that the answer goes out).
-Status opDeviceReboot(OpContext& c) { self(c)->rebootSoon(); return ST_OK; }
 // ble.bonds: how many centrals the BLE stack holds a bond for, null while the stack is not running (Wi-Fi mode, or
 // Hardened with the default PIN), and whether a clear asked for by device.reset bonds still waits for a BLE start.
 Status opBleBonds(OpContext& c) {
@@ -427,112 +220,6 @@ Status opContactCapacity(OpContext& c) {
   return ST_OK;
 }
 
-Status opKeyExportW(OpContext& c) {
-  MeconIface* m = self(c);
-  const Cli::Context& ctx = m->callerContext();
-  const Dep::Member* member = m->authState().signingMember();
-#if ENABLE_PRIVATE_KEY_EXPORT
-  const bool allowed = true;
-#else
-  const bool allowed = false;
-#endif
-  KeyExportHost h{&m->mesh()->self_id, allowed, true, Cli::principalOf(ctx), ctx.posture != Posture::NORMAL,
-                  m->authState().state(), member ? member->public_key : nullptr, member ? member->instance_id : nullptr,
-                  m->authState().signingJob()};
-  return Iface::opKeyExport(c, h);
-}
-
-Status opDeviceResetW(OpContext& c) {
-  ResetHost h = self(c)->resetHost();
-  return opDeviceReset(c, h);
-}
-
-Status opAuditListW(OpContext& c) { return opAuditList(c, MeconIface::streamAllow, self(c)); }
-Status opDebugListW(OpContext& c) { return opDebugList(c, MeconIface::debugAllow(self(c), Cli::C_POSTURE)); }
-Status opCliRunW(OpContext& c) { return self(c)->cliRunOp(c); }
-Status opNetClear(OpContext& c) {
-  NetProfileHost h = self(c)->netHost();
-  return opNetProfileClear(c, h);
-}
-Status opNetAnchor(OpContext& c) {
-  NetProfileHost h = self(c)->netHost();
-  return opMqttAnchor(c, h);
-}
-Status opNetRestartW(OpContext& c) {
-  NetProfileHost h = self(c)->netHost();
-  return opNetRestart(c, h);
-}
-
-Status opHello(OpContext& c) {
-  MeconIface* m = self(c);
-  MyMesh* mesh = m->mesh();
-  JsonWriter& w = *c.out;
-  char key[2 * PUB_KEY_SIZE + 1];
-  hexOf(key, mesh->self_id.pub_key, PUB_KEY_SIZE);
-  w.key("interface"); w.str("1.0");
-  w.key("device_id"); w.str(m->deviceIdHex());
-  w.key("node_key"); w.str(key);
-  const Status ds = writeDeviceIdSig(c, mesh->self_id, m->deviceIdHex());
-  if (ds != ST_OK) return ds;
-  w.key("role"); w.str("companion");
-  w.key("hardware"); w.str(mesh->hardwareName());
-  w.key("firmware"); w.str(mecon::versionFull());
-  w.key("variant"); w.str(MECON_VARIANT);
-  w.key("upstream"); w.str(MECON_UPSTREAM_BASE);
-  w.key("epoch"); w.unum(m->epoch());
-#ifdef MECON_IFACE_SERIAL_RX
-  if (m->curLinkIsCable()) {   // what a request may take on the wire and still arrive whole (DEVICE_INTERFACE section 2)
-    w.key("limits"); w.beginObject();
-    w.key("rx_bytes"); w.unum(MECON_IFACE_SERIAL_RX - (MAX_FRAME_SIZE + 3));   // the ring less one frame and its header
-    w.endObject();
-  }
-#endif
-  m->updates().writeAttestation(w);   // the image of an update job, while it awaits confirmation (UPDATES.md section 7)
-  // The channel nonce of the link this reply goes to, only once a Deployment record exists (AUTHORITY.md section 7.1).
-  const char* nonce = m->helloNonce();
-  if (nonce && nonce[0]) { w.key("channel_nonce"); w.str(nonce); }
-  // The list is paged (`cursor` in, `next` out, as DEVICE_INTERFACE.md says) once it would not leave room for the
-  // signature: an enrolled device signs the result, and a nonce adds a second device-id signature, which together
-  // outgrew the 1,536-byte result on a build with every stream. Most hellos fit in one page and carry no `next`.
-  int64_t from = 0;
-  const int ct = c.req->args >= 0 ? jsonFind(*c.doc, c.req->args, "cursor") : -1;
-  if (ct >= 0 && !jsonGetInt(*c.doc, ct, 0, 255, &from)) return ST_INVALID;
-  const size_t room = m->onLora() ? HELLO_LORA_BUDGET : m->enrolled() ? HELLO_SIGNED_BUDGET : HELLO_PLAIN_BUDGET;
-  unsigned idx = 0;
-  int next = -1;
-  const bool lora = m->onLora();
-  // `feature`: a capability that names no operation (UPD_LORA_DEFLATE_CAPABILITY), listed on every link.
-  auto add = [&](const char* cap, bool feature = false) {
-    if (lora && !feature && !loraOpAllowed(cap)) return;   // an operation or stream this link does not carry is not offered on it
-    if (idx++ < (unsigned)from || next >= 0) return;
-    if (w.size() + strlen(cap) + 3 > room) { next = (int)idx - 1; return; }
-    w.str(cap);
-  };
-  w.key("capabilities"); w.beginArray();
-  // hello and the streams first, so a manager reading only the first page still has what it subscribes to.
-  add(CAPABILITIES[0]);
-  const size_t hello_first = 1;
-  const uint32_t streams = m->streamsProduced();
-  for (int sid = 0; sid < STREAM_COUNT; sid++) {
-    if (!(streams & (1u << sid))) continue;
-    char cap[24];
-    snprintf(cap, sizeof(cap), "stream.%s", STREAMS[sid].name);
-    add(cap);
-  }
-  for (size_t i = hello_first; i < sizeof(CAPABILITIES) / sizeof(CAPABILITIES[0]); i++) add(CAPABILITIES[i]);
-#ifdef UPD_LORA_DEFLATE_CAPABILITY
-  add(UPD_LORA_DEFLATE_CAPABILITY, true);   // takes a manifest that names a deflate transfer (LORA_UPDATES.md section 6)
-#endif
-  if (Upd::slotIsLoaderBoard()) add(UPD_STAGE_APPLY_CAPABILITY, true);   // applies a stage image (UPDATES.md section 3.1)
-  w.endArray();
-  if (!lora && next < 0) {   // the build and the board, on the last page; not over LoRa: airtime on every hello
-    if (helloBuildNeedsPage(w, room, m->curLinkIsCable()) && idx > (unsigned)from) next = (int)idx;
-    else writeHelloBuild(w, m->updates(), m->curLinkIsCable());
-  }
-  if (next >= 0) { w.key("next"); w.num(next); }
-  return ST_OK;
-}
-
 // The health fields, shared by status.get and the health stream so the two never disagree.
 // `stream`: the health stream also carries the battery level; status.get does not (its whole answer must fit one signed
 // LoRa reply).
@@ -571,95 +258,9 @@ Status opLoraTrace(OpContext& c) {
   return ST_OK;
 }
 
-Status opStatus(OpContext& c) {
-  MeconIface* m = self(c);
-  MyMesh* mesh = m->mesh();
-  JsonWriter& w = *c.out;
-  w.key("device_id"); w.str(m->deviceIdHex());
-  w.key("epoch"); w.unum(m->epoch());
-  writeHealth(w, mesh);
-#ifdef ENABLE_CONNMODE
-  w.key("connectivity"); w.str(mesh->getConnectivityMode() == ConnMode::WIFI ? "wifi" : "ble");
-#endif
-  if (BleStart::state() != BleStart::NOT_TRIED) { w.key("ble_started"); w.boolean(BleStart::state() == BleStart::STARTED); }
-  w.key("posture"); w.str(Posture::isHardened(mesh->postureValue()) ? "hardened" : "normal");
-  m->writeDeploymentStatus(w, Posture::isHardened(mesh->postureValue()));
-  m->jobs().writeStatus(w);
-  m->lora().writeCounts(w);
-  if (!m->onLora()) {   // over LoRa the whole status is near what one signed reply carries: these would tip it over (#539)
-    m->writeRfCounts(w);   // the manager side: replies to this Companion's rf.request (#531)
-    writeLoraTx(w, mesh->loraTx());   // what became of the LoRa management frames this node queued (#542)
-    if (const uint32_t d = m->eventsDropped()) { w.key("events_dropped"); w.unum(d); }   // a usig_seq gap's cause (#536)
-    if (const uint32_t d = ArduinoSerialInterface::txDropped()) { w.key("cable_dropped"); w.unum(d); }   // a host that stopped reading (#550)
-    writeLastHang(w);   // what the loop was doing when the last boot ended in a watchdog reset (HangCrumb.h)
-  }
-  w.key("messages"); w.beginObject();   // a manager that reconnects learns there are outcomes to collect
-  w.key("open"); w.num(m->messages() ? m->messages()->open() : 0);
-  w.key("owed"); w.num(m->messages() ? m->messages()->owed() : 0);
-  w.endObject();
-  w.key("inbox"); w.beginObject();      // the same for what was received, counted even while no slots exist
-  w.key("received"); w.unum(m->inbox().received());
-  w.key("unread"); w.num(m->inbox().unread());
-  w.key("lost"); w.unum(m->inbox().lost());
-  w.endObject();
-  m->updates().writeAttestation(w);
-  return ST_OK;
-}
-
-// sub.start / sub.stop on the calling transport (Streams.h): the stream table decides names, bounds and the reply.
-Status opSubStart(OpContext& c) {
-  MeconIface* m = self(c);
-  int started;
-  const uint32_t now = millis();
-  Iface::SubSet* set = m->currentSubs();
-  const bool had_debug = set && set->s[SID_DEBUG].active;
-  Status st = subStart(c, set, m->streamsProduced(), now, &started, MeconIface::streamAllow, m, MeconIface::debugAllow);
-  m->scheduleStream(started, now);
-  if (st == ST_OK && set && !had_debug && set->s[SID_DEBUG].active) m->debugReplay();   // the history first (DEBUG.md)
-  return st;
-}
-
-Status opSubStop(OpContext& c) { return subStop(c, self(c)->currentSubs(), self(c)->streamsProduced()); }
-
-
-// Settings run as the caller's own CLI lines (design section 5): one store, and the CLI engine authorizes and audits
-// each line exactly as it would a CMD_RUN_CLI_COMMAND frame from the same transport.
-Status withConfig(OpContext& c, Status (*op)(OpContext&)) {
-  ConfigHost host = self(c)->configHost();
-  OpContext cc = c;
-  cc.user = &host;
-  Status st = op(cc);
-  c.error = cc.error;
-  return st;
-}
-Status opSchema(OpContext& c) { return withConfig(c, opConfigSchema); }
-Status opGet(OpContext& c) { return withConfig(c, opConfigGet); }
-Status opApply(OpContext& c) { return withConfig(c, opConfigApply); }
-Status opRfRequest(OpContext& c) { return self(c)->rfRequest(c); }
 Status opRfBulk(OpContext& c) { return self(c)->rfBulk(c); }
 Status opRfStatus(OpContext& c) { return self(c)->rfStatus(c); }
-Status opReportNow(OpContext& c) { return self(c)->standing().opNow(c, millis()); }
-Status opStandingPut(OpContext& c) { return self(c)->standing().opPut(c, millis()); }
-Status opStandingList(OpContext& c) { return self(c)->standing().opList(c); }
-Status opStandingRemove(OpContext& c) { return self(c)->standing().opRemove(c); }
-Status opReportList(OpContext& c) { return self(c)->standing().opReportList(c); }
-Status opReportAck(OpContext& c) { return self(c)->standing().opReportAck(c); }
-Status opPostureW(OpContext& c) {
-  MeconIface* m = self(c);
-  const uint8_t before = m->postureNow();
-  const Status st = withConfig(c, opPostureSet);
-  if (st == ST_OK && m->postureNow() != before) m->rebootSoon();   // what starts in each posture is decided at boot
-  return st;
-}
 
-Status withChannels(OpContext& c, Status (*op)(OpContext&)) {
-  ChannelHost host = self(c)->channelHost();
-  OpContext cc = c;
-  cc.user = &host;
-  Status st = op(cc);
-  c.error = cc.error;
-  return st;
-}
 // A list of contacts or channels is private data, as the inventory stream that carries the same entries (TELEMETRY.md):
 // the op runs at read, as sub.start does, so an enrolled device's plain-read rule still applies, and the private class
 // is then decided here, for the caller and for the link the answer goes out on.
@@ -671,11 +272,7 @@ __attribute__((noinline)) bool mayReadPrivate(OpContext& c) {
 
 Status withContacts(OpContext& c, Status (*op)(OpContext&)) {
   ContactHost host = self(c)->contactHost();
-  OpContext cc = c;
-  cc.user = &host;
-  Status st = op(cc);
-  c.error = cc.error;
-  return st;
+  return runWith(c, &host, op);
 }
 Status opContList(OpContext& c) { return mayReadPrivate(c) ? withContacts(c, opContactList) : ST_REFUSED; }
 Status opContGet(OpContext& c) { return mayReadPrivate(c) ? withContacts(c, opContactGet) : ST_REFUSED; }
@@ -692,11 +289,7 @@ Status opContProtect(OpContext& c) { return withContacts(c, opContactProtect); }
 
 __attribute__((noinline)) Status withMessages(OpContext& c, Status (*op)(OpContext&), bool create) {
   MessageHost host = self(c)->messageHost(create);
-  OpContext cc = c;
-  cc.user = &host;
-  Status st = op(cc);
-  c.error = cc.error;
-  return st;
+  return runWith(c, &host, op);
 }
 Status opMsgSend(OpContext& c) { return withMessages(c, opMessageSend, true); }
 Status opMsgGet(OpContext& c) { return mayReadPrivate(c) ? withMessages(c, opMessageGet, false) : ST_REFUSED; }
@@ -706,55 +299,15 @@ Status opMsgAck(OpContext& c) { return mayReadPrivate(c) ? withMessages(c, opMes
 __attribute__((noinline)) Status withInbox(OpContext& c, Status (*op)(OpContext&)) {
   if (!mayReadPrivate(c)) return ST_REFUSED;
   InboxHost host = self(c)->inboxHost();
-  OpContext cc = c;
-  cc.user = &host;
-  Status st = op(cc);
-  c.error = cc.error;
-  return st;
+  return runWith(c, &host, op);
 }
 Status opInbList(OpContext& c) { return withInbox(c, opInboxList); }
 Status opInbAck(OpContext& c) { return withInbox(c, opInboxAck); }
 Status opMsgDeliver(OpContext& c) {
   InboxHost host = self(c)->inboxHost();
-  OpContext cc = c;
-  cc.user = &host;
-  Status st = opMessageDeliver(cc);
-  c.error = cc.error;
-  return st;
+  return runWith(c, &host, opMessageDeliver);
 }
 
-Status opChanList(OpContext& c) { return mayReadPrivate(c) ? withChannels(c, opChannelList) : ST_REFUSED; }
-Status opChanGet(OpContext& c) { return mayReadPrivate(c) ? withChannels(c, opChannelGet) : ST_REFUSED; }
-// A write to the management channel's own slot goes through the binding: confirm-or-revert for a remote caller.
-Status opChanPut(OpContext& c) {
-  MgmtHost h = self(c)->mgmtHost();
-  return inventoryAfterWrite(c, mgmtGuardChannel(c, h, opChannelPut, "channel.put"));
-}
-Status opChanRemove(OpContext& c) {
-  MgmtHost h = self(c)->mgmtHost();
-  return inventoryAfterWrite(c, mgmtGuardChannel(c, h, opChannelRemove, "channel.remove"));
-}
-
-Status withMgmt(OpContext& c, Status (*op)(OpContext&)) {
-  MgmtHost host = self(c)->mgmtHost();
-  OpContext cc = c;
-  cc.user = &host;
-  Status st = op(cc);
-  c.error = cc.error;
-  return st;
-}
-Status opMgmtGetW(OpContext& c) { return withMgmt(c, opMgmtGet); }
-Status opMgmtBindW(OpContext& c) { return withMgmt(c, opMgmtBind); }
-// rotate may rename the slot, so it changes what the inventory lists; unbind does only when it removes the slot's channel.
-// bind records the binding and leaves the channel table as it was. A change that is later reverted schedules again (jobRevert).
-Status opMgmtRotateW(OpContext& c) { return inventoryAfterWrite(c, withMgmt(c, opMgmtRotate)); }
-Status opMgmtUnbindW(OpContext& c) {
-  bool remove = false;
-  const int rt = c.req->args >= 0 ? jsonFind(*c.doc, c.req->args, "remove") : -1;
-  if (rt >= 0) jsonGetBool(*c.doc, rt, &remove);
-  const Status st = withMgmt(c, opMgmtUnbind);
-  return remove ? inventoryAfterWrite(c, st) : st;
-}
 Status withScope(OpContext& c, Status (*op)(OpContext&, ScopeHost&)) {
   ScopeHost h = self(c)->scopeHost();
   return op(c, h);
@@ -764,6 +317,84 @@ Status opScopeSetW(OpContext& c) { return withScope(c, opScopeSet); }
 Status opScopeClearW(OpContext& c) { return withScope(c, opScopeClear); }
 
 }  // namespace
+
+// ---- what the shared operations ask of the Companion (SharedOps.h)
+
+const OpEntry* MeconIface::transportOps(size_t* n) {
+  *n = sizeof(OPS) / sizeof(OPS[0]);
+  return OPS;
+}
+const uint8_t* MeconIface::nodeKey() const { return _mesh->self_id.pub_key; }
+const mesh::LocalIdentity* MeconIface::nodeIdentity() const { return &_mesh->self_id; }
+const char* MeconIface::hardwareName() const { return _mesh->hardwareName(); }
+
+void MeconIface::helloBeforeList(JsonWriter& w) {
+#ifdef MECON_IFACE_SERIAL_RX
+  if (curLinkIsCable()) {   // what a request may take on the wire and still arrive whole (DEVICE_INTERFACE section 2)
+    w.key("limits"); w.beginObject();
+    w.key("rx_bytes"); w.unum(MECON_IFACE_SERIAL_RX - (MAX_FRAME_SIZE + 3));   // the ring less one frame and its header
+    w.endObject();
+  }
+#else
+  (void)w;
+#endif
+}
+
+void MeconIface::writeStatusHealth(JsonWriter& w) { writeHealth(w, _mesh); }
+
+void MeconIface::writeStatusMore(JsonWriter& w) {
+#ifdef ENABLE_CONNMODE
+  w.key("connectivity"); w.str(_mesh->getConnectivityMode() == ConnMode::WIFI ? "wifi" : "ble");
+#endif
+  if (BleStart::state() != BleStart::NOT_TRIED) { w.key("ble_started"); w.boolean(BleStart::state() == BleStart::STARTED); }
+  if (!onLora()) {   // over LoRa the whole status is near what one signed reply carries: these would tip it over (#539)
+    writeRfCounts(w);   // the manager side: replies to this Companion's rf.request (#531)
+    writeLoraTx(w, _mesh->loraTx());   // what became of the LoRa management frames this node queued (#542)
+    if (const uint32_t d = eventsDropped()) { w.key("events_dropped"); w.unum(d); }   // a usig_seq gap's cause (#536)
+    if (const uint32_t d = ArduinoSerialInterface::txDropped()) { w.key("cable_dropped"); w.unum(d); }   // a host that stopped reading (#550)
+  }
+  w.key("messages"); w.beginObject();   // a manager that reconnects learns there are outcomes to collect
+  w.key("open"); w.num(_messages ? _messages->open() : 0);
+  w.key("owed"); w.num(_messages ? _messages->owed() : 0);
+  w.endObject();
+  w.key("inbox"); w.beginObject();      // the same for what was received, counted even while no slots exist
+  w.key("received"); w.unum(_inbox.received());
+  w.key("unread"); w.num(_inbox.unread());
+  w.key("lost"); w.unum(_inbox.lost());
+  w.endObject();
+}
+
+uint32_t MeconIface::clockKnown() { return _mesh->getRTCClock()->knownTime(); }
+const char* MeconIface::clockForward(uint32_t t, uint32_t* now) {   // as CMD_SET_DEVICE_TIME
+  if (!_mesh->setClockForward(t)) return "backwards";
+  *now = _mesh->getRTCClock()->getCurrentTime();
+  return nullptr;
+}
+const char* MeconIface::advertise(bool flood) {   // in the default scope, as CMD_SEND_SELF_ADVERT
+  return _mesh->sendSelfAdvert(flood) ? nullptr : "busy";   // busy: no packet to build it in
+}
+
+KeyExportHost MeconIface::keyExportHost() {
+  const Dep::Member* member = _auth.signingMember();
+#if ENABLE_PRIVATE_KEY_EXPORT
+  const bool allowed = true;
+#else
+  const bool allowed = false;
+#endif
+  return KeyExportHost{&_mesh->self_id, allowed, true, Cli::principalOf(_ctx), _ctx.posture != Posture::NORMAL,
+                       _auth.state(), member ? member->public_key : nullptr, member ? member->instance_id : nullptr,
+                       _auth.signingJob()};
+}
+
+bool MeconIface::mayReadChannels() { return streamAllow(this, Cli::C_PRIVATE); }
+void MeconIface::channelWritten() { scheduleStream(SID_INVENTORY, millis()); }
+
+bool MeconIface::readRotation(char* text, size_t tcap, char* sig, size_t scap) { return _mesh->readRotation(text, tcap, sig, scap); }
+int MeconIface::rotateKey(uint32_t job, const char** err) { return _mesh->rotateIdentity(err, _id_hex, job); }
+const char* const* MeconIface::rotationRemoves() const {
+  static const char* const GONE[] = {"contacts", "message_queue", nullptr};
+  return GONE;
+}
 
 // ---- contacts: the native table
 
@@ -1118,7 +749,11 @@ int MeconIface::runDispatch(const Cli::Context& ctx, uint8_t caller, Link* link,
   _caller = caller;
   _cur_link = link;
   (link ? link->may_read : _mqtt_may_read) = Cli::decide(ctx, Cli::C_READ).allow;
-  Dispatcher d(OPS, sizeof(OPS) / sizeof(OPS[0]), authorize, this, this);
+  size_t shared, own;
+  const OpEntry* const ops = SharedOps<MeconIface>::table(&shared);
+  Dispatcher d(ops, shared, authorize, this, this);
+  const OpEntry* const more = transportOps(&own);
+  d.setMoreOps(more, own);
   d.setDenyReason(denyReason);
   d.setAnswering(&_auth.answering());
   d.setCaller((uint8_t)(Cli::principalOf(ctx) << 4 | (link ? (link - _links) + 1 : 0)));   // the broker: no link
@@ -1209,7 +844,7 @@ void MeconIface::begin(MyMesh* mesh, const uint8_t device_id[16], uint32_t epoch
     const char* name = board.getResetReasonString(why);
     Debug::Rec(Debug::E_BOOT_RESET).code((int32_t)why).str("name", name && strcmp(name, "Not available") ? name : nullptr);
   }
-  hexOf(_id_hex, device_id, 16);
+  hexText(_id_hex, device_id, 16);
   // the management channel's waits follow the radio in use (#81): a channel reply here, and the window for rf.request's replies on a slot
   _lora.setAirtime([](void*, size_t bytes) { return radio_driver.getEstAirtimeFor((int)bytes); }, nullptr);
   _rf.setAirtime([](void*, size_t bytes) { return radio_driver.getEstAirtimeFor((int)bytes); }, nullptr);
@@ -1974,7 +1609,7 @@ bool MeconIface::onBulkAnswer(const uint8_t* key, const uint8_t* data, size_t n)
   char* ev = static_cast<char*>(malloc(700));
   if (body && ev) {
     char hex[65];
-    hexOf(hex, key, 32);
+    hexText(hex, key, 32);
     char b64[4 * (Iface::ANSWER_LEN + 2) / 3 + 4];
     base64Encode(b64, data, Iface::ANSWER_LEN);   // the padding of the datagram is not the answer's
     JsonWriter w(body, 400);
@@ -2065,7 +1700,7 @@ void MeconIface::onRfReply(const uint8_t* key, const uint8_t* frame, size_t n) {
   char* ev = static_cast<char*>(malloc(RESULT_MAX));
   if (data && ev) {
     char hex[65];
-    hexOf(hex, key, 32);
+    hexText(hex, key, 32);
     if (_rf_slot >= 0) hex[2 * LORA_CH_PREFIX] = 0;   // the channel names a prefix, no whole key
     JsonWriter w(data, RESULT_MAX);
     w.beginObject();
@@ -2266,7 +1901,7 @@ void MeconIface::onRfReport(const uint8_t* key, size_t key_len, const uint8_t* b
   char* ev = static_cast<char*>(malloc(700));
   if (data && ev) {
     char hex[65];
-    hexOf(hex, key, key_len);
+    hexText(hex, key, key_len);
     char b64[4 * (REPORT_MAX + 2) / 3 + 4];
     base64Encode(b64, bytes, len);
     JsonWriter w(data, 400);
