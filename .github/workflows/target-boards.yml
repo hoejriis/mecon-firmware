@@ -1,6 +1,6 @@
 name: Target boards
 
-# Compiles the boards this project intends to verify on hardware, on every PR.
+# Compiles the boards this project intends to verify on hardware; a pull request builds those its change reaches.
 # The full upstream board set is compiled by the all-boards workflow.
 
 on:
@@ -26,15 +26,12 @@ env:
 
 jobs:
   plan:
-    # Which envs build (#30: the runners are shared and limited; #56), decided by ci/board_plan.py. A pull request that changes
-    # no firmware input (src/, include/, lib/, examples/, variants/, boards/, arch/, bin/, platformio.ini, a script named on an
-    # extra_scripts line, the build-input files under ci/, this workflow) builds nothing. One that changes only files inside
-    # variants/<dir>/ builds that directory's envs. One that changes any other firmware input builds the PR set below, plus
-    # the envs of every variants directory it changes. Every env builds on a tag, by hand, on a ready pull request
-    # labelled full-ci, on a push to main that needs the full set (ci/main_inherit.py), and on any pull request that changes what every build shares (platformio.ini, boards/, the build-input
-    # files under ci/, ci/board_plan.py, this workflow). A change to ci/size-budget.txt builds the PR set plus the envs whose
-    # row changed (against the base's copy; every env if that cannot be read). A push to main where only main moved under
-    # its pull request is planned like a pull request; the nightly All boards run covers the rest.
+    # Which envs build (#30: the runners are shared and limited; #56, #248), decided by ci/board_plan.py, whose docstring has
+    # the rules: a pull request builds only the boards its change reaches (for shared source, two Heltec V3 envs and every env
+    # of the stack gate) and the envs of the budget rows it changes. A push to main where only main moved under its pull
+    # request is planned the same way. Every env builds nightly, on a tag, by hand, on a push to main that needs the full set
+    # (ci/main_inherit.py), on a ready pull request labelled full-ci, and on one that changes what every build shares
+    # (platformio.ini outside its native test sections, boards/, ...).
     # a short job: the short lane (one slot, 15 min at most) keeps it from queueing behind multi-hour builds (Issue #48)
     runs-on: short
     timeout-minutes: 15
@@ -88,6 +85,8 @@ jobs:
             if BASE=$(git merge-base "$BASE_SHA" HEAD); then git diff --name-only --no-renames "$BASE" HEAD > changed.txt
               # the base's size budgets, so a budget change builds only the envs whose row changed (ci/board_plan.py)
               git show "$BASE:ci/size-budget.txt" > budget-base.txt 2>/dev/null || rm -f budget-base.txt
+              # and its platformio.ini, so a change to the native test sections alone builds no board
+              git show "$BASE:platformio.ini" > platformio-base.ini 2>/dev/null || rm -f platformio-base.ini
             else echo platformio.ini > changed.txt; fi
           fi
           python3 ci/board_plan.py

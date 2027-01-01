@@ -20,7 +20,7 @@ Release assets (images, manifests, `update-set.json`) exist only on the forge's 
 | `unit` | `run-unit-tests.yml`: the native unit tests, the generated-file checks and the release-key tool tests. |
 | `floor` | `floor-layout.yml`: every nRF52 build with a security floor page ends its image below it (`ci/floor_layout.py`). |
 | `sim` | `sim-tests.yml`: the simulated-board suite (`docs/SIMULATION.md`), planned by `ci/sim_plan.py` from the source areas in `ci/sim_areas.py`. |
-| `boards` | `target-boards.yml`: compiles the boards the project intends to verify on hardware, planned by `ci/board_plan.py`. |
+| `boards` | `target-boards.yml`: compiles the boards the project intends to verify on hardware, planned by `ci/board_plan.py`. A pull request builds those its change reaches (see below). |
 | `mutation` | `mutation.yml`: breaks one piece of code at a time (`sim/mutate.sh`) and requires the tests that guard it to fail. A pull request runs the mutants its change touches; the full set runs weekly on `main`. |
 | `gate` | The one verdict. It reads each simulator shard's newest attempt (`ci/shard_rerun.py`). |
 
@@ -48,6 +48,19 @@ The `changes` job says which earlier head counts, and why or why not, in the ste
 
 A documentation-only change starts no build or test job, only `changes` and `gate`.
 
+### Boards a pull request builds
+
+| The change | Builds |
+|---|---|
+| One `variants/` directory | that board's envs |
+| One role's own sources (`examples/<role>/`, its screens) | that role on the Heltec V3 and in each of its envs that the stack gate checks |
+| Any other firmware source | ten envs in two jobs: the V3's standalone Companion and Repeater, and the eight nRF52 envs that the stack gate checks. The nRF52 loader too, when the change reaches it |
+| The build job (the workflow, its tools, the plan) | the same ten envs and the loader |
+| Rows of `ci/size-budget.txt` | the envs of those rows |
+| What every build shares (`platformio.ini` outside its native test sections, `boards/`, the library lock), or the label `full-ci` | every env |
+
+So a pull request can pass and still put another env over its size budget. That env is checked in the next run that builds every env, the nightly at the latest.
+
 A push to `main` that merges a pull request has one of three outcomes (`ci/main_inherit.py`):
 
 - **Gate subset** (the unit tests; no simulator shard, board build or mutant): the pull request's `gate` and the `gate` of `main`'s previous commit passed, and the push has exactly the tree it tested, which is the case when `main` did not move under the pull request.
@@ -55,8 +68,6 @@ A push to `main` that merges a pull request has one of three outcomes (`ci/main_
 - **Full set** (every simulator test and every target board): the gate on the pull request's head did not pass, the gate of `main`'s previous commit did not pass, the pull request or its changed files cannot be read, or the run was started by hand. After a red `main` run, or one still running, a job that failed there therefore runs again before `main` turns green.
 
 No push to `main` runs a mutation spot check. `PR Build Check` follows the same three outcomes: nothing, its pull request list, or its whole list. The `changes` job decides it in the step "Main run: full set or gate subset" and writes the reason to the run summary. Size budgets are checked by the pull request's board builds, and a tag builds its own release artefacts.
-
-A change to `ci/size-budget.txt` builds the pull request set and the environments whose rows it changes, and a change to `ci/size_check.py` builds every environment, so the pull request measures the rows itself.
 
 ### A failed simulator shard
 

@@ -9,7 +9,7 @@
     "seq": {"type": "integer", "minimum": 0, "description": "The entry's number, counted per boot from 0 (not the event envelope's seq)"},
     "up_ms": {"type": "integer", "minimum": 0, "description": "Milliseconds since boot when the entry was written"},
     "ts": {"type": ["integer", "null"], "description": "Unix seconds when the entry was written; null while the device clock was not set"},
-    "sub": {"enum": ["boot", "wifi", "ble", "provision", "config", "mqtt", "tls", "update"], "description": "The subsystem; more are added as their events are"},
+    "sub": {"enum": ["boot", "wifi", "ble", "provision", "config", "mqtt", "tls", "update", "msg"], "description": "The subsystem; more are added as their events are"},
     "ev": {"type": "string", "pattern": "^[a-z-]{1,16}$", "description": "The event, one of the sub's in DEBUG.md section 5"},
     "code": {"type": ["integer", "null"], "description": "The platform's raw code, on the events that carry one; null when the platform gave none"},
     "cut": {"const": true, "description": "A member did not fit the entry and was left out"},
@@ -19,7 +19,7 @@
     "profile": {"type": ["integer", "null"], "minimum": 0},
     "ssid": {"type": "string"},
     "blind": {"type": "boolean"},
-    "rssi": {"type": "integer"},
+    "rssi": {"type": ["integer", "null"], "description": "dBm; null on msg/rx and msg/drop when the packet waited before it was handled, so its signal is no longer known"},
     "ip": {"type": "string"},
     "ms": {"type": "integer", "minimum": 0},
     "heard": {"type": "integer", "minimum": 0},
@@ -32,8 +32,8 @@
         "properties": {"profile": {"type": "integer", "minimum": 0}, "rssi": {"type": "integer"}}
       }
     },
-    "why": {"type": ["string", "null"], "pattern": "^[a-z0-9_-]{1,40}$", "description": "The reason: none-heard, cooling or no-profile on wifi/backoff, the operation's error code on provision/failed, the job's on update/failed"},
-    "skipped": {"type": "integer", "minimum": 1, "description": "BLE events left out before this one: more came than the ring takes from a BLE link"},
+    "why": {"type": ["string", "null"], "pattern": "^[a-z0-9_-]{1,40}$", "description": "The reason: none-heard, cooling or no-profile on wifi/backoff, the operation's error code on provision/failed, the job's on update/failed; on msg/drop: duplicate, not-next-hop, filtered, no-route or other for a packet heard, airtime, radio or queue-full for one that could not be held or sent"},
+    "skipped": {"type": "integer", "minimum": 1, "description": "Events left out before this one: more came than the ring takes from the BLE link, or from the radio (msg)"},
     "first": {"type": "boolean"},
     "duplicate": {"type": "boolean"},
     "key": {"type": "string", "pattern": "^[a-z0-9._-]{1,47}$", "description": "The configuration key written; never its value"},
@@ -42,6 +42,12 @@
     "tls": {"type": "boolean"},
     "host": {"type": "string"},
     "verify": {"enum": ["verified", "no-anchor", "anchor-mismatch", null]},
-    "job": {"type": "string"}
+    "job": {"type": "string"},
+    "id": {"type": ["string", "null"], "pattern": "^[0-9a-f]{8}$", "description": "The first 4 bytes of the message packet's hash; null when there was no free packet to hold it"},
+    "path": {"enum": ["direct", "flood", "channel"], "description": "How the packet travels; every channel message is a flood"},
+    "hops": {"type": "integer", "minimum": 0, "maximum": 63, "description": "Flood and channel: the nodes that sent it on so far. Direct: the hops still in its path"},
+    "snr": {"type": "integer", "description": "dB"},
+    "fwd": {"const": true, "description": "The node sends it on for others"},
+    "dir": {"enum": ["in", "out"], "description": "msg/ack: arrived for a message this node sent, or sent for one it received"}
   }
 }
