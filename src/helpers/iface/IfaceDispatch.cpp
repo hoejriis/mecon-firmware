@@ -9,6 +9,8 @@ namespace Iface {
 const OpEntry* Dispatcher::find(const char* name) const {
   for (size_t i = 0; i < _n; i++)
     if (strcmp(_t[i].name, name) == 0) return &_t[i];
+  for (size_t i = 0; i < _more_n; i++)
+    if (strcmp(_more[i].name, name) == 0) return &_more[i];
   return nullptr;
 }
 

@@ -75,9 +75,15 @@ def test_a_list_of_private_data_is_in_the_private_class():
     """Contact and channel lists are C_PRIVATE in the privilege table, like the inventory stream that carries them. The
     callers the two classes separate (a LoRa admin, a flagged contact, the Ethernet console) reach no Companion operation
     today, so this is read from the source: it has to hold before LoRa management opens a path."""
-    source = open(os.path.join(os.path.dirname(DOC), "..", "..", "examples", "companion_radio", "MeconIface.cpp")).read()
-    for fn in ("opContList", "opContGet", "opChanList", "opChanGet"):
+    root = os.path.join(os.path.dirname(DOC), "..", "..")
+    source = open(os.path.join(root, "examples", "companion_radio", "MeconIface.cpp")).read()
+    for fn in ("opContList", "opContGet"):
         assert re.search(r"Status %s\(OpContext& c\) \{ return mayReadPrivate\(c\) \?" % fn, source), fn
+    assert "bool MeconIface::mayReadChannels() { return streamAllow(this, Cli::C_PRIVATE); }" in source
+    shared = open(os.path.join(root, "src", "helpers", "iface", "SharedOps.h")).read()
+    assert 'if (!self(c)->mayReadChannels()) { c.error = "private"; return ST_REFUSED; }' in shared
+    for fn in ("opChanList", "opChanGet"):
+        assert re.search(r"Status %s\(OpContext& c\) \{ return readChannels\(c, " % fn, shared), fn
     text = open(DOC).read()
     section = text[text.index("### 5.1 "):text.index("### 5.2 ")]
     for op in ("contact.list", "channel.list"):
