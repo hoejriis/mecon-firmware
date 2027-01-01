@@ -35,7 +35,13 @@ Release assets (images, manifests, `update-set.json`) exist only on the forge's 
 
 A documentation-only change starts no build or test job, only `changes` and `gate`.
 
-A push to `main` runs the gate subset (the unit tests, no simulator shard, board build or mutant) when its tree is exactly the one its pull request's passed `gate` tested, which is the case when `main` did not move under the pull request. It runs the full set (every simulator test and every target board) when `main` moved, when the gate on the pull request's head did not pass, or when the pull request cannot be read. `PR Build Check` follows the same rule. The `changes` job decides it in the step "Main run: full set or gate subset" and writes the reason to the run summary. Size budgets are checked by the pull request's board builds, and a tag builds its own release artefacts.
+A push to `main` that merges a pull request has one of three outcomes (`ci/main_inherit.py`):
+
+- **Gate subset** (the unit tests; no simulator shard, board build or mutant): the pull request's `gate` passed and the push has exactly the tree it tested, which is the case when `main` did not move under the pull request.
+- **Scoped run**: that `gate` passed but `main` moved, so the trees differ. The simulator tests and target boards are planned as for a pull request, from the files `main` brought under the pull request together with the pull request's own change. A file every build or test depends on still selects everything. The size budgets compared are those of `main` before the merge and of the pull request's head.
+- **Full set** (every simulator test and every target board): the gate on the pull request's head did not pass, the pull request or its changed files cannot be read, or the run was started by hand.
+
+No push to `main` runs a mutation spot check. `PR Build Check` follows the same three outcomes: nothing, its pull request list, or its whole list. The `changes` job decides it in the step "Main run: full set or gate subset" and writes the reason to the run summary. Size budgets are checked by the pull request's board builds, and a tag builds its own release artefacts.
 
 ### A failed simulator shard
 
@@ -54,11 +60,14 @@ The `sim` line of the run keeps its first result; the gate's log says which atte
 |---|---|---|
 | `all-boards.yml` | Nightly, by hand | Compiles every PlatformIO environment in the repository, in shards, against `ci/known-upstream-failures.txt`. `ci/nightly_plan.py` packs the shards by family (platform and IDF library set) and estimated minutes, so a toolchain or library rebuild is paid in as few shards as fit and each shard stays under about 35 minutes. `ci/drift_envs.py` picks the environments for a rebuild of an unchanged commit, and `ci/core_dir.py` gives each shard its PlatformIO core directory. Compiling is not a hardware-support claim. |
 | `sim-tests.yml` | Nightly (00:10 UTC), by hand, and called by `ci.yml` | Nightly, runs the whole simulator suite on `main` in shards (`ci/sim_pack.py` decides how many), two at a time, on the nightly runners. It skips a commit that a finished scheduled run already tested. `ci/night_sim.py` posts the commit status `nightly / sim` and, when a test, a shard or the conformance matrix fails, opens or comments on one Issue naming each shard and its failed tests. The result is advisory. A run by hand with `report` posts `nightly / sim (by hand)` and prints the Issue text instead. |
-| `pr-build-check.yml` | Push to `main` | The upstream pull-request build check; builds nothing when the push runs the gate subset. |
+| `target-boards.yml` | Nightly (22:35 UTC), by hand, and called by `ci.yml` | Nightly, builds every target board on `main` (the list in `ci/board_plan.py`) on the nightly runners and checks the size budgets, so a board that a pull request or a scoped push to `main` did not build is still built and checked. It skips a commit that a finished scheduled run already tested. A failed or cancelled run opens or comments on the Issue "Nightly target boards failed". The result is advisory. |
+| `pr-build-check.yml` | Push to `main` | The upstream pull-request build check; builds nothing when the push runs the gate subset, and the shorter list on a scoped run. |
 | `forge-watch.yml` | Every two hours | Runs `ci/forge_alarm.py watch`: raises one tracking Issue for a release left as a draft too long (`tools/draft_releases.py` decides which) or a nightly that did not start. |
 | `signed-release.yml` | A `vX.Y.Z` tag | Builds a release; see below. |
 
-`ci/forge_alarm.py alarm` opens or comments on one Issue per cause, and the nightly and weekly workflows call it when they fail. `ci/release-variants.json` lists the release variants, and `ci/size-budget.txt` the size budget the board builds check.
+`ci/forge_alarm.py alarm` opens or comments on one Issue per cause, and the nightly and weekly workflows call it when they fail. `ci/release-variants.json` lists the release variants.
+
+`ci/size-budget.txt` holds each build's size when it was last measured. A pull request fails when a build is over its row by more than the margin of its family (`ci/size_check.py`): 8 KB of flash on ESP32, 6 KB on nRF52, and 1 KB of static RAM on both. The message names the build, its growth and what is left of the part. `all-boards.yml` measures its builds every night, and `ci/size_baseline.py` opens one pull request that updates the rows when a size has moved by more than a quarter of its margin. The release variants are measured every night and the other rows once a week. If CI has not started on that pull request, an approving review starts it.
 
 ## A release
 

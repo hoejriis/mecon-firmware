@@ -167,12 +167,12 @@ def test_ci_decides_the_main_run_in_one_step_of_its_own():
     assert deciding[0] < paths and "cat inherit.txt >> plan.txt" in steps[paths]["run"]
 
 
-def _pr_build_plan(tmp_path, inherited):
+def _pr_build_plan(tmp_path, scope):
     """Runs the plan step of PR Build Check with a stand-in for ci/main_inherit.py; returns its envs."""
     step = next(s for s in _wf("pr-build-check.yml")["jobs"]["plan"]["steps"] if s.get("id") == "plan")
     assert step["env"]["FORGE_TOKEN"] == "${{ github.token }}"
     (tmp_path / "ci").mkdir(exist_ok=True)
-    (tmp_path / "ci" / "main_inherit.py").write_text("print('inherited=%s')\n" % inherited)
+    (tmp_path / "ci" / "main_inherit.py").write_text("print('scope=%s')\n" % scope)
     out = tmp_path / "out"
     out.write_text("")
     subprocess.run(["bash", "-e", "-c", re.sub(r"\$\{\{.*?\}\}", "x", step["run"])], check=True, cwd=tmp_path,
@@ -180,12 +180,71 @@ def _pr_build_plan(tmp_path, inherited):
     return json.loads(out.read_text().split("envs=", 1)[1])
 
 
-def test_pr_build_check_builds_nothing_for_an_inherited_push_and_everything_else_in_full(tmp_path):
-    assert _pr_build_plan(tmp_path, "true") == []
-    assert len(_pr_build_plan(tmp_path, "false")) == 15
+def test_pr_build_check_builds_nothing_the_short_list_or_everything(tmp_path):
+    assert _pr_build_plan(tmp_path, "subset") == []
+    assert len(_pr_build_plan(tmp_path, "scoped")) == 4
+    assert len(_pr_build_plan(tmp_path, "full")) == 15
     build = _wf("pr-build-check.yml")["jobs"]["build"]
     assert build["if"] == "needs.plan.outputs.envs != '[]'"
     assert "'[\"none\"]'" in build["strategy"]["matrix"]["environment"]   # never an empty matrix
+
+
+def _push_plan(tmp_path, workflow, scope):
+    """Runs a called workflow's plan step for a push, with stand-ins for the ci/ scripts; returns what the planner saw."""
+    step = next(s for s in _wf(workflow)["jobs"]["plan"]["steps"] if s.get("id") == "plan")
+    ci = tmp_path / "ci"
+    ci.mkdir(exist_ok=True)
+    (ci / "called_plan.py").write_text("import sys\nprint('EVENT=push' if sys.argv[1] == 'context' else 'skip=false')\n")
+    (ci / "main_inherit.py").write_text(
+        "import sys\nassert sys.argv[1:3] == ['scope', 'push']\n"
+        "if %r == 'scoped': open('changed.txt', 'w').write('src/x.cpp\\n')\nprint('scope=%s')\n" % (scope, scope))
+    (ci / "board_plan.py").write_text("import os\nprint('SAW', os.environ['FULL'], open('changed.txt').read().split())\n")
+    (ci / "sim_plan.py").write_text("print('files ' + ' '.join(open('changed.txt').read().split()))\n")
+    (tmp_path / "out").write_text("")
+    script = step["run"].replace("ci/sim_pack.py", os.path.join(ROOT, "ci", "sim_pack.py"))   # the real one: it reads no change
+    done = subprocess.run(["bash", "-e", "-c", re.sub(r"\$\{\{.*?\}\}", "x", script)], check=True, cwd=tmp_path,
+                          capture_output=True, text=True, env=dict(os.environ, GITHUB_OUTPUT=str(tmp_path / "out"),
+                                                                   GITHUB_SERVER_URL="https://forge", SKIP="false"))
+    return done.stdout
+
+
+def test_a_scoped_push_plans_boards_and_tests_like_a_pull_request(tmp_path):
+    assert "SAW false ['src/x.cpp']" in _push_plan(tmp_path, "target-boards.yml", "scoped")
+    assert "plan: files src/x.cpp" in _push_plan(tmp_path, "sim-tests.yml", "scoped")
+    assert "mode=files\nfiles=src/x.cpp\n" in (tmp_path / "out").read_text()
+
+
+def test_a_push_that_is_not_scoped_plans_everything(tmp_path):
+    assert "SAW true []" in _push_plan(tmp_path, "target-boards.yml", "full")
+    assert "plan: full" in _push_plan(tmp_path, "sim-tests.yml", "full")
+
+
+def _nightly_plan(tmp_path, tested):
+    """Runs the boards plan step for a scheduled run, with stand-ins for curl and the ci/ scripts."""
+    step = next(s for s in _wf("target-boards.yml")["jobs"]["plan"]["steps"] if s.get("id") == "plan")
+    (tmp_path / "ci").mkdir(exist_ok=True)
+    (tmp_path / "ci" / "called_plan.py").write_text("print('EVENT=schedule')\n")
+    (tmp_path / "ci" / "board_plan.py").write_text(
+        "import os, sys\nif sys.argv[1:2] == ['tested']:\n    print('%s')\nelse:\n"
+        "    print('SAW', os.environ['FULL'], os.environ['NIGHTLY'])\n" % tested)
+    (tmp_path / "curl").write_text("#!/bin/sh\necho '{}'\n")
+    (tmp_path / "curl").chmod(0o755)
+    (tmp_path / "out").write_text("")
+    done = subprocess.run(["bash", "-e", "-c", re.sub(r"\$\{\{.*?\}\}", "x", step["run"])], check=True, cwd=tmp_path,
+                          capture_output=True, text=True,
+                          env=dict(os.environ, PATH="%s:%s" % (tmp_path, os.environ["PATH"]), SKIP="false",
+                                   GITHUB_OUTPUT=str(tmp_path / "out"), GITHUB_SERVER_URL="https://forge"))
+    return done.stdout, (tmp_path / "out").read_text()
+
+
+def test_the_nightly_builds_every_env_on_the_nightly_lane(tmp_path):
+    out, outputs = _nightly_plan(tmp_path, "false")
+    assert "SAW true true" in out and "nightly=true" in outputs
+
+
+def test_the_nightly_skips_a_commit_already_tested(tmp_path):
+    out, outputs = _nightly_plan(tmp_path, "true")
+    assert "SAW" not in out and "envs=[]" in outputs and "nightly=false" in outputs
 
 
 def test_every_checkout_of_a_run_that_a_review_started_takes_the_pull_requests_head():
