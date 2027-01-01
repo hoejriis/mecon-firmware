@@ -48,7 +48,7 @@ SHARED = (
     "src/helpers/StatsFormatHelper.h", "src/helpers/TransportKeyStore.cpp", "src/helpers/TransportKeyStore.h",
     "src/helpers/TxtDataHelpers.cpp", "src/helpers/TxtDataHelpers.h", "src/helpers/UTF8Helpers.h",
     "src/helpers/esp32/NativeUsbTx.h", "src/helpers/esp32/SpiffsBoot.h", "src/helpers/iface/DeviceMeta.h",
-    "src/helpers/iface/FmcPing.h", "src/helpers/iface/IfaceCache.h", "src/helpers/iface/IfaceConfig.cpp",
+    "src/helpers/iface/FmcPing.h", "src/helpers/iface/HelloBuild.h", "src/helpers/iface/IfaceCache.h", "src/helpers/iface/IfaceConfig.cpp",
     "src/helpers/iface/IfaceConfig.h", "src/helpers/iface/IfaceDispatch.cpp", "src/helpers/iface/IfaceDispatch.h",
     "src/helpers/iface/IfaceEnvelope.cpp", "src/helpers/iface/IfaceEnvelope.h",
     "src/helpers/iface/IfaceFrames.cpp", "src/helpers/iface/IfaceFrames.h", "src/helpers/iface/IfaceJson.cpp",
