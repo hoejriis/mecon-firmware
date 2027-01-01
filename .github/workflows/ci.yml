@@ -63,6 +63,7 @@ jobs:
       inherited: ${{ steps.paths.outputs.inherited }}
       heavy: ${{ steps.paths.outputs.heavy }}
       idle: ${{ steps.paths.outputs.idle }}
+      reuse: ${{ steps.reuse.outputs.reuse }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -116,6 +117,20 @@ jobs:
           if grep -qx idle=true heavy.txt; then sed -i '/^\(code\|floor\|mutation\)=/d' plan.txt; printf 'code=false\nfloor=false\nmutation=false\n' >> plan.txt; fi
           cat plan.txt >> "$GITHUB_OUTPUT"
           cat "$GITHUB_OUTPUT"
+      - id: reuse
+        name: Which earlier head's results count
+        # A head that only merged main reuses its earlier head's simulator tests and mutants where main's commits cannot
+        # have changed them (ci/reuse_head.py, Issue #221). The board builds always run. Any doubt or error reuses nothing.
+        env:
+          EVENT: ${{ github.event.review && 'pull_request_review' || github.event_name }}
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          FORGE_TOKEN: ${{ github.token }}
+          HEAVY: ${{ steps.paths.outputs.heavy }}
+          LABELLED: ${{ github.event.pull_request && github.event.pull_request.draft != true && contains(github.event.pull_request.labels.*.name, 'full-ci') }}
+        run: SERVER_URL="$GITHUB_SERVER_URL" python3 ci/reuse_head.py decide "$BASE_SHA" | tee -a "$GITHUB_OUTPUT"
 
   unit:
     needs: changes
@@ -185,8 +200,10 @@ jobs:
           HEAVY: ${{ needs.changes.outputs.heavy }}
           IDLE: ${{ needs.changes.outputs.idle }}
           CODE: ${{ needs.changes.outputs.code }}
+          REUSE: ${{ needs.changes.outputs.reuse }}
         run: |
           echo "full set inherited from the pull request: ${{ needs.changes.outputs.inherited == 'true' && 'yes' || 'no' }}"
+          echo "simulator and mutant results reused from the earlier head: ${REUSE:-none}"
           # A simulator shard that failed and was rerun alone counts by its newest attempt (ci/shard_rerun.py, Issue #177).
           echo "$RESULTS" | python3 ci/shard_rerun.py > results.json
           SERVER_URL="$GITHUB_SERVER_URL" python3 ci/heavy_gate.py verdict < results.json
