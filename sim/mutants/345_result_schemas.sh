@@ -12,4 +12,9 @@ mutate status_deployment_renamed src/helpers/deployment/DepState.cpp '    w.key(
 mutate deployment_reset_names_wrong src/helpers/iface/DeployAuth.cpp '  if (had_marks) w.str("marks");' '  if (had_marks) w.str("mark");' "$RS::test_the_deployment_operations_answer_in_their_schemas"
 mutate update_offer_next_wrong src/helpers/updates/UpdService.cpp '  w.key("next"); w.unum(0);' '  w.key("next"); w.unum(1);' "$RS::test_the_update_operations_answer_in_their_schemas"
 mutate unbind_removed_missing src/helpers/iface/MgmtChannel.cpp '    w.key("removed"); w.boolean(remove);' '' "$RS::test_the_management_channel_changes_answer_in_their_schemas"
-mutate rotate_kept_missing examples/companion_radio/MeconDeploy.cpp '  w.key("kept"); w.beginArray();' '  w.key("left"); w.beginArray();' "$RS::test_identity_rotate_and_rotation_answer_in_their_schemas"
+mutate rotate_kept_missing src/helpers/iface/SharedOps.h '    w.key("kept"); w.beginArray();' '    w.key("left"); w.beginArray();' "$RS::test_identity_rotate_and_rotation_answer_in_their_schemas"
+# The table the Companion and the servers share (src/helpers/iface/SharedOps.h, Issue #173)
+SO=sim/tests/test_shared_ops.py
+mutate transport_table_not_searched src/helpers/iface/IfaceDispatch.cpp '    if (strcmp(_more[i].name, name) == 0) return &_more[i];' '' "$SO"
+mutate shared_op_answers_another src/helpers/iface/SharedOps.h '{"job.list", opJobList,' '{"job.list", opJobGet,' "$SO"
+mutate offer_never_is_listed src/helpers/iface/SharedOps.h '(op.offer != OFFER_NEVER && m->offers(op.offer))' 'm->offers(op.offer) || op.offer == OFFER_NEVER' "$SO"

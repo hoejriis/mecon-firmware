@@ -2,6 +2,7 @@
 import base64
 import json
 import os
+import subprocess
 import sys
 
 import pytest
@@ -91,35 +92,91 @@ def pull(ref, number=3):
     return {"number": number, "head": {"ref": ref}}
 
 
+class Push:
+    def __init__(self, skipped=None):
+        self.pushed, self.skipped = [], skipped
+
+    def __call__(self, old, text, title):
+        self.pushed.append((text, title))
+        return self.skipped
+
+
 def test_it_opens_one_pull_request_with_one_commit():
-    f = Forge([pull("feat/x")])
-    assert "opened pull request 7" in sb.publish(f, TEXT, "new\n", CHANGES, "https://forge.test/run/1")
-    (put, ppath, commit), (post, opath, pr) = f.writes
-    assert (put, ppath) == ("PUT", "/contents/ci/size-budget.txt") and (post, opath) == ("POST", "/pulls")
-    assert (commit["branch"], commit["new_branch"], commit["sha"]) == ("main", sb.BRANCH, "s1")
-    assert base64.b64decode(commit["content"]) == b"new\n"
+    f, push = Forge([pull("feat/x")]), Push()
+    assert "opened pull request 7" in sb.publish(f, TEXT, "new\n", CHANGES, "https://forge.test/run/1", push=push)
+    # the commit goes by git push, not the contents API, which answers HTTP 500 to the workflow's token (Issue #261)
+    assert push.pushed == [("new\n", "CI: size budget rows set to the nightly's measured sizes")]
+    ((post, opath, pr),) = f.writes
+    assert (post, opath) == ("POST", "/pulls")
     assert (pr["head"], pr["base"]) == (sb.BRANCH, "main")
     assert "| `esp` | flash | 1,024,000 B | 1,029,117 B | +5,117 B | 1,018,883 B |" in pr["body"]
     assert "https://forge.test/run/1" in pr["body"]
 
 
 def test_an_open_re_baseline_is_left_alone_even_behind_a_page_of_others():
-    f = Forge([pull("feat/%d" % i) for i in range(60)] + [pull(sb.BRANCH, 61)])
-    assert "61" in sb.publish(f, TEXT, "new\n", CHANGES, "r") and f.writes == []
+    f, push = Forge([pull("feat/%d" % i) for i in range(60)] + [pull(sb.BRANCH, 61)]), Push()
+    assert "61" in sb.publish(f, TEXT, "new\n", CHANGES, "r", push=push) and f.writes == [] and push.pushed == []
 
 
 def test_a_row_changed_on_main_since_the_builds_is_not_overwritten():
-    f = Forge(current=TEXT + "added 1 1\n")
-    assert "nothing opened" in sb.publish(f, TEXT, "new\n", CHANGES, "r") and f.writes == []
+    f, push = Forge(current=TEXT + "added 1 1\n"), Push()
+    assert "nothing opened" in sb.publish(f, TEXT, "new\n", CHANGES, "r", push=push) and f.writes == [] and push.pushed == []
 
 
 def test_only_its_own_left_over_branch_is_deleted():
     f = Forge(refs=["refs/heads/main", "refs/heads/%s-2" % sb.BRANCH])
-    sb.publish(f, TEXT, "new\n", CHANGES, "r")
-    assert [w[0] for w in f.writes] == ["PUT", "POST"]
+    sb.publish(f, TEXT, "new\n", CHANGES, "r", push=Push())
+    assert [w[0] for w in f.writes] == ["POST"]
     f = Forge(refs=["refs/heads/" + sb.BRANCH])
-    sb.publish(f, TEXT, "new\n", CHANGES, "r")
-    assert [w[:2] for w in f.writes][0] == ("DELETE", "/branches/" + sb.BRANCH) and len(f.writes) == 3
+    sb.publish(f, TEXT, "new\n", CHANGES, "r", push=Push())
+    assert [w[:2] for w in f.writes][0] == ("DELETE", "/branches/" + sb.BRANCH) and len(f.writes) == 2
+
+
+def _origin(tmp_path, text):
+    """A bare origin whose main holds `text` as the budget, and a clone of it."""
+    def git(cwd, *a):
+        return subprocess.run(["git", "-C", str(cwd), *a], check=True, capture_output=True, text=True).stdout.strip()
+    origin, work = tmp_path / "origin.git", tmp_path / "work"
+    subprocess.run(["git", "init", "-q", "--bare", "-b", "main", str(origin)], check=True)
+    subprocess.run(["git", "clone", "-q", str(origin), str(work)], check=True, capture_output=True)
+    (work / "ci").mkdir()
+    (work / sb.PATH).write_text(text)
+    git(work, "add", "-A")
+    git(work, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "one")
+    git(work, "push", "-q", "origin", "HEAD:main")
+    return origin, work, git
+
+
+def test_the_push_rereads_mains_file_and_pushes_nothing_when_it_moved_or_already_holds_the_rows(tmp_path, monkeypatch):
+    origin, work, git = _origin(tmp_path, "changed on main\n")
+    monkeypatch.chdir(work)
+    assert "changed after these builds started" in sb.push_branch("old\n", "new\n", "t")
+    assert "already holds" in sb.push_branch("old\n", "changed on main\n", "t")
+    assert sb.BRANCH not in git(origin, "branch", "--list")
+
+
+def test_a_skipped_push_opens_no_pull_request():
+    f, push = Forge(), Push(skipped="main already holds these rows: nothing opened")
+    assert "already holds" in sb.publish(f, TEXT, "new\n", CHANGES, "r", push=push) and f.writes == []
+
+
+def test_the_push_commits_the_budget_on_mains_tip_as_its_own_branch(tmp_path, monkeypatch):
+    origin, work, git = _origin(tmp_path, "old\n")
+    first = git(work, "rev-parse", "HEAD")
+    # main moves on after the nightly's checkout: the branch is cut from the new tip
+    other = tmp_path / "other"
+    subprocess.run(["git", "clone", "-q", str(origin), str(other)], check=True, capture_output=True)
+    (other / "README").write_text("x\n")
+    git(other, "add", "-A")
+    git(other, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "two")
+    git(other, "push", "-q", "origin", "HEAD:main")
+    tip = git(origin, "rev-parse", "main")
+    monkeypatch.chdir(work)
+    assert sb.push_branch("old\n", "new\n", "the title") is None
+    assert git(origin, "rev-parse", sb.BRANCH + "^") == tip != first
+    assert git(origin, "show", sb.BRANCH + ":" + sb.PATH) == "new"
+    assert git(origin, "log", "-1", "--format=%s %an", sb.BRANCH) == "the title size baseline"
+    assert git(origin, "diff", "--name-only", "main", sb.BRANCH) == sb.PATH
 
 
 def test_a_night_without_any_size_fails(tmp_path):

@@ -160,11 +160,12 @@ def test_every_capability_has_a_result_schema():
     import re
     root = os.path.join(os.path.dirname(__file__), "..", "..")
     caps = set()
-    for f in ("src/helpers/iface/ConsoleIface.cpp", "examples/companion_radio/MeconIface.cpp"):
-        src = open(os.path.join(root, f)).read()
-        for m in re.finditer(r"const char\* const (\w*CAPABILITIES)\[\] = \{(.*?)\};", src, re.S):
-            caps |= set(re.findall(r'"([a-z][a-z0-9_.]*)"', m.group(2)))
-    assert len(caps) > 40, caps   # the lists were found
+    for f in ("src/helpers/iface/SharedOps.h", "src/helpers/iface/ConsoleIface.cpp", "examples/companion_radio/MeconIface.cpp"):
+        src = open(os.path.join(root, f)).read()   # one row per operation; OFFER_NEVER: hello never lists it
+        found = [op for op, rest in re.findall(r'^ +\{"([a-z][a-z0-9_.]*)", \w+, PRIV_([^}]*)\}', src, re.M) if "OFFER_NEVER" not in rest]
+        assert len(found) > 20, (f, found)
+        caps |= set(found)
+    assert len(caps) > 100, caps   # the tables were found
     have = {f[:-len(".result.json")] for f in os.listdir(os.path.join(root, "docs", "contract", "schema"))
             if f.endswith(".result.json")}
     assert not sorted(caps - have), "no result schema for: %s" % sorted(caps - have)
