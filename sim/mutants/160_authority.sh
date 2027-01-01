@@ -247,6 +247,8 @@ mutate standing_remove_keeps src/helpers/iface/StandingOps.cpp '      s = Standi
       if (!persist()) { s = old; c.error = "storage"; return ST_BUSY; }' '      if (!persist()) { s = old; c.error = "storage"; return ST_BUSY; }' $LM::test_a_standing_instruction_runs_keeps_across_a_reboot_and_can_be_removed
 mutate lora_retry_new_number examples/companion_radio/MeconIface.cpp 'if (xt >= 0 && jsonGetInt(d, xt, 0, 255, &xv)) _rf_xid = (uint8_t)xv;
   else _rf_xid++;' '_rf_xid++;' $LM::test_a_retry_under_the_same_number_fills_a_gap_on_the_channel
+mutate lora_retry_starts_over src/helpers/iface/LoraLink.h '    if (p->have & bit) return F_PARTIAL;' '    if (p->have & bit) { p->have = bit; return F_PARTIAL; }' $LM::test_a_retry_under_the_same_number_fills_a_gap_on_the_channel
+mutate lora_channel_reply_not_reassembled examples/companion_radio/MeconIface.cpp 'f, n - 3, _rf_slot >= 0 ? LORA_CH_REPLY_PAYLOAD : LORA_REPLY_PAYLOAD, millis());' 'f, _rf_slot >= 0 && f[2] ? 0 : n - 3, _rf_slot >= 0 ? LORA_CH_REPLY_PAYLOAD : LORA_REPLY_PAYLOAD, millis());' $LM::test_a_retry_under_the_same_number_fills_a_gap_on_the_channel
 mutate lora_binding_not_reread src/helpers/iface/ConsoleIface.cpp '  if (mgmtMayChangeBinding(msg, len)) _lora_key_dirty = true;' '' $LM::test_an_unbind_takes_effect_at_once
 mutate unlock_window_stays_ten_minutes src/helpers/iface/DeployAuth.h 'UNLOCK_MS = 5 * 60 * 1000;' 'UNLOCK_MS = 10 * 60 * 1000;' $DA::test_an_unlock_lapses_after_five_minutes
 mutate unlock_outlives_the_host_companion examples/companion_radio/MeconIface.cpp '    if (!cable_up) l.unlock.clear();' '' $DA::test_the_unlock_ends_when_the_usb_host_goes

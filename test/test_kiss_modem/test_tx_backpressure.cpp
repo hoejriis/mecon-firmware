@@ -372,6 +372,22 @@ TEST_F(KissModemFixture, SetRadioMovesTheFloorAtOnce) {
   EXPECT_LE(worst, 36000U);
 }
 
+TEST_F(KissModemFixture, AChangeOfBandDoesNotCarryTheOldBandsHour) {
+  radio.setEstAirtime(5000);
+  modem.setChannel(869.525f, 250.0f);   // 10 %
+  runSustainedLoad(1, dataFrame({0x42}));
+  const int before = radio.startSendCount();
+  modem.setChannel(868.1f, 125.0f);     // 1 %: 360 s of the old band against 36 s would hold the modem for 54 minutes
+  // The first half hour only: the old band's hour also lets frames out, but not before its last minutes.
+  for (int i = 0; i < 1800; i++) {
+    if (!modem.isTxBusy()) serial.pushRx(dataFrame({0x42}));
+    delay(1000);
+    for (int j = 0; j < 4; j++) modem.loop();
+  }
+  EXPECT_GE(radio.startSendCount() - before, 2);
+  EXPECT_LE(radio.startSendCount() - before, 4);   // half of the new hour's 36 s, in frames of 5 s
+}
+
 TEST_F(KissModemFixture, AFrameLongerThanTheWholeLimitIsFailedNotHeldForever) {
   radio.setEstAirtime(40000);          // more than 1 % of an hour
   modem.setChannel(868.1f, 125.0f);

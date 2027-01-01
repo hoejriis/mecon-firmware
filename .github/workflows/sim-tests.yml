@@ -8,8 +8,18 @@ on:
   # Called by the CI workflow (ci.yml). The plan job decides itself whether this run has work (ci/called_plan.py): the
   # caller's needs outputs never reach a called workflow on the forge (Issue #86).
   workflow_call:
+  schedule:
+    # Nightly, the whole suite on main (Issue #183): pull requests and pushes to main run a part of it or none, so this
+    # run is the backstop. Inside the nightly window (22:30-02:00 UTC), in a slot no other nightly of the forge starts in,
+    # after All boards (23:30). Its shards run on the nightly runners, two at a time: that lane has two. Advisory: the
+    # report job posts a commit status and one tracking Issue (ci/night_sim.py); nothing waits for it.
+    - cron: '10 0 * * *'
   workflow_dispatch:
     inputs:
+      report:
+        description: 'Report as the nightly does: a commit status named "by hand", and the Issue text in the job log'
+        type: boolean
+        default: false
       pytest_args:
         description: 'Extra pytest arguments, e.g. a file or -k expression'
         required: false
@@ -24,8 +34,9 @@ env:
 
 jobs:
   plan:
-    # What this run tests (#30: the runners are shared and limited). main, a dispatch and a ready pull request labelled
-    # full-ci run every test. Any other pull request asks ci/sim_plan.py: a firmware source runs the tests of its area
+    # What this run tests (#30: the runners are shared and limited). A dispatch, a ready pull request labelled full-ci and
+    # a push to main that needs the full set (ci/main_inherit.py) run every test. Any other pull request, and a push to
+    # main where only main moved under its pull request, asks ci/sim_plan.py: a firmware source runs the tests of its area
     # (ci/sim_areas.py); a shared or unplaced source, or a change to what the simulated boards are built from or run on, runs
     # every test; anything else runs the test files that name a changed file, or none.
     # a short job: the short lane (one slot, 15 min at most) keeps it from queueing behind multi-hour builds (Issue #48)
@@ -35,6 +46,7 @@ jobs:
       mode: ${{ steps.plan.outputs.mode }}
       files: ${{ steps.plan.outputs.files }}
       shards: ${{ steps.plan.outputs.shards }}
+      report: ${{ steps.plan.outputs.report }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -44,6 +56,7 @@ jobs:
         env:
           SKIP: 'false'
           FORGE_TOKEN: ${{ github.token }}
+          REPORT: ${{ inputs.report }}
         run: |
           # The event as this called workflow can know it (ci/called_plan.py context; Issue #86): here github.event_name is not the caller's.
           ctx=$(python3 ci/called_plan.py context)   # a failure stops the step (bash -e), not a silent empty eval
@@ -58,20 +71,46 @@ jobs:
               "${HEAD_SHA:-${{ github.sha }}}" "$BASE_SHA" > called.txt
             if grep -qx skip=true called.txt; then SKIP=true; fi ;;
           esac
+          # The nightly: every shard on the nightly runners, unless a finished scheduled run already tested this commit. An
+          # unreadable run list runs the suite.
+          NIGHTLY=false
+          if [ "$EVENT" = schedule ]; then
+            if [ "$(curl -fsS --max-time 30 -H "Authorization: token $FORGE_TOKEN" "$GITHUB_SERVER_URL/api/v1/repos/${{ github.repository }}/actions/runs?workflow_id=sim-tests.yml&limit=50" | python3 ci/night_sim.py tested "${{ github.sha }}")" = true ]; then
+              SKIP=true; echo "main has not moved: a finished scheduled run already tested ${{ github.sha }}"
+            else
+              NIGHTLY=true
+            fi
+          fi
+          if [ "$NIGHTLY" = true ] || { [ "$EVENT" = workflow_dispatch ] && [ "$REPORT" = true ]; }; then
+            echo "report=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "report=false" >> "$GITHUB_OUTPUT"
+          fi
           if [ "$SKIP" = true ]; then p=none; fi
           if [ "$PR" = true ] && [ "$SKIP" != true ]; then
             # --no-renames: a file moved out of a FULL path lists its old path too
             # from where the PR left its base
             if BASE=$(git merge-base "$BASE_SHA" HEAD); then git diff --name-only --no-renames "$BASE" HEAD > changed.txt; p=$(python3 ci/sim_plan.py changed.txt); fi
           fi
+          # A push to main where only main moved under its pull request is planned like a pull request, from the files
+          # ci/main_inherit.py lists (it writes changed.txt)
+          if [ "$EVENT" = push ] && [ "$SKIP" != true ]; then
+            python3 ci/main_inherit.py scope push "$GITHUB_SERVER_URL" "${{ github.repository }}" "${{ github.sha }}" > scope.txt
+            if grep -qx scope=scoped scope.txt; then p=$(python3 ci/sim_plan.py changed.txt); fi
+          fi
           echo "plan: $p"
           case "$p" in
-            full)  echo "mode=full" >> "$GITHUB_OUTPUT"; echo 'shards=[0, 1, 2, 3, 4, 5]' >> "$GITHUB_OUTPUT" ;;
+            full)  echo "mode=full" >> "$GITHUB_OUTPUT"; ids='0 1 2 3 4 5' ;;
             # never an empty matrix: the sim job's `if` skips it, and an empty vector can fail instead of skipping
-            none)  echo "mode=none" >> "$GITHUB_OUTPUT"; echo 'shards=[0]' >> "$GITHUB_OUTPUT" ;;
-            files\ *) echo "mode=files" >> "$GITHUB_OUTPUT"; echo "files=${p#files }" >> "$GITHUB_OUTPUT"; echo 'shards=[0]' >> "$GITHUB_OUTPUT" ;;
+            none)  echo "mode=none" >> "$GITHUB_OUTPUT"; ids=0 ;;
+            files\ *) echo "mode=files" >> "$GITHUB_OUTPUT"; echo "files=${p#files }" >> "$GITHUB_OUTPUT"; ids=0 ;;
             *) echo "unexpected plan: $p"; exit 1 ;;
           esac
+          # Each shard carries the number of shards into its job's name: the gate reads it there (ci/shard_rerun.py, Issue #177).
+          # And its lane: the forge evaluates runs-on itself, where a scheduled run's event reads as push (Issue #102).
+          n=$(echo $ids | wc -w)
+          shards=""; for i in $ids; do shards="$shards${shards:+, }{\"id\": $i, \"of\": $n, \"nightly\": $NIGHTLY}"; done
+          echo "shards=[$shards]" >> "$GITHUB_OUTPUT"
 
   build:
     # The sim_* environments, built once for every shard: the shards take the programs from here.
@@ -100,9 +139,12 @@ jobs:
           retention-days: 3
 
   sim:
+    # A failed shard is rerun alone (docs/CI_AND_RELEASE.md, "A failed simulator shard"); the gate finds the shards by this name.
+    name: sim (${{ matrix.shard.id }} of ${{ matrix.shard.of }})
     needs: [plan, build]
     if: needs.plan.outputs.mode != 'none'
-    runs-on: ${{ needs.plan.outputs.mode == 'none' && 'short' || 'mecon-fw-ci' }}   # no work: skipped on the short lane, not queued behind builds
+    # No work: skipped on the short lane, not queued behind builds. The nightly's shards go to the nightly runners.
+    runs-on: ${{ needs.plan.outputs.mode == 'none' && 'short' || (matrix.shard.nightly && fromJSON('["mecon-fw-ci", "nightly"]') || 'mecon-fw-ci') }}
     # The suite takes about 2.5 hours of tests in one job, so it runs in six shards split by test on measured times
     # (sim/shard.py, sim/shard_times.json): about 25 minutes of tests each. sim/tests/test_shard.py fails if a test could
     # be dropped. Lock-step nodes wait on a broker barrier, so a deadlock would otherwise hold the runner for hours
@@ -131,13 +173,81 @@ jobs:
           PYTEST_ARGS: ${{ github.event.inputs.pytest_args }}
           MODE: ${{ needs.plan.outputs.mode }}
           FILES: ${{ needs.plan.outputs.files }}
+          # Only a run that reports needs the results as a file (ci/night_sim.py reads them)
+          JUNIT: ${{ needs.plan.outputs.report == 'true' && format('--junitxml=night-{0}.xml', matrix.shard.id) || '' }}
         run: |
           echo "host at start: $(nproc) CPUs, load $(cut -d' ' -f1-3 /proc/loadavg 2>/dev/null || echo unknown)"
           trap 'echo "host at end: $(nproc) CPUs, load $(cut -d" " -f1-3 /proc/loadavg 2>/dev/null || echo unknown)"' EXIT
           if [ -n "$PYTEST_ARGS" ]; then
-            if [ "${{ matrix.shard }}" = 0 ]; then python3 -m pytest $PYTEST_ARGS -v; fi
+            if [ "${{ matrix.shard.id }}" = 0 ]; then python3 -m pytest $PYTEST_ARGS -v $JUNIT; fi
           elif [ "$MODE" = files ]; then
-            python3 -m pytest $FILES -v
+            python3 -m pytest $FILES -v $JUNIT
           else
-            python3 -m pytest sim/tests --shard ${{ matrix.shard }}/6 -v
+            python3 -m pytest sim/tests --shard ${{ matrix.shard.id }}/6 -v --record record-${{ matrix.shard.id }}.json $JUNIT
           fi
+      - name: What this shard's tests did, for the matrix job
+        if: needs.plan.outputs.mode == 'full' && github.event.inputs.pytest_args == ''
+        uses: forgejo/upload-artifact@v4
+        with:
+          name: sim-record-${{ matrix.shard.id }}
+          path: record-${{ matrix.shard.id }}.json
+          retention-days: 7
+      - if: always() && needs.plan.outputs.report == 'true'
+        uses: forgejo/upload-artifact@v4
+        with:
+          name: night-${{ matrix.shard.id }}
+          path: night-${{ matrix.shard.id }}.xml
+          if-no-files-found: ignore   # a dispatch with arguments runs them on shard 0 only
+          retention-days: 3
+
+  matrix:
+    # The conformance matrix against this run: each row's tests passed on a node of the row's role, and every operation a
+    # device offers was answered ok (ci/matrix_check.py, Issue #201). Only a full run can say so.
+    # It also runs after a failed shard, and fails there for want of that shard's record: a failed job can be rerun once the
+    # shard has passed, a skipped one cannot, and the gate asks for it (ci/shard_rerun.py).
+    needs: [plan, sim]
+    if: ${{ !cancelled() && needs.plan.outputs.mode == 'full' && github.event.inputs.pytest_args == '' }}
+    runs-on: short
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.review && github.event.pull_request.head.sha || '' }}
+      - uses: forgejo/download-artifact@v4
+        with:
+          pattern: sim-record-*
+          path: records
+      - run: |
+          n=$(ls records/*/*.json 2>/dev/null | wc -l)
+          if [ "$n" -ne 6 ]; then echo "::error::$n of 6 shards left a record; rerun this job when the failed shard has passed"; exit 1; fi
+          python3 ci/matrix_check.py --results records/*/*.json
+
+  report:
+    # The nightly's verdict, and a run by hand that asks for it. An ordinary job, skipped in a run called by CI. A failed plan
+    # sets no output, so it is let in by its result, and ci/night_sim.py leaves a called run alone.
+    needs: [plan, build, sim, matrix]
+    if: always() && (needs.plan.outputs.report == 'true' || needs.plan.result == 'failure')
+    runs-on: short
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      issues: write
+      statuses: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.review && github.event.pull_request.head.sha || '' }}
+      - uses: forgejo/download-artifact@v4
+        continue-on-error: true   # no shard got as far as a result: the report says so
+        with:
+          pattern: night-*
+          path: night
+      - name: Post the commit status, and the tracking Issue when the run did not pass
+        env:
+          FORGE_TOKEN: ${{ github.token }}
+          PYTEST_ARGS: ${{ github.event.inputs.pytest_args }}
+        run: |
+          shards=6; if [ -n "$PYTEST_ARGS" ]; then shards=1; fi   # arguments run on the first shard only
+          matrix="--matrix ${{ needs.matrix.result }}"; if [ -n "$PYTEST_ARGS" ]; then matrix=""; fi   # and make no matrix
+          python3 ci/night_sim.py report --results night --shards "$shards" --plan "${{ needs.plan.result }}" \
+            --build "${{ needs.build.result }}" --sim "${{ needs.sim.result }}" $matrix

@@ -48,6 +48,9 @@ def test_who_starts_the_heavy_jobs():
     assert d("pull_request_review", True, True, "failure") == d("pull_request_review", True, True, None) == run
     assert d("pull_request_review", True, True, "success") == idle   # this head passed in full already
     assert d("pull_request_review", True, False, "failure") == idle   # a comment, a change request, an older head
+    for event in ("pull_request", "pull_request_review"):   # another run has the heavy jobs (Issue #227)
+        assert d(event, True, True, "failure", True) == idle and d(event, True, None, None, True) == idle
+    assert d("pull_request", True, False, None, True) == wait
     for event, on_forge in (("push", True), ("workflow_dispatch", True), ("pull_request", False)):
         assert d(event, on_forge, False, None) == run
 
@@ -69,10 +72,11 @@ def test_the_verdict():
 
 
 class FakeForge:
-    """The four calls heavy_gate.py makes, on a real socket."""
+    """The calls heavy_gate.py makes, on a real socket."""
 
     def __init__(self):
         self.reviews, self.pull, self.rows, self.broken = [], {"draft": False, "labels": []}, [], ()
+        self.runs = {}   # state of each run by its id; its number on the forge is another one
         me = self
 
         class H(http.server.BaseHTTPRequestHandler):
@@ -84,6 +88,10 @@ class FakeForge:
             def do_GET(self):
                 assert self.headers["Authorization"] == "token t"
                 page1 = "page=" not in self.path or self.path.endswith("page=1")
+                one = re.fullmatch(r"/api/v1/repos/o/r/actions/runs/(\d+)", self.path)
+                if one:
+                    known = "runs" not in me.broken and int(one.group(1)) in me.runs
+                    return self.answer(200 if known else 500, {"index_in_repo": int(one.group(1)) + 100, "status": me.runs.get(int(one.group(1)))})
                 what = "reviews" if "/pulls/7/reviews" in self.path else "pull" if self.path.endswith("/pulls/7") else "rows"
                 if what == "rows":
                     assert "/commits/%s/statuses" % HEAD in self.path
@@ -137,6 +145,7 @@ def run(forge, monkeypatch, capsys):
         monkeypatch.setenv("CODE", "false" if d["idle"] == "true" else "true")
         monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps(results or needs())))
         code = heavy_gate.main(["x", "verdict"])
+        forge.runs[run_id] = "failure" if code else "success"
         if event == "pull_request":
             forge.rows.append({"id": len(forge.rows) + 1, "context": GATE, "status": "failure" if code else "success"})
         return ran, code == 0
@@ -157,7 +166,55 @@ def test_the_heavy_jobs_run_once_on_the_approved_head(forge, run):
 def test_a_failed_heavy_job_reds_the_gate_after_an_approval(forge, run):
     forge.reviews = [review(1)]
     assert run("pull_request_review", 1, needs(sim="failure")) == (True, False) and forge.gate() == "failure"
+    assert run("pull_request_review", 2) == (False, False) and forge.gate() == "failure"   # the set is not repeated (Issue #227)
+    assert run("pull_request_review", 2) == (True, True) and forge.gate() == "success"   # started again by hand
+
+
+@pytest.mark.parametrize("state", ["waiting", "blocked", "running", "failure", "success"])
+@pytest.mark.parametrize("first,second", [("pull_request", "pull_request_review"), ("pull_request_review", "pull_request")])
+def test_a_second_run_of_a_head_starts_no_heavy_job(forge, run, first, second, state):
+    forge.reviews = [review(1)]
+    assert run(first, 1, needs(sim="failure")) == (True, False)
+    forge.runs[1] = state
+    before = [r for r in forge.rows if r["context"] == GATE]
+    assert run(second, 2) == (False, state == "success" and second == "pull_request")
+    if second == "pull_request_review":   # it posts nothing over the verdict of the run that has the jobs
+        assert [r for r in forge.rows if r["context"] == GATE] == before
+    assert run(first, 3)[0] is False   # nor does a third
+
+
+@pytest.mark.parametrize("state", ["cancelled", "skipped", None])
+def test_an_earlier_run_that_left_them_undone_does_not_count(forge, run, state):
+    forge.reviews = [review(1)]
+    run("pull_request", 1, needs(sim="cancelled"))
+    forge.runs[1] = state
     assert run("pull_request_review", 2) == (True, True) and forge.gate() == "success"
+
+
+@pytest.mark.parametrize("context", heavy_gate.UNIT)
+def test_an_earlier_run_whose_unit_tests_failed_does_not_count(forge, run, context):
+    forge.reviews = [review(1)]
+    run("pull_request", 1, needs(unit="failure"))
+    unit = {"id": 90, "context": context, "status": "failure", "target_url": "/o/r/actions/runs/101/jobs/1"}
+    other = {**unit, "target_url": "/o/r/actions/runs/1012/jobs/1"}
+    forge.rows.append(other)   # another run's
+    assert run("pull_request_review", 2)[0] is False
+    forge.rows[forge.rows.index(other)] = unit
+    assert run("pull_request_review", 3)[0] is True
+
+
+def test_an_earlier_run_that_cannot_be_read_does_not_count(forge, run):
+    forge.reviews = [review(1)]
+    run("pull_request", 1, needs(sim="failure"))
+    forge.broken = ("runs",)
+    assert run("pull_request_review", 2)[0] is True
+
+
+def test_a_head_that_waited_gets_its_jobs_from_the_approval(forge, run):
+    assert run("pull_request", 1) == (False, False)
+    forge.runs[1] = "running"
+    forge.reviews = [review(1)]
+    assert run("pull_request_review", 2) == (True, True)
 
 
 def test_the_full_ci_label_runs_them_on_an_unapproved_head(forge, run, monkeypatch):
@@ -166,7 +223,8 @@ def test_the_full_ci_label_runs_them_on_an_unapproved_head(forge, run, monkeypat
     forge.pull["draft"] = True
     assert run("pull_request", 2) == (False, False)
     monkeypatch.setenv("LABELLED", "true")   # in the event
-    assert run("pull_request", 3) == (True, True)
+    assert run("pull_request", 3) == (True, True)   # asked for on purpose, although run 1 had them
+    assert run("pull_request_review", 4)[0] is False
 
 
 def test_reviews_that_cannot_be_read_run_the_jobs(forge, run):

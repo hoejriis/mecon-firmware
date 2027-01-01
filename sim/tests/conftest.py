@@ -39,6 +39,8 @@ def _lockstep(request):
 def pytest_addoption(parser):
     parser.addoption("--shard", default=None, metavar="INDEX/COUNT",
                      help="run one shard of the suite, split by test on measured times (sim/shard.py)")
+    parser.addoption("--record", default=None, metavar="FILE",
+                     help="write down what each test started and which operations answered ok (sim/record.py)")
 
 
 def pytest_collection_modifyitems(config, items):
@@ -73,14 +75,44 @@ def pytest_terminal_summary(terminalreporter):
 
 
 def pytest_configure(config):
+    config.sim_recorder = None
+    if config.getoption("--record"):
+        sys.path.insert(0, os.path.join(harness.REPO, "tools"))
+        import mecon_iface
+        from sim import record
+        config.sim_recorder = rec = record.Recorder(config.getoption("--record"))
+        rec.watch(mecon_iface)
+        start = harness.Node.start
+        harness.Node.start = lambda node, *a, **k: (rec.started(node.kind), start(node, *a, **k))[1]
     config.addinivalue_line("markers", "timescale(n): run the broker and nodes n times faster than real time")
     config.addinivalue_line("markers", "lockstep(quantum_us=1000, start_after=0): lock-step virtual time, broker-driven")
+
+
+def _record_id(item):
+    return os.path.basename(str(item.fspath)) + "::" + item.nodeid.split("::", 1)[1]
+
+
+@pytest.hookimpl(hookwrapper=True)
+def pytest_runtest_protocol(item):
+    rec = item.config.sim_recorder
+    if rec:
+        rec.begin(_record_id(item))
+    yield
+    if rec:
+        rec.end()
+
+
+def pytest_sessionfinish(session):
+    if session.config.sim_recorder:
+        session.config.sim_recorder.write()
 
 
 @pytest.hookimpl(hookwrapper=True)
 def pytest_runtest_makereport(item, call):
     outcome = yield
     rep = outcome.get_result()
+    if item.config.sim_recorder:
+        item.config.sim_recorder.report(_record_id(item), rep)
     loadinfo.annotate(rep)   # a failed test's report names the host's load (Issue #28)
     _LOAD.sample()           # and every report samples it, for the run's peak (Issue #153)
     if rep.when == "call":

@@ -307,6 +307,8 @@ private:
   Iface::LogFeed _logs;
   Iface::DebugFeed _debug;
   void drainDebug();   // beside drainLogs, for the same reason
+  static const uint32_t DEBUG_WAIT_MS = 5000;
+  uint32_t _debug_room_at = 0;   // when every link subscribed to the debug stream last had room for an event
   void sendEvent(int stream, const char* ev, size_t n);
   void drainLogs();
   // The inventory stream's snapshot (TELEMETRY.md): started when the stream is due (a new subscription, each period),
