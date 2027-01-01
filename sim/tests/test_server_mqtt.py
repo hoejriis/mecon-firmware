@@ -221,10 +221,11 @@ def test_a_setting_applied_over_the_broker_needs_a_confirmation_and_comes_back_w
 
 # ------------------------------------------------------------------ a Deployment, over the broker
 
-def test_signed_logs_over_a_verified_broker_on_a_repeater(nodes, tmp_path, brokers):
+@pytest.mark.parametrize("kind", KINDS)
+def test_signed_logs_over_a_verified_broker_on_a_server(nodes, tmp_path, brokers, kind):
     """Plain sub.start refused, signed with no nonce refused, signed with this session's nonce allowed, and an entry arrives."""
     b = tls_broker(brokers)
-    s = boot(nodes, tmp_path, "repeater_wifi", "log", verified(b))
+    s = boot(nodes, tmp_path, kind, "log", verified(b))
     up(s)
     dev = dev_of(s)
     assert s.provision()["status"] == "ok"
@@ -248,6 +249,33 @@ def test_signed_logs_over_a_verified_broker_on_a_repeater(nodes, tmp_path, broke
     s.cli.command("set posture hardened")
     t.join()
     assert got and got[0]["ev"] == "logs", got
+
+
+def test_the_radio_counters_move_over_the_broker_and_a_signed_clear_zeroes_them(nodes, tmp_path, brokers):
+    b = tls_broker(brokers)
+    s = boot(nodes, tmp_path, "repeater_wifi", "rad", verified(b))
+    up(s)
+    dev = dev_of(s)
+    assert s.cli.command("advert").startswith("OK")
+    assert s.provision()["status"] == "ok"
+
+    def sent(want):
+        end = time.time() + 30
+        while time.time() < end:
+            for e in b.next_message("mecon/%s/ev/radio" % dev, timeout=8, count=1):
+                assert not mecon_schema.check(e["data"], mecon_schema.load("event.radio.json")), e
+                tx = e["data"]["tx"]
+                if want(tx["flood"] + tx["direct"]):
+                    return tx["flood"] + tx["direct"]
+        raise AssertionError("no radio event with the count asked for")
+    r = b.iface_request(dev, {"v": 1, "id": "r1", "op": "sub.start", "args": {"stream": "radio", "period_s": 5, "lifetime_s": 120}})
+    assert r["status"] == "ok", r
+    assert sent(lambda n: n > 0) > 0
+    r = b.iface_request(dev, {"v": 1, "id": "r2", "op": "stats.clear"})
+    assert (r["status"], r.get("error")) == ("refused", "unauthenticated"), r
+    r = b.iface_request(dev, wrap(s.node_key, "stats.clear", job=1))
+    assert r["status"] == "ok", r
+    assert sent(lambda n: n == 0) == 0
 
 
 def test_an_enrolled_server_takes_a_signed_change_over_the_broker_and_refuses_an_unsigned_one(nodes, tmp_path, brokers):

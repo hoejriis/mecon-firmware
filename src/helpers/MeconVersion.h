@@ -40,6 +40,10 @@
 
 #define MECON_VERSION_SHORT_MAX 19
 
+// One copy in the image. Inlined, the formatter was repeated at every caller and folded against the describe string, so a
+// build's size moved by up to 3 KB with nothing but its commit's distance from the tag (Issue #198).
+#define MECON_VERSION_ONCE __attribute__((noinline, noclone))
+
 namespace mecon {
 
 namespace detail {
@@ -54,7 +58,7 @@ inline bool isHex(const char* s, size_t n) {
 }  // namespace detail
 
 // Builds both forms from a describe string. `full` and `shortv` are always terminated; a size of 0 skips that one.
-inline void formatVersion(const char* describe, const char* upstream, char* full, size_t fullN, char* shortv, size_t shortN) {
+MECON_VERSION_ONCE inline void formatVersion(const char* describe, const char* upstream, char* full, size_t fullN, char* shortv, size_t shortN) {
   char tag[40];
   char extra[40];
   extra[0] = 0;
@@ -99,13 +103,13 @@ inline void formatVersion(const char* describe, const char* upstream, char* full
 }
 
 // The running build's strings, formatted once.
-inline const char* versionFull() {
+MECON_VERSION_ONCE inline const char* versionFull() {
   static char buf[96];
   static bool done = false;
   if (!done) { formatVersion(MECON_VERSION, MECON_UPSTREAM_BASE, buf, sizeof(buf), NULL, 0); done = true; }
   return buf;
 }
-inline const char* versionShort() {
+MECON_VERSION_ONCE inline const char* versionShort() {
   static char buf[MECON_VERSION_SHORT_MAX + 1];
   static bool done = false;
   if (!done) { formatVersion(MECON_VERSION, MECON_UPSTREAM_BASE, NULL, 0, buf, sizeof(buf)); done = true; }

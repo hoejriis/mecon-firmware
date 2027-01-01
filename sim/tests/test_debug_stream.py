@@ -111,7 +111,7 @@ def test_the_cable_gets_the_history_then_a_join_failure_with_its_raw_code(nodes,
     assert joins and joins[0]["profile"] == 0 and joins[0]["ssid"] == "home" and joins[0]["blind"] in (True, False), joins
     assert any(is_auth_drop(d) for d in hist), hist
     seqs = [d["seq"] for d in data]
-    assert seqs == sorted(seqs) and len(set(seqs)) == len(seqs), seqs
+    assert seqs == list(range(len(seqs))), "every entry from the first, none lost on the way: %s" % seqs
     # A new failure while subscribed arrives live, with its raw reason: the edited profile is tried again at once.
     assert "pwd" in c.cli("set wifi.profile 0 pwd " + OTHER_WRONG_PW)
     live = [check(e) for e in debug_events(i, 6.0, until=lambda d: is_auth_drop(d) and not d.get("history"))]
@@ -177,6 +177,8 @@ def test_an_enrolled_device_answers_only_a_signed_request_even_on_the_cable(node
     assert r["status"] == "ok", r
     evs = debug_events(d.i, 5.0, until=is_auth_drop)
     assert any(is_auth_drop(check(e)) for e in evs), evs
+    seqs = [e["data"]["seq"] for e in evs]
+    assert seqs == list(range(len(seqs))), "more than the link's queue holds at once, and none lost: %s" % seqs
     r = d.send(wrap(d.node_key, "debug.list", {"from": 0}, job=12))
     assert r["status"] == "refused" and r["error"] == "bad_channel_nonce", "sensitive: it needs the link's nonce: %s" % r
     r = d.send(wrap(d.node_key, "debug.list", {"from": 0}, job=12, nonce=d.nonce()))

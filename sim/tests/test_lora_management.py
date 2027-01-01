@@ -231,23 +231,35 @@ def test_a_signed_request_runs_over_the_channel_with_the_same_result(ether, node
 
 
 def test_a_retry_under_the_same_number_fills_a_gap_on_the_channel(ether, nodes):
+    frames = 5   # that the request below takes
     d, m = on_channel(nodes, ether, "repeater", "cg")
     text = json.dumps(wrap(d.node_key, "config.apply", apply_name("Filled"), job=1), separators=(",", ":"))
-    ether.set_loss("mgrcg", "cg", 0.35, both=False)   # the request loses frames, and the reply does not
     args = {"to": d.node_key, "message": text, "slot": CH}
-    q = rf_request(m.i, args)
-    assert q["status"] == "ok", q
-    xid = q["result"]["xid"]
+
+    def send(lost, **more):
+        """One sending of the request, which loses the frames numbered in `lost`; back when its last frame has ended."""
+        before = len(ether.tx_log)
+        ether.lose("mgrcg", "cg", lost)
+        q = rf_request(m.i, dict(args, **more))
+        assert q["status"] == "ok", q
+        end = time.time() + 120
+        while len([t for t in ether.tx_log[before:] if t.src == "mgrcg"]) < frames:
+            assert time.time() < end, "the relay did not send the whole request"
+            time.sleep(0.05)
+        assert ether.wait_quiet(1.0)
+        return q["result"]["xid"]
+
+    # Each sending alone has a gap; the two together have every frame. The one that completes the request is the last of the
+    # second sending, so the reply does not meet a frame of it on the air.
+    xid = send([1, frames - 1])
+    assert "Filled" not in d.name(), "a request with a gap does not run"
+    assert send([0, 2], xid=xid) == xid
     res = None
-    for attempt in range(8):
-        end = time.time() + 7
-        while time.time() < end and not res:
-            msg = m.i.read_message(0.5)
-            if msg and msg.get("ev") == "rf" and msg["data"].get("xid") == xid:
-                res = json.loads(msg["data"]["message"])
-        if res:
-            break
-        assert rf_request(m.i, dict(args, xid=xid))["status"] == "ok"
+    end = time.time() + 60
+    while time.time() < end and not res:
+        msg = m.i.read_message(0.5)
+        if msg and msg.get("ev") == "rf" and msg["data"].get("xid") == xid:
+            res = json.loads(msg["data"]["message"])
     assert res and res["status"] == "ok", res
     assert "Filled" in d.name()
 
@@ -414,7 +426,7 @@ def test_a_report_on_the_channel_names_its_sender(ether, nodes):
 
 
 @pytest.mark.timescale(60)
-@pytest.mark.parametrize("kind", ["repeater", "companion_standalone"])
+@pytest.mark.parametrize("kind", ["repeater", "companion_standalone", "room_server"])
 def test_a_standing_instruction_runs_keeps_across_a_reboot_and_can_be_removed(ether, nodes, kind):
     d, m = enrolled(nodes, ether, kind, "st" + kind[:2])
     key = radio_key(m)
