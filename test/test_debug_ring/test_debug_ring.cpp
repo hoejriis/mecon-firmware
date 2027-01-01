@@ -308,6 +308,10 @@ TEST_F(DebugRingTest, TheNumbersOfTheEventsBeforeAreKept) {
   EXPECT_EQ((int)E_UPDATE_FAILED, 22);
   EXPECT_STREQ(evDef(E_UPDATE_FAILED).sub, "update");
   EXPECT_STREQ(evDef(E_UPDATE_FAILED).ev, "failed");
+  EXPECT_EQ((int)E_MSG_TX, 23);
+  EXPECT_STREQ(evDef(E_MSG_TX).ev, "tx");
+  EXPECT_STREQ(evDef(E_MSG_DROP).sub, "msg");
+  EXPECT_STREQ(evDef(E_MSG_DROP).ev, "drop");
   EXPECT_STREQ(evDef(E_MQTT_DROP).ev, "drop");
   EXPECT_STREQ(evDef(E_CONFIG_WRITE).sub, "config");
 }

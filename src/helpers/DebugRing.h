@@ -45,6 +45,10 @@ enum Ev : uint8_t {
   E_UPDATE_VERIFIED,
   E_UPDATE_APPLIED,
   E_UPDATE_FAILED,
+  E_MSG_TX,
+  E_MSG_RX,
+  E_MSG_ACK,
+  E_MSG_DROP,
   E_COUNT
 };
 struct EvDef {
@@ -77,6 +81,10 @@ inline const EvDef& evDef(uint8_t e) {
     {"update", "verified", false},
     {"update", "applied", false},
     {"update", "failed", false},
+    {"msg", "tx", false},
+    {"msg", "rx", false},
+    {"msg", "ack", false},
+    {"msg", "drop", false},
   };
   return T[e < E_COUNT ? e : 0];
 }
@@ -98,7 +106,7 @@ struct Entry {                  // 96 bytes
   uint32_t seq;                 // counts per boot from 0
   uint32_t up_ms;
   uint32_t ts;                  // Unix seconds; 0 while the clock was not set
-  int32_t code;
+  int32_t code;                 // the platform's code; on an event without one, how many were left out before it
   uint8_t ev;
   uint8_t flags;
   uint16_t check;
@@ -158,6 +166,8 @@ class Rec {
 public:
   explicit Rec(Ev e);
   ~Rec();
+  // On an event that carries no code (EvDef::has_code), the number is written as `skipped`: outside the fields, which a
+  // message entry fills.
   Rec& code(int32_t c) { _e->code = c; _e->flags |= F_CODE; return *this; }
   Rec& num(const char* k, int32_t v) { char b[12]; snprintf(b, sizeof(b), "%ld", (long)v); return member(k, b); }
   Rec& unum(const char* k, uint32_t v) { char b[12]; snprintf(b, sizeof(b), "%lu", (unsigned long)v); return member(k, b); }
