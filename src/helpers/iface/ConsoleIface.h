@@ -27,7 +27,6 @@
 #include "StandingOps.h"
 #include "Streams.h"
 #include "DebugOps.h"
-#include "WifiScanOps.h"
 #include "MgmtChannel.h"
 #include "RegionOps.h"
 #include "MgmtSlot.h"
@@ -188,11 +187,35 @@ public:
   const Host& host() const { return _host; }
   DeployAuth& auth() { return _auth; }
   const Cli::Context& callerContext() const { return _ctx; }
-  bool helloSigned() const { return _auth.enrolled(); }   // an enrolled server signs its results (AUTHORITY.md 3.4)
-  Status rotateIdentity(OpContext& c);   // the operations identity.rotate and identity.rotation, and deployment.get's member
-  bool writeRotation(JsonWriter& w);
-  bool rotationStored();
-  bool mayRead();
+  // What the shared operations ask of a transport (SharedOps.h); MeconIface has the same.
+  // What a signed hello's body may fill before its list goes on a next page (DEVICE_INTERFACE.md: one page unless it would
+  // outgrow the 1,536-byte result). The body is counted without the envelope and the signature: measured on a simulated
+  // Repeater, signing added 189 bytes, and the longest nonce's second device-id signature 156 more. A signed hello with that
+  // nonce then needs the body to page at about 1,250 bytes; 1,150 leaves margin. An unsigned hello (1,458 bytes with every
+  // capability and the longest nonce) fits in one page.
+  enum : size_t { HELLO_SIGNED_BUDGET = 1150 };
+  static const OpEntry* transportOps(size_t* n);   // the operations of the servers alone
+  bool offers(Offer o) const;
+  const uint8_t* nodeKey() const { return _host.node_key; }
+  const mesh::LocalIdentity* nodeIdentity() const { return _host.identity; }   // null: nothing is signed with it
+  const char* roleName() const { return _host.role; }
+  const char* hardwareName() const { return _host.hardware; }
+  void helloBeforeList(JsonWriter&) {}             // hello's own members, before and after its capability list
+  void helloAfterList(JsonWriter& w);
+  void writeStatusHealth(JsonWriter& w);
+  void writeStatusMore(JsonWriter&) {}             // status.get's own members: none
+  uint32_t clockKnown();                           // wall-clock seconds, 0 while the clock is not set
+  const char* clockForward(uint32_t t, uint32_t* now);   // null once set, with the clock after it; else the error
+  const char* advertise(bool flood);               // null once sent; else the error
+  KeyExportHost keyExportHost();
+  bool mayReadChannels() const { return true; }    // one slot, the management channel's: a plain read
+  void channelWritten() {}
+  bool readRotation(char* text, size_t tcap, char* sig, size_t scap);
+  bool rotates() const { return _host.rotate && _host.identity; }
+  int rotateKey(uint32_t job, const char** err);   // as rotationRun
+  void keepRetired(mesh::LocalIdentity* old) { _old_id = old; }   // signs this result, then compute() wipes it
+  const char* const* rotationRemoves() const { return _host.removed; }
+  bool rotationKeepsChannels() const { return false; }
   JobService& jobs() { return _jobs; }
   Upd::UpdateService& updates() { return _updates; }
   // The channel nonce hello reports: the console and the broker session are one link each, and hold their own.
@@ -204,9 +227,13 @@ public:
   MgmtHost mgmtHost();
   RegionHost regionHost();
   bool hasRegions() const { return _host.regions != nullptr; }
-  SubSet& subs() { return _on_mqtt ? _mqtt_subs : _subs; }
+  SubSet* currentSubs() { return _on_mqtt ? &_mqtt_subs : &_subs; }   // of the link whose request is being handled
   bool onBroker() const { return _on_mqtt; }
-  uint32_t produced() const { return streamsProduced(); }
+  uint32_t streamsProduced() const {
+    return STREAMS_PRODUCED | (_env_ok ? (1u << SID_ENVIRONMENT) : 0) | (_loc_ok ? (1u << SID_LOCATION) : 0) |
+           (_conn_write ? (1u << SID_CONNECTIVITY) : 0) | (_screen.available() ? (1u << SID_SCREEN) : 0) |
+           (_rf_send ? (1u << SID_RF) : 0);
+  }
   void attachScreen(DisplayDriver* d) { _screen.attach(d); }   // the screen stream, on a board whose display can be read
   uint8_t postureNow() const { return _host.posture(_host.user); }
   // The caller's audit identity (Posture::CALLER_*), as cli.run names it: the console, or the broker session.
@@ -344,11 +371,6 @@ private:
   bool _loc_ok = false;   // the build has a location provider (the location stream)
   void refreshEnvironment(uint32_t now);
   uint32_t _env_at = 0;
-  uint32_t streamsProduced() const {
-    return STREAMS_PRODUCED | (_env_ok ? (1u << SID_ENVIRONMENT) : 0) | (_loc_ok ? (1u << SID_LOCATION) : 0) |
-           (_conn_write ? (1u << SID_CONNECTIVITY) : 0) | (_screen.available() ? (1u << SID_SCREEN) : 0) |
-           (_rf_send ? (1u << SID_RF) : 0);
-  }
   void screenTick(uint32_t now);
   ScreenFeed _screen;
   LoopGap _gap;

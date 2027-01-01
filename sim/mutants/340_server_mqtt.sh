@@ -8,7 +8,7 @@ mutate server_broker_shares_the_console_nonce src/helpers/iface/ConsoleIface.h '
 mutate server_logs_for_any_broker_caller src/helpers/iface/ConsoleIface.cpp '    if (!Cli::decide(s->_ctx, cls).allow) return false;
     if (cls == Cli::C_READ' '    if (cls == Cli::C_READ || cls == Cli::C_POSTURE) return true;
     if (cls == Cli::C_READ' $SM::test_signed_logs_over_a_verified_broker_on_a_server
-mutate server_broker_subs_are_the_console_s src/helpers/iface/ConsoleIface.h 'SubSet& subs() { return _on_mqtt ? _mqtt_subs : _subs; }' 'SubSet& subs() { return _subs; }' $SM::test_connectivity_and_health_reach_the_broker_and_a_subscription_lapses_with_the_session
+mutate server_broker_subs_are_the_console_s src/helpers/iface/ConsoleIface.h 'SubSet* currentSubs() { return _on_mqtt ? &_mqtt_subs : &_subs; }' 'SubSet* currentSubs() { return &_subs; }' $SM::test_connectivity_and_health_reach_the_broker_and_a_subscription_lapses_with_the_session
 mutate server_subs_outlive_the_session src/helpers/iface/ConsoleIface.cpp '    _mqtt_subs.clear();   // a subscription made over the broker lapses with the session' '' $SM::test_connectivity_and_health_reach_the_broker_and_a_subscription_lapses_with_the_session
 mutate server_no_connectivity_stream src/helpers/net/ServerNet.h '  iface.setConnectivity(Iface::writeNetConnectivity, Iface::netConnSignature);   // reported even while Wi-Fi is off' '' $SM::test_connectivity_and_health_reach_the_broker_and_a_subscription_lapses_with_the_session
 mutate server_typing_holds_the_broker_events src/helpers/iface/ConsoleIface.cpp '  if (_collecting && !mqttSubscribed()) return;' '  if (_collecting) return;' $SM::test_a_broker_event_goes_out_while_a_console_line_is_being_typed
