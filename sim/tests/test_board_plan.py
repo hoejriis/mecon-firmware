@@ -127,6 +127,24 @@ def test_extra_scripts_file_is_a_firmware_input():
     assert run(["two.py"], extra=extra) == (in_order(PR), False)
 
 
+def test_the_rows_of_two_budget_bases_are_united(tmp_path, monkeypatch):
+    """A scoped push to main (ci/main_inherit.py) compares with main before the merge and with the pull request's head."""
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "ci").mkdir()
+    head = "t1000e_repeater 2\nheltec_v4_room_server 2\nHeltec_v3_room_server 1\n"
+    (tmp_path / "ci" / "size-budget.txt").write_text(head)
+    (tmp_path / "budget-base.txt").write_text(head.replace("t1000e_repeater 2", "t1000e_repeater 1"))
+    (tmp_path / "budget-base-2.txt").write_text(head.replace("heltec_v4_room_server 2", "heltec_v4_room_server 1"))
+    (tmp_path / "changed.txt").write_text("ci/size-budget.txt\n")
+    (tmp_path / "out").write_text("")
+    monkeypatch.setenv("STACK_ENVS", "[]")
+    monkeypatch.setenv("FULL", "false")
+    monkeypatch.setenv("GITHUB_OUTPUT", str(tmp_path / "out"))
+    bp.main()
+    got = dict(l.split("=", 1) for l in (tmp_path / "out").read_text().split("\n") if l)
+    assert set(json.loads(got["envs"])) == set(bp.PR_EXTRA) | {"t1000e_repeater", "heltec_v4_room_server"}
+
+
 def test_real_repo_lists_are_consistent(tmp_path, monkeypatch):
     stack = json.loads(re.search(r"^  STACK_ENVS: '([^']*)'", open(os.path.join(ROOT, ".github/workflows/target-boards.yml")).read(), re.M).group(1))
     assert set(stack + bp.PR_EXTRA) <= set(bp.ALL)
@@ -212,10 +230,21 @@ def test_every_repo_path_the_workflow_runs_is_a_build_input():
     assert paths, "no repo paths found in the workflow"
     for p in sorted(paths):
         assert os.path.exists(os.path.join(root, p)), p
+        if p == "ci/forge_alarm.py":
+            continue   # only reports the nightly's verdict: no build depends on it
         is_input = p.startswith(bp.FIRMWARE_DIRS) or p in bp.FIRMWARE_FILES
         assert is_input, "%s is used by the workflow but is not a firmware input" % p
         if p.startswith("tools/"):
             assert p in bp.SHARED_FILES, "%s builds every env, so it must be shared" % p
+
+
+def test_only_a_finished_scheduled_boards_run_of_this_commit_counts_as_tested():
+    run = {"workflow_id": "target-boards.yml", "trigger_event": "schedule", "commit_sha": "abc", "status": "success"}
+    assert bp.tested([run], "abc") and bp.tested([dict(run, status="failure")], "abc")
+    for other in ({"status": "cancelled"}, {"status": "running"}, {"commit_sha": "def"}, {"workflow_id": "ci.yml"},
+                  {"trigger_event": "workflow_dispatch"}):
+        assert not bp.tested([dict(run, **other)], "abc"), other
+    assert not bp.tested([], "abc")
 
 
 def test_a_build_tool_change_builds_every_env():

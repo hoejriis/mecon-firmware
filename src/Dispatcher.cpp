@@ -47,9 +47,11 @@ float Dispatcher::getAirtimeBudgetFactor() const {
 // ---- duty-cycle window ---------------------------------------------------------------------------------
 
 // Seeding happens on first use rather than in begin(), because the roles learn their channel, and so their limit,
-// only after begin() (see DutyWindow::seed()).
+// only after begin(), and again on the first use after a change of band (see DutyWindow::seed()).
 void Dispatcher::dutyAdvance(unsigned long now) {
-  if (!duty.seeded()) duty.seed(getDutyLimitMs());
+  float freq, bw;
+  uint32_t band = getRadioChannel(freq, bw) ? regulatory::dutyFloor(freq, bw).band_lo_khz : 0;
+  duty.seed(now, getDutyLimitMs(), band);
   duty.advance(now);
 }
 

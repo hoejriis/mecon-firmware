@@ -137,7 +137,8 @@ def main(argv):
         plan = ci_paths.plan(changed or [], changed is None)
         notes.append("%s changed files" % ("no base:" if changed is None else len(changed)))
     if event == "push":
-        inherited, note = main_inherit.evaluate(event, server_url, repo, sha, token)
+        result, note = main_inherit.evaluate(event, server_url, repo, sha, token)
+        inherited = result == "subset"
         notes.append(note)
     if event in ("pull_request", "push") and server_url != "https://github.com":
         try:

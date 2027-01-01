@@ -42,6 +42,7 @@ def test_no_mutant_in_any_program():
 
 MUTANTS = """mutate m_a src/a.cpp 'int a = 1; // good' 'int a = 2; // bad' sim/tests/test_probe.py
 mutate m_t tools/t.py 'x = 1' 'x = 2' sim/tests/test_probe.py
+mutate m_w .github/workflows/w.yml 'x: 1' 'x: 2' sim/tests/test_probe.py
 mutate m_h src/common.h '#define K 1' '#define K 2' sim/tests/test_probe.py
 mutate m_a_twin src/a.cpp 'int a = 1; // good' 'int a = 2; // bad' sim/tests/test_probe.py
 """
@@ -67,6 +68,8 @@ def repo(tmp_path):
     (r / "src" / "a.cpp").write_text("int a = 1; // good\n")
     (r / "src" / "b.cpp").write_text("int b = 1; // good\n")
     (r / "tools" / "t.py").write_text("x = 1\n")
+    (r / ".github" / "workflows").mkdir(parents=True)
+    (r / ".github" / "workflows" / "w.yml").write_text("x: 1\n")
     (r / "src" / "common.h").write_text("#define K 1\n")
     (r / ".gitignore").write_text(".pio\n.sim-logs/\n")
     git(r, "init", "-q")
@@ -104,8 +107,9 @@ def test_the_stash_is_built_once_per_head(repo):
     assert builds(repo) == ["sim_a sim_b", "sim_a", "sim_a"]
 
 
-def test_a_tool_mutant_builds_no_sim_env(repo):
-    r = mutate(repo, "m_t")
+@pytest.mark.parametrize("name", ["m_t", "m_w"])
+def test_a_tool_or_workflow_mutant_builds_no_sim_env(repo, name):
+    r = mutate(repo, name)
     assert "no sim env" in r.stdout
     assert builds(repo) == ["sim_a sim_b"]   # the stash only
 

@@ -20,7 +20,8 @@ namespace mesh {
 class DutyWindow {
   uint16_t bins[DUTY_NUM_BINS];   // airtime (ms) of each 30 s bin of the trailing hour, ring buffer
   uint32_t total;                 // sum of bins
-  bool     is_seeded;             // the hour has been seeded at boot (see seed())
+  bool     is_seeded;             // the hour has been seeded (see seed())
+  uint32_t band;                  // the regulatory band it was seeded for: its lower edge in kHz, 0 for none
   uint8_t  cur;                   // index of the bin being filled
   unsigned long cur_start;        // millis() at which that bin started
 
@@ -31,20 +32,25 @@ public:
     memset(bins, 0, sizeof(bins));
     total = 0;
     is_seeded = false;
+    band = 0;
     cur = 0;
     cur_start = now;
   }
 
-  bool seeded() const { return is_seeded; }
   uint32_t sum() const { return total; }
 
   // The window lives in RAM and is not persisted, so a reboot or crash loop would otherwise start every hour empty
   // and exceed the limit across boots.  On first use after boot the hour is seeded as if the previous hour had used
   // exactly the limit, spread evenly over the bins; capacity then accrues at the limit rate as those bins age out,
   // and a sliding hour that crosses a reboot cannot exceed the limit.
-  void seed(uint32_t limit_ms) {
-    if (is_seeded) return;
+  // Duty cycle is counted per band, so a change of band starts the window again in the same way, at the new band's
+  // limit: an hour seeded or used in a 10 % band would silence a node in a 1 % band for most of an hour (Issue #223).
+  // Within a band the window stays as it is, whatever happens to the preset or the user's own limit.
+  void seed(unsigned long now, uint32_t limit_ms, uint32_t band_lo_khz) {
+    if (is_seeded && band == band_lo_khz) return;
+    if (is_seeded) advance(now);   // the new hour starts now, not when the window was last used
     is_seeded = true;
+    band = band_lo_khz;
     uint32_t each = limit_ms / DUTY_NUM_BINS, rest = limit_ms % DUTY_NUM_BINS;
     total = 0;
     for (uint32_t i = 0; i < DUTY_NUM_BINS; i++) {
