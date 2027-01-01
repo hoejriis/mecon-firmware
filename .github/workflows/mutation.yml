@@ -89,7 +89,14 @@ jobs:
           if [ "$FULL" != true ]; then case "$EVENT" in pull_request|push)
             python3 ci/called_plan.py "$EVENT" "$GITHUB_SERVER_URL" "${{ github.repository }}" \
               "${HEAD_SHA:-${{ github.sha }}}" "$BASE_SHA" > called.txt
-            if ! grep -qx mutation=true called.txt; then echo "no spot check for this change"; : > mutants.txt; fi ;;
+            if ! grep -qx mutation=true called.txt; then echo "no spot check for this change"; : > mutants.txt; fi
+            # A mutant that an earlier head killed, and that main's commits since cannot have saved, is not run again
+            # (ci/reuse_head.py, Issue #221)
+            if [ "$EVENT" = pull_request ] && [ -s mutants.txt ]; then
+              SERVER_URL="$GITHUB_SERVER_URL" REPO="${{ github.repository }}" python3 ci/reuse_head.py mutants "$BASE_SHA" \
+                "${HEAD_SHA:-${{ github.sha }}}" mutants.txt > left.txt
+              mv left.txt mutants.txt
+            fi ;;
           esac; fi
           # Issue #102: the weekly run on a commit that the last finished scheduled run (any result but cancelled) already
           # tested runs nothing: a red run has raised its alarm, and the same commit again only repeats it. A run by hand,

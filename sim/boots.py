@@ -156,3 +156,16 @@ def selects(entries, test_id, boots):
     """Whether a plan (ci/sim_plan.py: test files and "role=<role>") runs "test_x.py::test_y[param]"."""
     file = "sim/tests/" + os.path.basename(test_id.partition("::")[0])
     return file in entries or any("role=" + r in entries for r in boots.roles(test_id))
+
+
+def both(ours, theirs, boots):
+    """A plan of every test that both plans select: the entries they share, and the whole file of a test that they select by
+    different entries (one names its file, the other a role it boots)."""
+    out = {e for e in ours if e in theirs}
+    for m in boots.modules:
+        for name in set(boots.defs[m]) | set(boots.imports[m]):
+            test = "%s.py::%s" % (m, name)   # without its parameters: every role it can boot
+            if name.lower().startswith("test") and selects(ours, test, boots) and selects(theirs, test, boots) \
+                    and not selects(out, test, boots):
+                out.add("sim/tests/%s.py" % m)
+    return sorted(out)

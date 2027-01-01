@@ -188,10 +188,8 @@ def shards(entries, times, limit=SHARD_S):
     return max(1, min(MAX_SHARDS, math.ceil(estimate(entries, times) / limit)))
 
 
-def main(argv):
-    if len(argv) != 2:
-        sys.exit(__doc__)
-    changed = [l.strip() for l in open(argv[1]) if l.strip()]
+def load():
+    """(tests, shared) for plan(), from the checkout."""
     d = os.path.join(ROOT, TESTS)
     tests = {TESTS + f: open(os.path.join(d, f), encoding="utf-8").read()
              for f in sorted(os.listdir(d)) if f.startswith("test_") and f.endswith(".py")}
@@ -206,17 +204,29 @@ def main(argv):
             for f in files:
                 if f.endswith(".py") and f != "__init__.py":
                     modules[f[:-3]] = open(os.path.join(dirpath, f), encoding="utf-8", errors="replace").read()
-    shared = shared_closure(shared, modules)
-    why = []
-    p = plan(changed, tests, shared, why) if changed else "full"
-    for line in why or ["no list of changes: every test"]:
-        print(line, file=sys.stderr)
-    if isinstance(p, str):
-        print(p)
-    else:
-        times = json.load(open(os.path.join(ROOT, "sim", "shard_times.json"), encoding="utf-8"))
+    return tests, shared_closure(shared, modules)
+
+
+def shard_times():
+    return json.load(open(os.path.join(ROOT, "sim", "shard_times.json"), encoding="utf-8"))
+
+
+def line(p, times):
+    """The plan as the workflow reads it: full, none, or files <shards> <entry> ..."""
+    return p if isinstance(p, str) else "files %d %s" % (shards(p, times), " ".join(p)) if p else "none"
+
+
+def main(argv):
+    if len(argv) != 2:
+        sys.exit(__doc__)
+    changed = [l.strip() for l in open(argv[1]) if l.strip()]
+    why, times = [], shard_times()
+    p = plan(changed, *load(), why) if changed else "full"
+    for w in why or ["no list of changes: every test"]:
+        print(w, file=sys.stderr)
+    if not isinstance(p, str):
         print("estimated %.0f of %.0f minutes" % (estimate(p, times) / 60, sum(times.values()) / 60), file=sys.stderr)
-        print("files %d %s" % (shards(p, times), " ".join(p)))
+    print(line(p, times))
 
 
 if __name__ == "__main__":
