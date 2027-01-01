@@ -75,6 +75,9 @@ jobs:
       - name: Conformance matrix
         # Every row names a test or script that exists, or why there is none, and its cells follow (ci/matrix_check.py, Issue #201)
         run: python3 ci/matrix_check.py
+      - name: Upstream files changed here have a register row
+        # docs/UPSTREAM_DELTA.md against the pinned upstream commit; the counts go to the run's summary (ci/upstream_check.py, Issue #175)
+        run: python3 ci/upstream_check.py ${{ github.event.pull_request.base.sha && format('--base {0}', github.event.pull_request.base.sha) || '' }}
       - name: "Main run: full set or gate subset"
         # A push to main on the forge whose tree equals its pull request's head tree was already gated in full by that
         # pull request's run: it runs the unit tests only. Where that run passed but main moved under the pull request, the
