@@ -95,7 +95,14 @@ jobs:
           if [ "$FULL" != true ]; then case "$EVENT" in pull_request|push)
             python3 ci/called_plan.py "$EVENT" "$GITHUB_SERVER_URL" "${{ github.repository }}" \
               "${HEAD_SHA:-${{ github.sha }}}" "$BASE_SHA" > called.txt
-            if ! grep -qx mutation=true called.txt; then echo "no spot check for this change"; : > mutants.txt; : > generated.txt; fi ;;
+            if ! grep -qx mutation=true called.txt; then echo "no spot check for this change"; : > mutants.txt; : > generated.txt; fi
+            # A mutant that an earlier head killed, and that main's commits since cannot have saved, is not run again
+            # (ci/reuse_head.py, Issue #221). The generated ones always run.
+            if [ "$EVENT" = pull_request ] && [ -s mutants.txt ]; then
+              SERVER_URL="$GITHUB_SERVER_URL" REPO="${{ github.repository }}" python3 ci/reuse_head.py mutants "$BASE_SHA" \
+                "${HEAD_SHA:-${{ github.sha }}}" mutants.txt > left.txt
+              mv left.txt mutants.txt
+            fi ;;
           esac; fi
           sed -i '/^$/d' generated.txt; echo "$(wc -l < generated.txt) generated mutants"
           echo "generated=$(if [ -s generated.txt ]; then paste -sd' ' generated.txt; else echo none; fi)" >> "$GITHUB_OUTPUT"   # ids hold no space

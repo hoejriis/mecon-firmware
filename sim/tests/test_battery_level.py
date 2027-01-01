@@ -1,7 +1,8 @@
 """The health stream's battery level (docs/contract/TELEMETRY.md): ok, low, critical and unknown from the mean of 60 s of
 readings, on a Companion and on a Repeater. The simulated board reads its voltage from "<dir>.batt" (one number, in mV;
 0 reads as a board that cannot measure), so a test drives it while the node runs. The node runs 20 times faster than
-real time: one 60 s window is 3 s."""
+real time: one 60 s window is 3 s. The test of short dips runs on lock-step virtual time instead (docs/SIMULATION.md),
+so its dips are exact in the node's own time."""
 import os
 import sys
 import time
@@ -26,8 +27,8 @@ def set_battery(n, mv):
     os.replace(tmp, n.dir + ".batt")
 
 
-def boot(nodes, kind, name):
-    n = nodes(kind, name, seed=7, rtc=RTC)
+def boot(nodes, kind, name, **kw):
+    n = nodes(kind, name, seed=7, rtc=RTC, **kw)
     set_battery(n, 4000)
     n.start()
     if kind == "repeater":
@@ -105,22 +106,25 @@ def test_the_level_walks_ok_low_critical_ok_with_hysteresis(nodes, kind):
     assert not mecon_schema.check(s, mecon_schema.load("event.health.json"))
 
 
-@pytest.mark.timescale(20)
+@pytest.mark.lockstep(quantum_us=10000)
 @pytest.mark.parametrize("kind", KINDS)
-def test_a_dip_shorter_than_the_mean_does_not_move_the_level(nodes, kind):
-    n, i = boot(nodes, kind, "bd")
+def test_a_dip_shorter_than_the_mean_does_not_move_the_level(nodes, ether, kind):
+    n, i = boot(nodes, kind, "bd", ether_path=ether.path)
     level_is(i, "ok")
     changes = status(i)["battery_level_changes"]
-    # a dip of a third of the time, to a critical voltage, in step with no window: a window ends inside one now and then,
-    # so a level taken from the last reading would trip. The mean of a window is about 3770 mV. The dips are timed on the
-    # wall clock, and a loaded host stretches them. 3300 mV is just below critical (3400), so the level stays ok until the
-    # dips fill 64% of the time; a deeper dip left less margin (45% at 3000 mV) and failed under load (Issue #153).
-    end = time.time() + 8 * WINDOW_S
-    while time.time() < end:
-        set_battery(n, 3300)
-        time.sleep(0.5)
-        set_battery(n, 4000)
-        time.sleep(1.0)
+    # Dips of 10 s in every 35 s, to a critical voltage. The broker holds the node's clock while the voltage changes, so
+    # each dip is that long in node time however loaded the host is. 35 s is in step with no 60 s window: 2 in 7 windows
+    # end inside a dip, so a level taken from the last reading would trip. A window holds at most 4 dip readings of 12,
+    # a mean of at least 3767 mV.
+    assert ether.hold_at(ether.now_us()), "the node's clock did not stop"
+    t = ether.now_us()
+    end = t + 8 * 60e6
+    while t < end:
+        for mv, seconds in ((3300, 10), (4000, 25)):
+            set_battery(n, mv)
+            t += seconds * 1e6
+            assert ether.hold_at(t), "virtual time stalled at %.3f s" % (ether.now_us() / 1e6)
+    ether.release()
     s = status(i)
     assert s["battery_level"] == "ok" and s["battery_level_changes"] == changes, s
 
