@@ -91,7 +91,7 @@ jobs:
       - name: Build ${{ matrix.environment }}
         run: pio run ${PIO_JOBS:+-j $PIO_JOBS} -e ${{ matrix.environment }}
 
-      - if: steps.libs.outputs.cache-hit != 'true'
+      - if: steps.libs.outputs.cache-hit != 'true' && !github.event.pull_request
         uses: actions/cache/save@v4
         with:
           path: .pio/libdeps

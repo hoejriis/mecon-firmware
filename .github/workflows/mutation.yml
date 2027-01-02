@@ -166,7 +166,7 @@ jobs:
       - name: PlatformIO packages, with retries
         # Before the first build, so a download outage fails here as infrastructure, not as "does not build" (#258).
         run: python3 tools/pio_fetch.py $(sim/build.sh --envs) native native_kiss_modem
-      - if: steps.libs.outputs.cache-hit != 'true'
+      - if: steps.libs.outputs.cache-hit != 'true' && !github.event.pull_request
         uses: actions/cache/save@v4
         with:
           path: .pio/libdeps

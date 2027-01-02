@@ -51,7 +51,7 @@ jobs:
         # Before the tests, so the libraries are saved even when a test fails
         run: python3 tools/pio_fetch.py native native_kiss_modem
 
-      - if: steps.libs.outputs.cache-hit != 'true'
+      - if: steps.libs.outputs.cache-hit != 'true' && !github.event.pull_request
         uses: actions/cache/save@v4
         with:
           path: .pio/libdeps

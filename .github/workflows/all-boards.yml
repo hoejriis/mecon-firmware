@@ -184,14 +184,14 @@ jobs:
           if [ "$infra" = 1 ]; then exit 1; fi   # pio_fetch.py has said which env and why
           # The verdict job decides pass/fail against ci/known-upstream-failures.txt.
       # Only this shard's envs are saved: a cache restored from another shard would otherwise grow with every shard.
-      - if: needs.plan.outputs.drift != 'true' && steps.libs.outputs.cache-hit != 'true'
+      - if: needs.plan.outputs.drift != 'true' && steps.libs.outputs.cache-hit != 'true' && !github.event.pull_request
         env:
           ENVS: ${{ matrix.shard.envs }}
         run: |
           for d in .pio/libdeps/*/; do
             case " $ENVS " in *" $(basename "$d") "*) ;; *) rm -rf "$d" ;; esac
           done
-      - if: needs.plan.outputs.drift != 'true' && steps.libs.outputs.cache-hit != 'true'
+      - if: needs.plan.outputs.drift != 'true' && steps.libs.outputs.cache-hit != 'true' && !github.event.pull_request
         uses: actions/cache/save@v4
         with:
           path: .pio/libdeps

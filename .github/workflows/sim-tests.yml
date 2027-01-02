@@ -141,7 +141,7 @@ jobs:
           # an artifact drops the executable bit: the programs travel in a tar
           tar -cf sim-programs.tar .pio/build/sim_*/program
           tar -tf sim-programs.tar | wc -l
-      - if: needs.plan.outputs.build != 'none' && steps.libs.outputs.cache-hit != 'true'
+      - if: needs.plan.outputs.build != 'none' && steps.libs.outputs.cache-hit != 'true' && !github.event.pull_request
         uses: actions/cache/save@v4
         with:
           path: .pio/libdeps
@@ -190,7 +190,7 @@ jobs:
       - if: needs.plan.outputs.build == 'none'
         name: Build every sim_* environment
         run: sim/build_all.sh
-      - if: needs.plan.outputs.build == 'none' && steps.libs.outputs.cache-hit != 'true'
+      - if: needs.plan.outputs.build == 'none' && steps.libs.outputs.cache-hit != 'true' && !github.event.pull_request
         uses: actions/cache/save@v4
         with:
           path: .pio/libdeps

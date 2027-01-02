@@ -143,12 +143,12 @@ jobs:
         # After the lock, whose libraries it must find in place; before the first build, so a download outage fails here as infrastructure, not as a broken build
         run: for env in $ENVS; do python3 tools/pio_fetch.py "$env"; done
       # Only this group's envs are saved: a cache restored from another group would otherwise grow with every group.
-      - if: steps.libs.outputs.cache-hit != 'true'
+      - if: steps.libs.outputs.cache-hit != 'true' && !github.event.pull_request
         run: |
           for d in .pio/libdeps/*/; do
             case " $ENVS " in *" $(basename "$d") "*) ;; *) rm -rf "$d" ;; esac
           done
-      - if: steps.libs.outputs.cache-hit != 'true'
+      - if: steps.libs.outputs.cache-hit != 'true' && !github.event.pull_request
         uses: actions/cache/save@v4
         with:
           path: .pio/libdeps
