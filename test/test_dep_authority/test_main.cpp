@@ -252,6 +252,253 @@ TEST_F(Fx, ARotationToAWeakKeyIsRefused) {
   EXPECT_EQ(1u, st.authority_epoch);
 }
 
+// ---- every check of a set and of a rotation on its own (Issue #205)
+
+// setText with one field's text replaced: the signature still holds, so only the field's own check can refuse it.
+static std::string with(std::string text, const std::string& from, const std::string& to) {
+  const size_t at = text.find(from);
+  EXPECT_NE(std::string::npos, at) << from;
+  return at == std::string::npos ? text : text.replace(at, from.size(), to);
+}
+
+// count members with distinct ids and distinct real keys, the ids counting down.
+static std::string distinctMembers(int count) {
+  std::string out;
+  for (int i = 0; i < count; i++) {
+    uint8_t seed[32] = {0}, pub[32], prv[64];
+    seed[0] = (uint8_t)(i + 1);
+    ed25519_create_keypair(pub, prv, seed);
+    char m[200], pub_hex[65];
+    for (int k = 0; k < 32; k++) snprintf(pub_hex + 2 * k, 3, "%02x", pub[k]);
+    snprintf(m, sizeof(m), "%s{\"instance_id\":\"%02x%030x\",\"public_key\":\"%s\",\"admitted_revision\":1}", i ? "," : "",
+             (unsigned)(count - i), 0u, pub_hex);
+    out += m;
+  }
+  return out;
+}
+
+TEST_F(Fx, EveryNumberOfASetIsChecked) {
+  const SetContext c = first(dak1, 1);
+  const std::string good = setText("[" + member(INSTANCE_IDS_A, PUB_INSTANCE_A, 1) + "]");
+  ASSERT_EQ(OK, signedSet(good, c));
+  EXPECT_EQ(BAD_AUTHORITY_SET, signedSet(with(good, "\"v\":1", "\"v\":2"), c));
+  EXPECT_EQ(BAD_AUTHORITY_SET, signedSet(with(good, "\"authority_revision\":1", "\"authority_revision\":0"), c));
+  EXPECT_EQ(BAD_AUTHORITY_SET, signedSet(with(good, "\"admitted_revision\":1", "\"admitted_revision\":0"), c));
+  // issued_at is informational: absent or any u32 is fine, anything else is malformed.
+  EXPECT_EQ(OK, signedSet(with(good, "\"issued_at\":1,", ""), c));
+  EXPECT_EQ(OK, signedSet(with(good, "\"issued_at\":1", "\"issued_at\":0"), c));
+  EXPECT_EQ(OK, signedSet(with(good, "\"issued_at\":1", "\"issued_at\":4294967295"), c));
+  EXPECT_EQ(BAD_AUTHORITY_SET, signedSet(with(good, "\"issued_at\":1", "\"issued_at\":4294967296"), c));
+  EXPECT_EQ(BAD_AUTHORITY_SET, signedSet(with(good, "\"issued_at\":1", "\"issued_at\":\"1\""), c));
+}
+
+// out still holds the set before: a field that is missing may not be read from there.
+TEST_F(Fx, AMissingFieldIsNotTakenFromTheSetBefore) {
+  const SetContext c = first(dak1, 1);
+  const std::string good = setText("[" + member(INSTANCE_IDS_A, PUB_INSTANCE_A, 1) + "]");
+  for (const char* field : { "\"v\":", "\"deployment_id\":", "\"authority_epoch\":", "\"authority_revision\":", "\"members\":",
+                             "\"instance_id\":", "\"public_key\":", "\"admitted_revision\":" }) {
+    ASSERT_EQ(OK, signedSet(good, c));
+    std::string other = field;
+    other[1] = 'X';
+    EXPECT_EQ(BAD_AUTHORITY_SET, signedSet(with(good, field, other), c)) << field;
+  }
+}
+
+TEST_F(Fx, TheLargestEpochIsAccepted) {
+  EXPECT_EQ(OK, signedSet(setText("[" + member(INSTANCE_IDS_A, PUB_INSTANCE_A, 1) + "]", 1, MAX_EPOCH), first(dak1, MAX_EPOCH)));
+}
+
+// Nine members and seventeen revoked ids with nothing else wrong: one more than there is room for.
+TEST_F(Fx, OneMemberOrRevokedIdTooManyIsRefusedAndNotStored) {
+  const SetContext c = first(dak1, 1);
+  EXPECT_EQ(OK, signedSet(setText("[" + distinctMembers(MAX_MEMBERS) + "]"), c));
+  EXPECT_EQ(BAD_AUTHORITY_SET, signedSet(setText("[" + distinctMembers(MAX_MEMBERS + 1) + "]"), c));
+  std::string revoked;
+  for (int i = 0; i < MAX_REVOKED + 1; i++) {
+    char id[36];
+    snprintf(id, sizeof(id), "%s\"%032x\"", i ? "," : "", 1000 + i);
+    revoked += id;
+  }
+  struct { AuthoritySet set; uint8_t after[2 * ID_LEN]; } room;
+  memset(&room, 0xEE, sizeof(room));
+  const std::string text = setText("[" + member(INSTANCE_IDS_A, PUB_INSTANCE_A, 1) + "]", 1, 1, "[" + revoked + "]");
+  EXPECT_EQ(BAD_AUTHORITY_SET, acceptSet(text.data(), text.size(), signWith(SEED_DAK_EPOCH_1, "MECON-AUTHSET-v1", text).data(), c,
+                                         &room.set));
+  for (uint8_t b : room.after) EXPECT_EQ(0xEE, b);
+}
+
+TEST_F(Fx, RevokedIsAnArrayOrAbsent) {
+  const SetContext c = first(dak1, 1);
+  const std::string one = "[" + member(INSTANCE_IDS_A, PUB_INSTANCE_A, 1) + "]";
+  EXPECT_EQ(BAD_AUTHORITY_SET, signedSet(setText(one, 1, 1, "{}"), c));
+  out.n_revoked = 7;
+  ASSERT_EQ(OK, signedSet(with(setText(one), ",\"revoked\":[]", ""), c));
+  EXPECT_EQ(0, out.n_revoked);
+}
+
+TEST_F(Fx, TheLengthOfASetIsCheckedBeforeItsSignature) {
+  const SetContext c = first(dak1, 1);
+  const std::vector<uint8_t> no_sig(SIG_LEN, 0);
+  EXPECT_EQ(BAD_AUTHORITY_SET, acceptSet(nullptr, 5, no_sig.data(), c, &out));
+  EXPECT_EQ(BAD_AUTHORITY_SET, accept("", no_sig, c));
+  EXPECT_EQ(BAD_AUTHORITY_SIGNATURE, accept("{", no_sig, c));
+  std::string text = setText("[" + member(INSTANCE_IDS_A, PUB_INSTANCE_A, 1) + "]");
+  text.resize(MAX_SET_TEXT, ' ');
+  EXPECT_EQ(OK, signedSet(text, c));
+  EXPECT_EQ(BAD_AUTHORITY_SET, signedSet(text + " ", c));
+}
+
+TEST(AuthoritySetLookup, FindsWhatIsThereAndNothingPastTheCount) {
+  AuthoritySet s;
+  memset(&s, 0, sizeof(s));
+  s.n_members = s.n_revoked = 2;
+  for (int i = 0; i < 3; i++) {   // the third of each is what a longer set before it left behind
+    memset(s.members[i].instance_id, 0x10 * (i + 1), ID_LEN);
+    memset(s.revoked[i], 0x11 * (i + 5), ID_LEN);
+  }
+  EXPECT_EQ(0, s.memberIndex(s.members[0].instance_id));
+  EXPECT_EQ(1, s.memberIndex(s.members[1].instance_id));
+  EXPECT_EQ(-1, s.memberIndex(s.members[2].instance_id));
+  EXPECT_TRUE(s.isRevoked(s.revoked[0]));
+  EXPECT_TRUE(s.isRevoked(s.revoked[1]));
+  EXPECT_FALSE(s.isRevoked(s.revoked[2]));
+  uint8_t next[ID_LEN];
+  memcpy(next, s.revoked[0], ID_LEN);
+  next[ID_LEN - 1]--;
+  EXPECT_FALSE(s.isRevoked(next));
+  s.n_revoked = 0;
+  EXPECT_FALSE(s.isRevoked(s.revoked[0]));
+}
+
+TEST(WireEncodings, HexTakesBothCasesAndNothingElse) {
+  uint8_t b[4] = {0};
+  ASSERT_TRUE(hexToBytes("09afAF1e", 8, b, 4));
+  const uint8_t want[4] = { 0x09, 0xaf, 0xaf, 0x1e };
+  EXPECT_EQ(0, memcmp(want, b, 4));
+  EXPECT_FALSE(hexToBytes(nullptr, 8, b, 4));
+  EXPECT_FALSE(hexToBytes("09afAF1e", 6, b, 4));
+  EXPECT_FALSE(hexToBytes("09afAF1e", 8, b, 3));
+  for (char c : { '/', ':', '@', 'G', 'Z', '`', 'g', 'z', ' ' }) {   // the characters next to each range, and some further off
+    const char high[3] = { c, '0', 0 }, low[3] = { '0', c, 0 };
+    EXPECT_FALSE(hexToBytes(high, 2, b, 1)) << c;
+    EXPECT_FALSE(hexToBytes(low, 2, b, 1)) << c;
+  }
+}
+
+TEST(WireEncodings, Base64TakesOnlyItsAlphabetAndBothPads) {
+  uint8_t s[SIG_LEN];
+  const std::string good = AUTHORITY_SET_REV1_SIG;
+  EXPECT_FALSE(base64ToSig(nullptr, 88, s));
+  for (char c : { '*', ',', '.', ':', '@', '[', '`', '{', '=' }) {
+    std::string bad = good;
+    bad[40] = c;
+    EXPECT_FALSE(base64ToSig(bad.data(), bad.size(), s)) << c;
+  }
+  std::string one_pad = good;
+  one_pad[86] = 'A';
+  EXPECT_FALSE(base64ToSig(one_pad.data(), one_pad.size(), s));
+}
+
+TEST(WeakKeys, AKeyOffTheCurveAndAPointOfOrderEightAreRefused) {
+  const uint8_t off_curve[32] = {2};   // no x for y = 2
+  EXPECT_TRUE(weakKey(off_curve));
+  EXPECT_TRUE(weakKey(hex("26e8958fc2b227b045c3f489f2ef98f0d5dfac05d3c63339b13802886d53fc05").data()));
+}
+
+struct Rotation : Fx {
+  RootState st;
+  static std::string text(uint32_t from, uint32_t to, const char* v = "1") {
+    return std::string("{\"v\":") + v + ",\"deployment_id\":\"" + DEPLOYMENT_ID + "\",\"from_epoch\":" + std::to_string(from) +
+           ",\"to_epoch\":" + std::to_string(to) + ",\"new_public_key\":\"" + PUB_DAK_EPOCH_2 + "\"}";
+  }
+  Err apply(const std::string& t, uint32_t epoch = 1, const char* seed = SEED_DAK_EPOCH_1) {
+    memcpy(st.dak, dak1.data(), KEY_LEN);
+    st.authority_epoch = epoch;
+    const Err e = applyRotation(t.data(), t.size(), signWith(seed, "MECON-DAKROT-v1", t).data(), dep.data(), &st);
+    EXPECT_EQ(0, memcmp(st.dak, (e == OK ? dak2 : dak1).data(), KEY_LEN));   // the trust root moves on OK and only then
+    if (e != OK) EXPECT_EQ(epoch, st.authority_epoch);
+    return e;
+  }
+};
+
+// The statement is right in every field: only the stored key's signature makes it a rotation.
+TEST_F(Rotation, OnlyTheStoredKeySignsOne) {
+  EXPECT_EQ(OK, apply(text(1, 2)));
+  EXPECT_EQ(UNTRUSTED_AUTHORITY_KEY, apply(text(1, 2), 1, SEED_DAK_EPOCH_2));   // the new key cannot bring itself in
+}
+
+TEST_F(Rotation, StartsAtTheStoredEpochAndEndsAtTheLargest) {
+  EXPECT_EQ(UNTRUSTED_AUTHORITY_KEY, apply(text(5, 6)));
+  EXPECT_EQ(UNTRUSTED_AUTHORITY_KEY, apply(text(1, 2), 2));
+  EXPECT_EQ(OK, apply(text(MAX_EPOCH - 1, MAX_EPOCH), MAX_EPOCH - 1));
+  EXPECT_EQ(UNTRUSTED_AUTHORITY_KEY, apply(text(MAX_EPOCH, MAX_EPOCH + 1), MAX_EPOCH));
+}
+
+TEST_F(Rotation, VersionAndLengthAreChecked) {
+  EXPECT_EQ(UNTRUSTED_AUTHORITY_KEY, apply(text(1, 2, "2")));
+  std::string t = text(1, 2);
+  t.resize(1024, ' ');
+  EXPECT_EQ(OK, apply(t));
+  EXPECT_EQ(UNTRUSTED_AUTHORITY_KEY, apply(t + " "));
+  const std::vector<uint8_t> no_sig(SIG_LEN, 0);
+  EXPECT_EQ(UNTRUSTED_AUTHORITY_KEY, applyRotation(nullptr, 5, no_sig.data(), dep.data(), &st));
+}
+
+#ifdef __GLIBC__
+// The heap is small on a board: with no memory for the signed bytes or for the parsed text nothing is accepted, and what
+// was taken is given back.
+static int s_allocations_before_failure = -1;   // -1: none fails
+static long s_live = 0;
+extern "C" void* __libc_malloc(size_t);
+extern "C" void __libc_free(void*);
+extern "C" void* malloc(size_t n) {
+  if (s_allocations_before_failure >= 0 && s_allocations_before_failure-- == 0) return nullptr;
+  s_live++;
+  return __libc_malloc(n);
+}
+extern "C" void free(void* p) {
+  if (p) s_live--;
+  __libc_free(p);
+}
+
+TEST_F(Rotation, WithoutMemoryNothingIsAccepted) {
+  const std::string set = setText("[" + member(INSTANCE_IDS_A, PUB_INSTANCE_A, 1) + "]"), rot = text(1, 2);
+  const std::vector<uint8_t> set_sig = signWith(SEED_DAK_EPOCH_1, "MECON-AUTHSET-v1", set);
+  const std::vector<uint8_t> rot_sig = signWith(SEED_DAK_EPOCH_1, "MECON-DAKROT-v1", rot);
+  const SetContext c = first(dak1, 1);
+  memcpy(st.dak, dak1.data(), KEY_LEN);
+  st.authority_epoch = 1;
+  const Err set_err[2] = { BAD_AUTHORITY_SIGNATURE, BAD_AUTHORITY_SET };   // the signed bytes, then the parsed text
+  for (int k = 0; k < 2; k++) {
+    s_allocations_before_failure = k;
+    const Err e = acceptSet(set.data(), set.size(), set_sig.data(), c, &out);
+    s_allocations_before_failure = k;
+    const Err r = applyRotation(rot.data(), rot.size(), rot_sig.data(), dep.data(), &st);
+    s_allocations_before_failure = -1;
+    EXPECT_EQ(set_err[k], e) << k;
+    EXPECT_EQ(UNTRUSTED_AUTHORITY_KEY, r) << k;
+    EXPECT_EQ(1u, st.authority_epoch) << k;
+  }
+}
+
+TEST_F(Rotation, WhatACheckAllocatesIsFreed) {
+  const std::string set = setText("[" + member(INSTANCE_IDS_A, PUB_INSTANCE_A, 1) + "]"), rot = text(1, 2);
+  const std::vector<uint8_t> set_sig = signWith(SEED_DAK_EPOCH_1, "MECON-AUTHSET-v1", set);
+  const std::vector<uint8_t> rot_sig = signWith(SEED_DAK_EPOCH_1, "MECON-DAKROT-v1", rot);
+  const SetContext c = first(dak1, 1);
+  memcpy(st.dak, dak1.data(), KEY_LEN);
+  st.authority_epoch = 1;
+  const long before = s_live;
+  const Err e = acceptSet(set.data(), set.size(), set_sig.data(), c, &out);
+  const Err r = applyRotation(rot.data(), rot.size(), rot_sig.data(), dep.data(), &st);
+  const long after = s_live;
+  EXPECT_EQ(OK, e);
+  EXPECT_EQ(OK, r);
+  EXPECT_EQ(before, after);
+}
+#endif
+
 int main(int argc, char** argv) {
   ::testing::InitGoogleTest(&argc, argv);
   return RUN_ALL_TESTS();

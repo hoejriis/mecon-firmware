@@ -376,6 +376,344 @@ TEST(DepRecord, MembershipRules) {
   EXPECT_EQ(OK, checkMembership(r, s));
 }
 
+// ---- the limits of both frames, and every check of a frame on its own (Issue #205)
+
+struct RecordRoom { Record rec; uint8_t after[64]; };   // what a count too large would write past the record
+struct MarksRoom { Marks marks; uint8_t after[64]; };
+
+static void putLength(std::vector<uint8_t>& b) {
+  const size_t payload = b.size() - FRAME_OVERHEAD;
+  b[8] = (uint8_t)payload;
+  b[9] = (uint8_t)(payload >> 8);
+}
+
+// The frame with its length field and CRC put right again, decoded into a record that held something else.
+static bool decodesAs(std::vector<uint8_t> b, RecordRoom* room) {
+  putLength(b);
+  reseal(b);
+  memset(room, 0xEE, sizeof(*room));
+  const char* t;
+  uint32_t g;
+  const bool ok = decodeRecord(b.data(), b.size(), &room->rec, &t, &g);
+  for (uint8_t x : room->after) EXPECT_EQ(0xEE, x);
+  return ok;
+}
+
+static bool decodesAs(std::vector<uint8_t> b, MarksRoom* room) {
+  putLength(b);
+  reseal(b);
+  memset(room, 0xEE, sizeof(*room));
+  uint32_t g;
+  const bool ok = decodeMarks(b.data(), b.size(), &room->marks, &g);
+  for (uint8_t x : room->after) EXPECT_EQ(0xEE, x);
+  return ok;
+}
+
+// A frame into a buffer of exactly cap bytes: the length, and nothing written past it.
+template <typename Encode>
+static size_t encodedInto(size_t cap, Encode encode) {
+  std::vector<uint8_t> b(MAX_FRAME + 64, 0xEE);
+  const size_t n = encode(b.data(), cap);
+  for (size_t i = cap; i < b.size(); i++) EXPECT_EQ(0xEE, b[i]) << "byte " << i << " of a buffer of " << cap;
+  return n;
+}
+
+// Where the sample's fields stand in its frame.
+const size_t AT_NAME_LEN = 10 + 1 + ID_LEN, NAME = 12;   // "Example mesh"
+const size_t AT_HAS_UNLOCK = AT_NAME_LEN + 1 + NAME + KEY_LEN + 16;
+const size_t AT_SET_LEN = AT_HAS_UNLOCK + 1 + UNLOCK_LEN + SIG_LEN;
+static const size_t AT_ROLES = AT_SET_LEN + 2 + strlen(SET_TEXT);   // the count, then two bytes each
+static const size_t AT_ADM = AT_ROLES + 1 + 2 * 2;                  // the count, then 20 bytes each
+
+// Every byte of the record comes back, whatever the destination held: what the frame does not carry is zero.
+TEST(DepRecord, TheSmallestAndTheLargestRecordComeBackWhole) {
+  Record small = sample(), large = sample();
+  memset(small.deployment_name + 1, 0, MAX_NAME);
+  small.set_len = 1;
+  small.n_roles = small.n_adm = 0;
+  memset(small.roles, 0, sizeof(small.roles));
+  memset(small.adm, 0, sizeof(small.adm));
+  memset(large.deployment_name, 'n', MAX_NAME);
+  large.set_len = (uint16_t)MAX_SET_TEXT;
+  large.n_roles = MAX_ROLES;
+  for (int i = 0; i < MAX_ROLES; i++) large.roles[i] = { (uint8_t)i, (uint8_t)(i % 3) };
+  large.n_adm = MAX_MEMBERS;
+  for (int i = 0; i < MAX_MEMBERS; i++) {
+    memset(large.adm[i].instance_id, 0x10 + i, ID_LEN);
+    large.adm[i].admitted_revision = 0x01020304u * (i + 1);
+  }
+  const std::string text(MAX_SET_TEXT, 's');
+  for (const Record& r : { small, sample(), large }) {
+    std::vector<uint8_t> b(MAX_FRAME);
+    b.resize(encodeRecord(r, text.data(), 0x01020304u, b.data(), b.size()));
+    RecordRoom d;
+    memset(&d, 0xEE, sizeof(d));
+    const char* t;
+    uint32_t g;
+    ASSERT_TRUE(decodeRecord(b.data(), b.size(), &d.rec, &t, &g));
+    EXPECT_EQ(0, memcmp(&r, &d.rec, sizeof(Record)));
+    EXPECT_EQ(0x01020304u, g);
+    EXPECT_EQ(0, memcmp(text.data(), t, r.set_len));
+  }
+  std::vector<uint8_t> b(MAX_FRAME);
+  EXPECT_EQ(MAX_FRAME, encodeRecord(large, text.data(), 1, b.data(), b.size()));
+}
+
+TEST(DepRecord, ABufferThatIsTooSmallIsNotOverrun) {
+  const Record r = sample();
+  auto encode = [&](uint8_t* out, size_t cap) { return encodeRecord(r, SET_TEXT, 1, out, cap); };
+  const size_t n = frame(r, 1).size();
+  for (size_t cap = 0; cap < n; cap++) EXPECT_EQ(0u, encodedInto(cap, encode)) << cap;
+  EXPECT_EQ(n, encodedInto(n, encode));
+}
+
+TEST(DepRecord, EncodeRefusesEveryCountOutOfRange) {
+  std::vector<uint8_t> b(2 * MAX_FRAME);   // room enough: the field is what is refused
+  const std::string text(MAX_SET_TEXT + 1, 's');
+  auto refused = [&](const Record& r, const char* t) { return encodeRecord(r, t, 1, b.data(), b.size()) == 0; };
+  Record r = sample();
+  EXPECT_FALSE(refused(r, text.data()));
+  EXPECT_TRUE(refused(r, nullptr));
+  r.set_len = 0;
+  EXPECT_TRUE(refused(r, text.data()));
+  r.set_len = (uint16_t)(MAX_SET_TEXT + 1);
+  EXPECT_TRUE(refused(r, text.data()));
+  r = sample();
+  r.roles[1].role = ROLE_LOCAL + 1;
+  EXPECT_TRUE(refused(r, text.data()));
+  r = sample();
+  r.n_roles = MAX_ROLES + 1;
+  r.adm[0].instance_id[0] = 0;   // what would be read as the eleventh role is a valid one
+  EXPECT_TRUE(refused(r, text.data()));
+  RecordRoom room;
+  memset(&room, 0, sizeof(room));
+  room.rec = sample();
+  room.rec.n_adm = MAX_MEMBERS + 1;
+  EXPECT_TRUE(refused(room.rec, text.data()));
+}
+
+// Each frame is whole and carries a right CRC and length: only the field's own check can refuse it.
+TEST(DepRecord, DecodeRefusesEveryFieldOutOfRange) {
+  const auto good = frame(sample(), 1);
+  RecordRoom d;
+  ASSERT_TRUE(decodesAs(good, &d));
+  ASSERT_EQ(NAME, good[AT_NAME_LEN]);
+  ASSERT_EQ(1, good[AT_HAS_UNLOCK]);
+  ASSERT_EQ(strlen(SET_TEXT), good[AT_SET_LEN]);
+  ASSERT_EQ(2, good[AT_ROLES]);
+  ASSERT_EQ(2, good[AT_ADM]);
+
+  auto b = good;   // no name
+  b[AT_NAME_LEN] = 0;
+  b.erase(b.begin() + AT_NAME_LEN + 1, b.begin() + AT_NAME_LEN + 1 + NAME);
+  EXPECT_FALSE(decodesAs(b, &d));
+  b = good;   // a name of one byte too many
+  b[AT_NAME_LEN] = MAX_NAME + 1;
+  b.insert(b.begin() + AT_NAME_LEN + 1, MAX_NAME + 1 - NAME, 'n');
+  EXPECT_FALSE(decodesAs(b, &d));
+  b = good;   // neither with nor without an unlock secret
+  b[AT_HAS_UNLOCK] = 2;
+  EXPECT_FALSE(decodesAs(b, &d));
+  b = good;   // no set
+  b[AT_SET_LEN] = 0;
+  b.erase(b.begin() + AT_SET_LEN + 2, b.begin() + AT_ROLES);
+  EXPECT_FALSE(decodesAs(b, &d));
+  b = good;   // a set of one byte too many
+  b[AT_SET_LEN] = (uint8_t)(MAX_SET_TEXT + 1);
+  b[AT_SET_LEN + 1] = (uint8_t)((MAX_SET_TEXT + 1) >> 8);
+  b.insert(b.begin() + AT_SET_LEN + 2, MAX_SET_TEXT + 1 - strlen(SET_TEXT), 's');
+  EXPECT_FALSE(decodesAs(b, &d));
+  b = good;   // eleven roles
+  b[AT_ROLES] = MAX_ROLES + 1;
+  b.insert(b.begin() + AT_ROLES + 1, 2 * (MAX_ROLES + 1 - 2), 0);
+  EXPECT_FALSE(decodesAs(b, &d));
+  b = good;   // a role that does not exist
+  b[AT_ROLES + 2] = ROLE_LOCAL + 1;
+  EXPECT_FALSE(decodesAs(b, &d));
+  b = good;   // nine admissions
+  b[AT_ADM] = MAX_MEMBERS + 1;
+  b.insert(b.begin() + AT_ADM + 1, (ID_LEN + 4) * (MAX_MEMBERS + 1 - 2), 0);
+  EXPECT_FALSE(decodesAs(b, &d));
+  b = good;   // it ends before the count of admissions
+  b.erase(b.begin() + AT_ADM, b.end() - 4);
+  EXPECT_FALSE(decodesAs(b, &d));
+
+  const char* t;
+  uint32_t g;
+  EXPECT_FALSE(decodeRecord(nullptr, 100, &d.rec, &t, &g));
+}
+
+TEST(DepRecord, GenerationZeroCountsAndTheFirstCopyWinsATie) {
+  Loaded l;
+  loadRecord(NONE, NONE, &l);
+  EXPECT_EQ(-1, l.slot);   // what removalOrder reads as no winner
+  EXPECT_EQ(0u, l.generation);
+  const auto zero = frame(sample(), 0), a = frame(sample(1), 6), b = frame(sample(2), 6);
+  loadRecord(NONE, copyOf(zero), &l);
+  EXPECT_EQ(LS_OK, l.state);
+  EXPECT_EQ(1, l.slot);
+  loadRecord(copyOf(a), copyOf(b), &l);
+  EXPECT_EQ(0, l.slot);
+  EXPECT_EQ(1u, l.rec.provision_revision);
+}
+
+// The admissions are exactly the set's: nothing of a longer set before, and nothing past the set's own count.
+TEST(DepRecord, AdmissionsAreTheSetsAndNoMore) {
+  Record r = sample();
+  AuthoritySet s = setOf(4, { { 0x33, 2 }, { 0x44, 4 } });
+  s.n_members = 1;
+  setAdmissions(&r, s);
+  ASSERT_EQ(1, r.n_adm);
+  EXPECT_EQ(0x33, r.adm[0].instance_id[0]);
+  EXPECT_EQ(2u, r.adm[0].admitted_revision);
+  const Admission none = {};
+  for (int i = 1; i < MAX_MEMBERS; i++) EXPECT_EQ(0, memcmp(&none, &r.adm[i], sizeof(none))) << i;
+}
+
+TEST(DepRecord, MembershipComparesWithTheMembersOwnAdmission) {
+  Record r = sample();
+  memset(r.adm[0].instance_id, 0x50, ID_LEN);
+  memset(r.adm[1].instance_id, 0x90, ID_LEN);
+  r.adm[1].admitted_revision = 2;
+  EXPECT_EQ(OK, checkMembership(r, setOf(4, { { 0x50, 1 }, { 0x90, 2 } })));
+  EXPECT_EQ(BAD_AUTHORITY_SET, checkMembership(r, setOf(4, { { 0x50, 1 }, { 0x90, 1 } })));
+  r.n_adm = 1;   // 0x90 is no longer a member: coming back takes a new admission
+  EXPECT_EQ(BAD_AUTHORITY_SET, checkMembership(r, setOf(4, { { 0x50, 1 }, { 0x90, 2 } })));
+}
+
+static Marks fullMarks() {
+  Marks m;
+  memset(&m, 0, sizeof(m));
+  m.revision = 9;
+  m.n = MAX_MEMBERS;
+  for (int i = 0; i < MAX_MEMBERS; i++) {
+    memset(m.m[i].instance_id, 0x10 + i, ID_LEN);
+    m.m[i].admitted_revision = (uint32_t)i + 1;
+    m.m[i].wm.mark = m.m[i].wm.reserved = 0x01020304u * (i + 1);
+  }
+  return m;
+}
+
+static std::vector<uint8_t> marksFrame(const Marks& m, uint32_t gen = 1) {
+  std::vector<uint8_t> b(MARKS_FRAME);
+  b.resize(encodeMarks(m, gen, b.data(), b.size()));
+  return b;
+}
+
+TEST(DepMarks, NoneAndAFullSetComeBackWhole) {
+  Marks none;
+  memset(&none, 0, sizeof(none));
+  for (const Marks& m : { none, fullMarks() }) {
+    const auto b = marksFrame(m);
+    MarksRoom d;
+    ASSERT_TRUE(decodesAs(b, &d));
+    EXPECT_EQ(0, memcmp(&m, &d.marks, sizeof(Marks)));
+  }
+  EXPECT_EQ(MARKS_FRAME, marksFrame(fullMarks()).size());
+}
+
+TEST(DepMarks, ABufferThatIsTooSmallIsNotOverrun) {
+  const Marks m = fullMarks();
+  auto encode = [&](uint8_t* out, size_t cap) { return encodeMarks(m, 1, out, cap); };
+  for (size_t cap = 0; cap < MARKS_FRAME; cap++) EXPECT_EQ(0u, encodedInto(cap, encode)) << cap;
+  EXPECT_EQ(MARKS_FRAME, encodedInto(MARKS_FRAME, encode));
+  MarksRoom over;
+  memset(&over, 0, sizeof(over));
+  over.marks.n = MAX_MEMBERS + 1;
+  EXPECT_EQ(0u, encodedInto(MAX_FRAME, [&](uint8_t* out, size_t cap) { return encodeMarks(over.marks, 1, out, cap); }));
+}
+
+TEST(DepMarks, DecodeRefusesEveryWrongStructure) {
+  const auto good = marksFrame(marksOf(3, { { 0x10, 1, 100 } }));
+  const size_t at_count = 10 + 4;
+  ASSERT_EQ(1, good[at_count]);
+  MarksRoom d;
+  ASSERT_TRUE(decodesAs(good, &d));
+  auto b = good;   // another magic
+  b[3] = '2';
+  EXPECT_FALSE(decodesAs(b, &d));
+  b = good;   // a spare byte
+  b.insert(b.end() - 4, 0);
+  EXPECT_FALSE(decodesAs(b, &d));
+  b = good;   // it ends where its one member should start
+  b.erase(b.begin() + at_count + 1, b.end() - 4);
+  EXPECT_FALSE(decodesAs(b, &d));
+  b = marksFrame(fullMarks());   // one member more than there is room for, announced by a frame of the right length
+  b[at_count] = MAX_MEMBERS + 1;
+  EXPECT_FALSE(decodesAs(b, &d));
+  uint32_t g;
+  b = good;   // a length field that disagrees with the frame
+  b[8]--;
+  reseal(b);
+  EXPECT_FALSE(decodeMarks(b.data(), b.size(), &d.marks, &g));
+  EXPECT_FALSE(decodeMarks(nullptr, 100, &d.marks, &g));
+}
+
+TEST(DepMarks, NothingIntactStartsAtTheFirstCopyAndGenerationOne) {
+  LoadedMarks l;
+  int slot;
+  uint32_t gen;
+  auto bad = marksFrame(fullMarks());
+  bad[12] ^= 1;
+  for (const Copy& a : { NONE, copyOf(bad) }) {
+    loadMarks(a, NONE, &l);
+    EXPECT_EQ(-1, l.slot);
+    EXPECT_EQ(0u, l.generation);
+    EXPECT_FALSE(l.other_damaged);
+    nextMarksWrite(l, &slot, &gen);
+    EXPECT_EQ(0, slot);
+    EXPECT_EQ(1u, gen);
+  }
+}
+
+TEST(DepMarks, GenerationZeroCountsAndTheFirstCopyWinsATie) {
+  LoadedMarks l;
+  const auto zero = marksFrame(fullMarks(), 0);
+  loadMarks(NONE, copyOf(zero), &l);
+  EXPECT_EQ(LS_OK, l.state);
+  EXPECT_EQ(1, l.slot);
+  const auto a = marksFrame(marksOf(3, { { 0x10, 1, 5 } }), 6), b = marksFrame(marksOf(3, { { 0x10, 1, 7 } }), 6);
+  loadMarks(copyOf(a), copyOf(b), &l);
+  EXPECT_EQ(0, l.slot);
+  EXPECT_EQ(5u, l.marks.m[0].wm.mark);
+}
+
+TEST(DepMarks, LookupStopsAtTheCount) {
+  Marks m = fullMarks();
+  m.n = 2;
+  EXPECT_EQ(1, m.indexOf(m.m[1].instance_id));
+  EXPECT_EQ(-1, m.indexOf(m.m[2].instance_id));
+}
+
+// Leaves something other than zero where the next call keeps its locals.
+__attribute__((noinline)) static void dirtyTheStack() {
+  volatile uint8_t junk[4096];
+  for (size_t i = 0; i < sizeof(junk); i++) junk[i] = 0xEE;
+}
+
+// A new member's reserved mark is 0 as its mark is: anything above it goes to flash and refuses what the member sends.
+TEST(DepMarks, ANewMembersReservedMarkIsZeroToo) {
+  const Marks stored = marksOf(3, { { 0x10, 1, 100 } });
+  const AuthoritySet set = setOf(4, { { 0x22, 4 } });
+  Marks out, want;
+  memset(&want, 0, sizeof(want));
+  want.revision = 4;
+  want.n = 1;
+  memset(want.m[0].instance_id, 0x22, ID_LEN);
+  want.m[0].admitted_revision = 4;
+  dirtyTheStack();
+  EXPECT_EQ(0, reconcileMarks(&stored, set, &out));
+  EXPECT_EQ(0, memcmp(&want, &out, sizeof(out)));
+}
+
+// Admitted at the very revision the marks were reconciled against: its mark was there, and is lost.
+TEST(DepMarks, AMemberOfTheStoredRevisionWithoutAMarkIsBlocked) {
+  const Marks stored = marksOf(3, { { 0x10, 1, 100 } });
+  Marks out;
+  EXPECT_EQ(1, reconcileMarks(&stored, setOf(4, { { 0x22, 3 } }), &out));
+  EXPECT_EQ(MARK_BLOCKED, out.m[0].wm.mark);
+}
+
 int main(int argc, char** argv) {
   ::testing::InitGoogleTest(&argc, argv);
   return RUN_ALL_TESTS();
