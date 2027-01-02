@@ -204,6 +204,8 @@ start_after=0)`, which puts both the `ether` fixture and every node made by `nod
   To make something happen at a known broker time, `Ether.hold_at(t)` lets time advance no further than `t` and
   waits until every node is blocked on its grant; a CLI line sent then is read by the node's first `loop()` after
   `Ether.release()` (`test_lockstep.py`'s deferral test queues two adverts 200 ms apart this way).
+  A command that must come early in a boot needs the hold before the node starts, or a busy host lets the boot run past
+  that time first: `hold_at(t, wait=False)`, start the node, then `hold_at(t)` (`test_advert_budget.py`).
   When a test fails, the `ether` fixture prints the broker's last 40 transmissions
   (sender, start, type, who heard it, who lost it and why) under "Captured stdout teardown".
 
