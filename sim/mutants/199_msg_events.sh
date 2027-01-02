@@ -44,3 +44,5 @@ mutate msg_hold_outlives_its_wait $MSG_EV "  if (since >= g.hold_ms) g.hold_ms =
 mutate msg_held_forwards_use_every_place $MSG_EV "(ev == Debug::E_MSG_DROP || ev == Debug::E_MSG_HOLD)" "ev == Debug::E_MSG_DROP" unit:test_msg_events
 mutate msg_marks_kept_by_a_reused_packet src/Dispatcher.cpp "    pkt->_marks = 0;
   }" "  }" $MSG_SIM::test_a_packet_reused_after_a_forward_is_the_nodes_own_again
+# a packet a bridge reads into a reused pool packet must not keep the marks of its last use
+mutate msg_bridge_keeps_marks src/Packet.cpp "  _marks = 0;   // a pool packet read from a bridge must not keep the marks of what it held before" "" unit:test_msg_events

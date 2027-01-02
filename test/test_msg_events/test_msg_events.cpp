@@ -252,6 +252,18 @@ TEST_F(MsgEventsTest, TheLongestEntriesFit) {
   EXPECT_EQ(ring().size(), 7u);
 }
 
+TEST_F(MsgEventsTest, APacketReadFromABridgeKeepsNoMarksOfItsLastUse) {
+  // a bridge takes a packet from the pool and reads the frame into it (RS232Bridge, ESPNowBridge): what that packet held
+  // or sent on before must not follow it
+  const mesh::Packet src = dm();
+  uint8_t raw[MAX_TRANS_UNIT];
+  const uint8_t len = src.writeTo(raw);
+  mesh::Packet reused = packet(PAYLOAD_TYPE_ADVERT, ROUTE_TYPE_FLOOD);
+  reused._marks = 0xFF;
+  ASSERT_TRUE(reused.readFrom(raw, len));
+  EXPECT_EQ(reused._marks, 0);
+}
+
 int main(int argc, char** argv) {
   ::testing::InitGoogleTest(&argc, argv);
   return RUN_ALL_TESTS();
