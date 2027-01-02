@@ -134,6 +134,18 @@ jobs:
         run: |
           echo "::error::force_fail: shard 0 fails on purpose"
           exit 1
+      # The libraries come from the cache, so the registry is asked only when what they are read from changes
+      # (Issue #277): the ini files, the lock, and the libraries of this repository, which are copied into .pio/libdeps.
+      # An earlier shard's cache under the same hash is safe to start from: each env has its own folder, made from the
+      # same definitions, and only the envs it lacks are fetched.
+      - id: envset
+        run: echo "hash=$(echo "${{ matrix.shard.envs }}" | sha256sum | cut -c1-16)" >> "$GITHUB_OUTPUT"
+      - id: libs
+        uses: actions/cache/restore@v4
+        with:
+          path: .pio/libdeps
+          key: pio-libdeps-v1-all-${{ hashFiles('platformio.ini', 'variants/*/platformio.ini', 'ci/lib-lock.json', 'arch/**', 'lib/**/library.json') }}-${{ steps.envset.outputs.hash }}
+          restore-keys: pio-libdeps-v1-all-${{ hashFiles('platformio.ini', 'variants/*/platformio.ini', 'ci/lib-lock.json', 'arch/**', 'lib/**/library.json') }}-
       - name: Build shard ${{ matrix.shard.id }}
         run: |
           set -o pipefail   # a failed build must fail its `if`, not be hidden by tee
@@ -157,8 +169,9 @@ jobs:
               echo "FAIL $env" >> results.txt; failed+=("$env")
               { echo "=== $env (core directory: ${dir:-default})"; tail -n 40 env.log; } >> fail-tails.txt
             fi
-            # A shard builds up to 14 envs, and some runner images have too little disk to keep them all.
-            rm -rf ".pio/build/$env" ".pio/libdeps/$env"
+            # A shard builds up to 14 envs, and some runner images have too little disk to keep all their builds. The
+            # libraries stay for the cache: about 25 MB an env, under 400 MB a shard.
+            rm -rf ".pio/build/$env"
             echo "::endgroup::"
           done
           # The failed envs' last lines again, at the end: an env built early in the shard is otherwise far above the tail
@@ -168,6 +181,11 @@ jobs:
           cat results.txt
           if [ "$infra" = 1 ]; then exit 1; fi   # pio_fetch.py has said which env and why
           # The verdict job decides pass/fail against ci/known-upstream-failures.txt.
+      - if: steps.libs.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: .pio/libdeps
+          key: ${{ steps.libs.outputs.cache-primary-key }}
       - if: always()
         uses: forgejo/upload-artifact@v4
         with:

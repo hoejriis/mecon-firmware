@@ -123,6 +123,18 @@ jobs:
       - uses: actions/checkout@v4
         with:
           ref: ${{ github.event.review && github.event.pull_request.head.sha || '' }}
+      # The libraries come from the cache, so the registry is asked only when what they are read from changes
+      # (Issue #277): the ini files, the lock, and the libraries of this repository, which are copied into .pio/libdeps.
+      # A group's envs differ between changes. An earlier group's cache under the same hash is safe to start from: each
+      # env has its own folder, made from the same definitions, and only the envs it lacks are fetched.
+      - id: envset
+        run: echo "hash=$(echo "$ENVS" | sha256sum | cut -c1-16)" >> "$GITHUB_OUTPUT"
+      - id: libs
+        uses: actions/cache/restore@v4
+        with:
+          path: .pio/libdeps
+          key: pio-libdeps-v1-boards-${{ hashFiles('platformio.ini', 'variants/*/platformio.ini', 'ci/lib-lock.json', 'arch/**', 'lib/**/library.json') }}-${{ steps.envset.outputs.hash }}
+          restore-keys: pio-libdeps-v1-boards-${{ hashFiles('platformio.ini', 'variants/*/platformio.ini', 'ci/lib-lock.json', 'arch/**', 'lib/**/library.json') }}-
       # The locked library set first (ci/lib-lock.json, tools/lib_lock.py): PlatformIO keeps an installed library that
       # satisfies a lib_deps range, so the build links exactly these, whatever the registry offers today.
       - name: Libraries from the lock
@@ -130,6 +142,11 @@ jobs:
       - name: PlatformIO packages, with retries
         # After the lock, whose libraries it must find in place; before the first build, so a download outage fails here as infrastructure, not as a broken build
         run: for env in $ENVS; do python3 tools/pio_fetch.py "$env"; done
+      - if: steps.libs.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: .pio/libdeps
+          key: ${{ steps.libs.outputs.cache-primary-key }}
       - name: Rebuild the Arduino IDF libraries (Heltec V3 and V4 envs; skipped for the rest)
         run: for env in $ENVS; do bin/idf5_libs.sh "$env"; done
       - name: Build

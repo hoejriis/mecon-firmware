@@ -77,9 +77,22 @@ jobs:
       - name: Setup Build Environment
         uses: ./.github/actions/setup-build-environment
 
+      # The libraries come from the cache, so the registry is asked only when what they are read from changes
+      # (Issue #277): the ini files, the lock, and the libraries of this repository, which are copied into .pio/libdeps.
+      - id: libs
+        uses: actions/cache/restore@v4
+        with:
+          path: .pio/libdeps
+          key: pio-libdeps-v1-prbuild-${{ hashFiles('platformio.ini', 'variants/*/platformio.ini', 'ci/lib-lock.json', 'arch/**', 'lib/**/library.json') }}-${{ matrix.environment }}
       - name: Rebuild the Arduino IDF libraries (Heltec V3 and V4 envs only)
         run: |
           bin/idf5_libs.sh ${{ matrix.environment }}
 
       - name: Build ${{ matrix.environment }}
         run: pio run ${PIO_JOBS:+-j $PIO_JOBS} -e ${{ matrix.environment }}
+
+      - if: steps.libs.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: .pio/libdeps
+          key: ${{ steps.libs.outputs.cache-primary-key }}

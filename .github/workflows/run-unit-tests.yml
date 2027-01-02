@@ -39,6 +39,24 @@ jobs:
         run: |
           python3 -m pytest -q tools/tests
 
+      # The libraries come from the cache, so the registry is asked only when what they are read from changes
+      # (Issue #277): the ini files, the lock, and the libraries of this repository, which are copied into .pio/libdeps.
+      - id: libs
+        uses: actions/cache/restore@v4
+        with:
+          path: .pio/libdeps
+          key: pio-libdeps-v1-unit-${{ hashFiles('platformio.ini', 'variants/*/platformio.ini', 'ci/lib-lock.json', 'arch/**', 'lib/**/library.json') }}
+
+      - name: PlatformIO packages, with retries
+        # Before the tests, so the libraries are saved even when a test fails
+        run: python3 tools/pio_fetch.py native native_kiss_modem
+
+      - if: steps.libs.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: .pio/libdeps
+          key: ${{ steps.libs.outputs.cache-primary-key }}
+
       - name: Run Unit Tests
         run: pio test -e native -e native_kiss_modem -vv
 

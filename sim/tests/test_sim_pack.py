@@ -123,6 +123,8 @@ def test_the_programs_are_built_once_either_in_the_build_job_or_in_the_one_shard
     shared = "needs.plan.outputs.build != 'none'"
     own, *work = jobs["build"]["steps"]
     assert own["if"] == "needs.plan.outputs.build == 'none'" and own["run"].startswith("echo ")
+    assert all(s["if"].startswith(shared) for s in work)   # the library cache's steps too
+    work = [s for s in work if not s.get("uses", "").startswith("actions/cache/")]
     assert len(work) == 3 and [s["if"] for s in work] == [shared] * 3
     steps = [s for s in jobs["sim"]["steps"] if "sim-programs" in str(s) or "build_all" in str(s)]
     assert [s["if"] for s in steps] == ["needs.plan.outputs.build == 'none'"] + ["needs.plan.outputs.build != 'none'"] * 2

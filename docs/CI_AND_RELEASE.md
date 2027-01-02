@@ -80,6 +80,10 @@ Do not push again to retry a shard. When its failure is not caused by the change
 
 The `sim` line of the run keeps its first result; the gate's log says which attempt it read. Rerun a shard once: a second failure is a bug, or a flaky test with an Issue of its own.
 
+### Libraries from the cache
+
+The workflows that build or test (`sim-tests.yml`, `mutation.yml`, `target-boards.yml`, `all-boards.yml`, `pr-build-check.yml`, `run-unit-tests.yml`) keep `.pio/libdeps` in the actions cache, so a job whose libraries have not changed installs none from the PlatformIO registry. The cache key is a hash of `platformio.ini`, the `variants/*/platformio.ini` files, `ci/lib-lock.json`, `arch/` and the `library.json` files under `lib/`, with the job and, where they differ between runs, its environments. A library named by a version range therefore stays at the cached version until one of these files changes. To fetch everything again, raise the `v1` in the keys. Platforms and tools are not in this cache, and release builds (`signed-release.yml`) use none.
+
 ## Other workflows
 
 | Workflow | Trigger | What it does |

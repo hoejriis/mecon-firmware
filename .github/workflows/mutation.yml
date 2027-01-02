@@ -156,9 +156,21 @@ jobs:
       - uses: actions/checkout@v4
         with:
           ref: ${{ github.event.review && github.event.pull_request.head.sha || '' }}
+      # The libraries come from the cache, so the registry is asked only when what they are read from changes
+      # (Issue #277): the ini files, the lock, and the libraries of this repository, which are copied into .pio/libdeps.
+      - id: libs
+        uses: actions/cache/restore@v4
+        with:
+          path: .pio/libdeps
+          key: pio-libdeps-v1-mutation-${{ hashFiles('platformio.ini', 'variants/*/platformio.ini', 'ci/lib-lock.json', 'arch/**', 'lib/**/library.json', 'sim/build.sh') }}
       - name: PlatformIO packages, with retries
         # Before the first build, so a download outage fails here as infrastructure, not as "does not build" (#258).
         run: python3 tools/pio_fetch.py $(sim/build.sh --envs) native native_kiss_modem
+      - if: steps.libs.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: .pio/libdeps
+          key: ${{ steps.libs.outputs.cache-primary-key }}
       - name: Mutants ${{ matrix.mutant.m }} must all be killed
         run: |
           status=0
