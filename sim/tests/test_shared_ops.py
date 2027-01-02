@@ -50,9 +50,11 @@ ROWS = {
     "audit.list": READ, "debug.list": (OK, ("refused", "enrolled-unsigned")), "cli.run": WRITE,
     "net.profile.clear": WRITE, "net.restart": (None, None),   # it cuts the links: test_net_profile_ops.py
     "mqtt.profile.anchor": WRITE,
+    "diag.wifi.scan": (OK, ("refused", "enrolled-unsigned")),   # as debug.list, with the private class
 }
 NETWORK = {"net.profile.clear", "net.restart", "mqtt.profile.anchor"}   # on a build with a network only
-NOT_OFFERED = {"room_server": {"rf.request"} | NETWORK}
+WIFI = {"diag.wifi.scan"}   # on a build with Wi-Fi only
+NOT_OFFERED = {"room_server": {"rf.request"} | NETWORK | WIFI}
 
 
 def table():
@@ -101,7 +103,7 @@ def test_the_shared_table_answers_alike_on_every_transport(ether, nodes, kind, e
             continue
         r = d.i.request(op)
         got = (r["status"], r.get("error"))
-        if kind == "room_server" and op in NETWORK:
+        if kind == "room_server" and op in NETWORK | WIFI:
             want = ("unknown-op", None)
         if got != want:
             wrong[op] = (want, got)
