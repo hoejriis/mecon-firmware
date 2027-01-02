@@ -2,6 +2,9 @@
 // The device interface on the Companion (docs/contract/DEVICE_INTERFACE.md): CMD_MECON (0x7F) frames over USB and
 // BLE are reassembled per transport, dispatched through the interface core (src/helpers/iface/) with the caller's
 // real context, and the results are queued per transport and handed out one frame per loop pass.
+#if defined(ENABLE_MECON_IFACE) && (!defined(MAX_GROUP_CHANNELS) || MAX_GROUP_CHANNELS < 1)
+  #error "ENABLE_MECON_IFACE on a Companion needs MAX_GROUP_CHANNELS of 1 or more: the interface offers the channel operations"
+#endif
 #include <helpers/iface/NetProfileOps.h>
 #include <stddef.h>
 #include <stdint.h>

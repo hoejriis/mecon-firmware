@@ -115,7 +115,6 @@ const OpEntry OPS[] = {
 #if defined(SIM_FREE_HEAP) && defined(UPD_LORA)
   {"update.lora.frame", opUpdLoraFrame, PRIV_READ, false, OFFER_NEVER},
 #endif
-#ifdef MAX_GROUP_CHANNELS
   // The native contact table (OPERATIONS.md section 5.1): no shared secret in a read, no grant in a write.
   {"contact.list", opContList, PRIV_READ, false},
   {"contact.get", opContGet, PRIV_READ, false},
@@ -138,7 +137,6 @@ const OpEntry OPS[] = {
   {"identity.delegate.put", opDelegatePut, PRIV_WRITE, false},
   {"identity.delegate.delete", opDelegateDelete, PRIV_WRITE, true},
   {"identity.delegate.list", opDelegateList, PRIV_READ, false},
-#endif
 };
 
 }  // namespace
@@ -418,10 +416,7 @@ static bool resetScope(void* user, ResetScope s, uint8_t caller) {
 static void resetReboot(void* user) { static_cast<MeconIface*>(user)->rebootSoon(); }
 
 ResetHost MeconIface::resetHost() {
-  uint16_t scopes = (1u << RS_RADIO) | (1u << RS_CONTACTS) | (1u << RS_FACTORY);
-#ifdef MAX_GROUP_CHANNELS
-  scopes |= 1u << RS_CHANNELS;
-#endif
+  uint16_t scopes = (1u << RS_RADIO) | (1u << RS_CONTACTS) | (1u << RS_CHANNELS) | (1u << RS_FACTORY);
 #if defined(BLE_PIN_CODE)
   scopes |= 1u << RS_BONDS;
 #endif
@@ -432,22 +427,12 @@ ResetHost MeconIface::resetHost() {
 }
 
 InboxHost MeconIface::inboxHost() {
-#ifdef MAX_GROUP_CHANNELS
-  const bool channels = true;
-#else
-  const bool channels = false;
-#endif
-  return InboxHost{&_inbox, _epoch, (uint32_t)millis(), msgDeliver, channels, this};
+  return InboxHost{&_inbox, _epoch, (uint32_t)millis(), msgDeliver, /*has_channels*/ true, this};
 }
 
 MessageHost MeconIface::messageHost(bool create) {
   if (create && !_messages) _messages = new (std::nothrow) MessageTable();
-#ifdef MAX_GROUP_CHANNELS
-  const bool channels = true;
-#else
-  const bool channels = false;
-#endif
-  return MessageHost{_messages, MAX_TEXT_LEN, channels, msgDirect, msgChannel, msgClock, confirmJobId, scopeOf, _epoch, millis(), this};
+  return MessageHost{_messages, MAX_TEXT_LEN, /*has_channels*/ true, msgDirect, msgChannel, msgClock, confirmJobId, scopeOf, _epoch, millis(), this};
 }
 
 // A message event goes where a job event goes: its data names no recipient and no text. One a pass, on the loop's own
@@ -621,11 +606,7 @@ int MeconIface::contProtect(void* user, const uint8_t* key, bool on) {
 // ---- channels: the native table
 
 ChannelHost MeconIface::channelHost() {
-#ifdef MAX_GROUP_CHANNELS
   return ChannelHost{MAX_GROUP_CHANNELS, chanGet, chanSet, chanFind, this};
-#else
-  return ChannelHost{0, chanGet, chanSet, chanFind, this};
-#endif
 }
 
 bool MeconIface::chanGet(void* user, int slot, ChannelInfo& out) {
@@ -1202,21 +1183,17 @@ void MeconIface::inventoryTick(uint32_t now) {
   char* data = static_cast<char*>(malloc(INV_DATA));
   char* ev = static_cast<char*>(malloc(INV_EVENT));
   if (!data || !ev) { free(data); free(ev); _inv_next = now + 1000; return; }   // no heap now: try again in a second
-  int channels = 0, ch_cap = 0;
-#ifdef MAX_GROUP_CHANNELS
-  ch_cap = MAX_GROUP_CHANNELS;
+  int channels = 0;
   {
     ChannelDetails ch;
     for (int i = 0; i < MAX_GROUP_CHANNELS; i++)
       if (_mesh->getChannel(i, ch) && ch.name[0]) channels++;
     Iface::wipe(&ch, sizeof(ch));   // the copy holds a channel's secret
   }
-#endif
   InventoryPage page(data, INV_DATA);
-  bool ok = page.begin(_inv_snapshot, ++_inv_part, _mesh->getNumContacts(), _mesh->getContactCapacity(), channels, ch_cap);
+  bool ok = page.begin(_inv_snapshot, ++_inv_part, _mesh->getNumContacts(), _mesh->getContactCapacity(), channels, MAX_GROUP_CHANNELS);
   char entry[400];
   bool full = false, done = false;
-#ifdef MAX_GROUP_CHANNELS
   for (; ok && _inv_channel < MAX_GROUP_CHANNELS; _inv_channel++) {
     ChannelDetails ch;
     const bool got = _mesh->getChannel(_inv_channel, ch);
@@ -1229,7 +1206,6 @@ void MeconIface::inventoryTick(uint32_t now) {
     if (!w.ok()) continue;
     if (!page.add(entry, w.size())) { full = true; break; }   // this channel opens the next page
   }
-#endif
   while (ok && !full) {
     const int before = _inv_cursor;
     ContactInfo c;

@@ -72,7 +72,7 @@ Each board and role is a PlatformIO environment. The project's build flags:
 
 | Flag | Effect |
 |---|---|
-| `ENABLE_MECON_IFACE` | Compiles the device interface into a Companion, Repeater or Room server. Also turns off BLE DFU and stock `start ota` |
+| `ENABLE_MECON_IFACE` | Compiles the device interface into a Companion, Repeater or Room server. Also turns off BLE DFU and stock `start ota`. A Companion needs `MAX_GROUP_CHANNELS` with it, or the build stops |
 | `ENABLE_MQTT` | The MQTT controller, and on ESP32 the device-side download for updates |
 | `ENABLE_CONNMODE` | The BLE-or-Wi-Fi standalone Companion, used together with `ENABLE_WIFI_INTERFACE`, `BLE_PIN_CODE` and `ENABLE_USB_INTERFACE` |
 | `CONTACTS_STOCK_ARRAY` | Keeps stock's fixed contact array instead of the adaptive store |
