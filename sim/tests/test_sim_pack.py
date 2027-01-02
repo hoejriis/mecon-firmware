@@ -120,14 +120,43 @@ def test_every_output_of_the_packing_leaves_the_plan_job():
 
 def test_the_programs_are_built_once_either_in_the_build_job_or_in_the_one_shard():
     jobs = _jobs()
-    assert jobs["build"]["if"] == "needs.plan.outputs.build != 'none'"
-    # a skipped build job must not skip the shard that builds for itself, and a failed one must stop the shards
-    cond = jobs["sim"]["if"]
-    assert "!cancelled()" in cond and "needs.plan.result == 'success'" in cond
-    assert "(needs.build.result == 'success' || needs.plan.outputs.build == 'none')" in cond
+    shared = "needs.plan.outputs.build != 'none'"
+    own, *work = jobs["build"]["steps"]
+    assert own["if"] == "needs.plan.outputs.build == 'none'" and own["run"].startswith("echo ")
+    assert len(work) == 3 and [s["if"] for s in work] == [shared] * 3
     steps = [s for s in jobs["sim"]["steps"] if "sim-programs" in str(s) or "build_all" in str(s)]
     assert [s["if"] for s in steps] == ["needs.plan.outputs.build == 'none'"] + ["needs.plan.outputs.build != 'none'"] * 2
-    assert steps[0]["run"] == "sim/build_all.sh" and "sim/build_all.sh" in jobs["build"]["steps"][1]["run"]
+    assert steps[0]["run"] == "sim/build_all.sh" and "sim/build_all.sh" in work[1]["run"]
+
+
+def test_no_job_the_shards_need_is_skipped_when_there_is_work():
+    # the forge skips a job with a matrix from `needs` when a needed job was skipped, whatever its `if` says (run 1293)
+    jobs = _jobs()
+    assert jobs["sim"]["needs"] == ["plan", "build"] and "if" not in jobs["plan"]
+    assert jobs["build"]["if"] == "needs.plan.outputs.mode != 'none'"
+    assert jobs["sim"]["if"] == ("${{ !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.mode != 'none'"
+                                 " && needs.build.result == 'success' }}")
+
+
+@pytest.mark.parametrize("plan,build,sim,code", [
+    ("success", "success", "success", 0),
+    ("success", "success", "skipped", 1),
+    ("success", "skipped", "skipped", 1),
+    ("success", "success", "", 1),
+    # red already, by the job that failed
+    ("success", "success", "failure", 0),
+    ("success", "failure", "skipped", 0),
+    ("success", "success", "cancelled", 0),
+])
+def test_a_planned_run_that_ran_no_test_fails(plan, build, sim, code):
+    job = _jobs()["tests-ran"]
+    assert job["needs"] == ["plan", "build", "sim"]
+    assert job["if"] == "${{ !cancelled() && needs.plan.outputs.mode != 'none' }}"
+    step, = job["steps"]
+    assert step["env"] == {n.upper(): "${{ needs.%s.result }}" % n for n in job["needs"]}
+    done = subprocess.run(["bash", "-e", "-c", step["run"]], capture_output=True, text=True,
+                          env={"PATH": os.environ["PATH"], "PLAN": plan, "BUILD": build, "SIM": sim})
+    assert done.returncode == code, done.stdout
 
 
 def test_the_build_script_builds_every_sim_environment_and_fails_with_the_build(tmp_path):

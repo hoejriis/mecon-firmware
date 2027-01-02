@@ -7,8 +7,8 @@
 arguments. Prints the plan job's outputs, one name=value per line:
 
 - mode: the plan's first word. files: the test files of a list.
-- build: `shared` when the `build` job builds the simulator programs and every shard takes them from there; `none` when there is
-  no `build` job, because a run of one job builds them itself. A job of its own for a test or two ran 12 seconds after a build
+- build: `shared` when the `build` job builds the simulator programs and every shard takes them from there; `none` when the
+  `build` job has nothing to do, because a run of one job builds them itself. A job of its own for a test or two ran 12 seconds after a build
   of 6 to 13 minutes.
 - count, shards: the matrix of the `sim` job ([{"id": 0, "of": 5, "nightly": false}, ...]).
 

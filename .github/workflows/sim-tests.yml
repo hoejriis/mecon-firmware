@@ -111,23 +111,30 @@ jobs:
 
   build:
     # The sim_* environments, built once for every shard: the shards take the programs from here. A run of one job builds
-    # them in that job instead (ci/sim_pack.py).
+    # them in that job instead (ci/sim_pack.py); this job then passes without doing anything. It must not be skipped: the
+    # forge skips a job whose matrix comes from `needs` when a job it needs was skipped, whatever its `if` says, so `sim`
+    # would run no test and the run would still pass (run 1293).
     needs: plan
-    if: needs.plan.outputs.build != 'none'
-    # no work: skipped on the short lane, not queued behind builds
+    if: needs.plan.outputs.mode != 'none'
+    # no work: on the short lane, not queued behind builds
     runs-on: ${{ needs.plan.outputs.build == 'none' && 'short' || 'mecon-fw-ci' }}
     timeout-minutes: 90   # one build of every sim env; slow on a loaded 2-CPU runner
     steps:
-      - uses: actions/checkout@v4
+      - if: needs.plan.outputs.build == 'none'
+        run: echo "the one sim job builds the programs itself"
+      - if: needs.plan.outputs.build != 'none'
+        uses: actions/checkout@v4
         with:
           ref: ${{ github.event.review && github.event.pull_request.head.sha || '' }}
-      - name: Build every sim_* environment
+      - if: needs.plan.outputs.build != 'none'
+        name: Build every sim_* environment
         run: |
           sim/build_all.sh
           # an artifact drops the executable bit: the programs travel in a tar
           tar -cf sim-programs.tar .pio/build/sim_*/program
           tar -tf sim-programs.tar | wc -l
-      - uses: forgejo/upload-artifact@v4
+      - if: needs.plan.outputs.build != 'none'
+        uses: forgejo/upload-artifact@v4
         with:
           name: sim-programs
           path: sim-programs.tar
@@ -139,8 +146,7 @@ jobs:
     # A failed shard is rerun alone (docs/CI_AND_RELEASE.md, "A failed simulator shard"); the gate finds the shards by this name.
     name: sim (${{ matrix.shard.id }} of ${{ matrix.shard.of }})
     needs: [plan, build]
-    # A skipped build is no failure here: a run of one job builds for itself.
-    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.mode != 'none' && (needs.build.result == 'success' || needs.plan.outputs.build == 'none') }}
+    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.mode != 'none' && needs.build.result == 'success' }}
     # No work: skipped on the short lane, not queued behind builds. The nightly's shards go to the nightly runners.
     runs-on: ${{ needs.plan.outputs.mode == 'none' && 'short' || (matrix.shard.nightly && fromJSON('["mecon-fw-ci", "nightly"]') || 'mecon-fw-ci') }}
     # The suite takes about 3 hours of tests in one job, so it runs in shards split by test on measured times (sim/shard.py,
@@ -201,6 +207,25 @@ jobs:
           path: night-${{ matrix.shard.id }}.xml
           if-no-files-found: ignore   # a shard whose build failed has none
           retention-days: 3
+
+  tests-ran:
+    # A plan with work whose `sim` was skipped ran no test, and a skipped job passes the gate: fail here. After a failed or
+    # cancelled build or shard the run is red already, and this job adds nothing.
+    needs: [plan, build, sim]
+    if: ${{ !cancelled() && needs.plan.outputs.mode != 'none' }}
+    runs-on: short
+    timeout-minutes: 15
+    steps:
+      - env:
+          PLAN: ${{ needs.plan.result }}
+          BUILD: ${{ needs.build.result }}
+          SIM: ${{ needs.sim.result }}
+        run: |
+          echo "plan $PLAN, build $BUILD, sim $SIM"
+          case "$PLAN $BUILD $SIM" in
+            "success success success"|*failure*|*cancelled*) ;;
+            *) echo "::error::this run planned simulator tests and ran none"; exit 1 ;;
+          esac
 
   matrix:
     # The conformance matrix against this run: each row's tests passed on a node of the row's role, and every operation a
