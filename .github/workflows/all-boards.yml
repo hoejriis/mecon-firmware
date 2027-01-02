@@ -137,10 +137,12 @@ jobs:
       # The libraries come from the cache, so the registry is asked only when what they are read from changes
       # (Issue #277): the ini files, the lock, and the libraries of this repository, which are copied into .pio/libdeps.
       # An earlier shard's cache under the same hash is safe to start from: each env has its own folder, made from the
-      # same definitions, and only the envs it lacks are fetched.
+      # same definitions, and only the envs it lacks are fetched. The Sunday drift set takes no cache: it is there to
+      # see what the registry offers today for a lib_deps range (ci/drift_envs.py).
       - id: envset
         run: echo "hash=$(echo "${{ matrix.shard.envs }}" | sha256sum | cut -c1-16)" >> "$GITHUB_OUTPUT"
       - id: libs
+        if: needs.plan.outputs.drift != 'true'
         uses: actions/cache/restore@v4
         with:
           path: .pio/libdeps
@@ -181,7 +183,15 @@ jobs:
           cat results.txt
           if [ "$infra" = 1 ]; then exit 1; fi   # pio_fetch.py has said which env and why
           # The verdict job decides pass/fail against ci/known-upstream-failures.txt.
-      - if: steps.libs.outputs.cache-hit != 'true'
+      # Only this shard's envs are saved: a cache restored from another shard would otherwise grow with every shard.
+      - if: needs.plan.outputs.drift != 'true' && steps.libs.outputs.cache-hit != 'true'
+        env:
+          ENVS: ${{ matrix.shard.envs }}
+        run: |
+          for d in .pio/libdeps/*/; do
+            case " $ENVS " in *" $(basename "$d") "*) ;; *) rm -rf "$d" ;; esac
+          done
+      - if: needs.plan.outputs.drift != 'true' && steps.libs.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
         with:
           path: .pio/libdeps
