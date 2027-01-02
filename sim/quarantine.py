@@ -7,7 +7,7 @@ import re
 PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "quarantine.txt")
 LINE = re.compile(r"(test_\w+\.py::test_\w+) +([1-9]\d*)")
 NIGHTS = 7
-COUNT = re.compile(r"passed tonight, (\d+) nights? in a row")
+COUNT = re.compile(r" passed tonight, (\d+) nights? in a row")
 
 
 def load(path=None):
@@ -34,28 +34,38 @@ def function(test_id):
     return test_id.split("[")[0]
 
 
-def night(results):
+def night(results, missing=False):
     """A test's night from what its cases did ("passed", "failed", "skipped"): one failure is a failed night, and a night
-    in which no case ran is "did not run"."""
+    in which no case ran is "did not run". missing: a shard left no results, and a case of this test may have hung there."""
     if "failed" in results:
         return "failed"
+    if missing:
+        return "unclear"
     return "passed" if "passed" in results else "did not run"
 
 
-def comment(test, outcome, earlier):
-    """The night's comment on the test's Issue. earlier: the texts of the Issue's comments, oldest first. A failed night
-    starts the count again; a night the test did not run leaves it as it was."""
-    count = 0
+def comment(test, outcome, sha, earlier):
+    """The night's comment on the test's Issue, or None when this commit's night has one (the report job was run again).
+    earlier: the texts of the Issue's comments, oldest first; only those this function wrote are read. A failed or unclear
+    night starts the count again; a night the test did not run leaves it as it was."""
+    start, commit, count = "The quarantined test `%s`" % test, "Commit: %s" % sha, 0
     for text in earlier:
+        if not text.startswith(start):
+            continue
+        if commit in text:
+            return None
         m = COUNT.search(text)
         if m:
             count = int(m.group(1))
-        elif "failed tonight" in text:
+        elif " did not run tonight" not in text:
             count = 0
-    if outcome != "passed":
-        return "The quarantined test `%s` %s tonight." % (test, outcome)
-    count += 1
-    text = "The quarantined test `%s` passed tonight, %d night%s in a row." % (test, count, "" if count == 1 else "s")
-    if count >= NIGHTS:
-        text += "\n\nThat is enough: take its line out of `sim/quarantine.txt`, and this Issue is done."
-    return text
+    if outcome == "passed":
+        count += 1
+        says = " passed tonight, %d night%s in a row." % (count, "" if count == 1 else "s")
+        if count >= NIGHTS:
+            says += " That is enough: take its line out of `sim/quarantine.txt`, and this Issue is done."
+    elif outcome == "unclear":
+        says = " has no clear result tonight: a shard left no results, and the test may have hung there. The count starts again."
+    else:
+        says = " %s tonight." % outcome
+    return "%s%s\n\n%s" % (start, says, commit)

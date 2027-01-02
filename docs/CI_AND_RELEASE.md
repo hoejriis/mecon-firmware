@@ -91,8 +91,8 @@ From then on:
 
 - **Pull requests and pushes to `main`** leave the test out. The log of the run names each test left out and its Issue.
 - **The nightly** runs it. A failure there fails nothing. The nightly comments on the Issue how the test went, and how many nights it has passed in a row.
-- **The conformance matrix** takes nothing from it: the rows that name it are listed as not checked. An operation that no other test sees answered goes into the matrix's table of such operations meanwhile.
-- **At seven nights in a row** the comment says so: the line goes, and the Issue is done. A failed night starts the count again. A night on an unchanged `main` runs nothing and does not count.
+- **The conformance matrix** takes nothing from it: the rows that name it, and an operation that perhaps no other test sees answered, are listed as not checked. The page itself does not change.
+- **At seven nights in a row** the comment says so: the line goes, and the Issue is done. A failed night starts the count again, and so does a night in which a shard left no results, because the test may have hung there. A night on an unchanged `main` runs nothing and does not count.
 
 `python3 -m pytest sim/tests/<file>` runs a quarantined test like any other, as does a run by hand with arguments.
 

@@ -68,9 +68,11 @@ def read_results(root, count):
     return out
 
 
-def read_quarantined(root, tests):
-    """{test: how its night went (quarantine.night)} of the tests in quarantine, from every shard's JUnit file."""
+def read_quarantined(root, tests, results):
+    """{test: how its night went (quarantine.night)} of the tests in quarantine, from every shard's JUnit file. results:
+    read_results's answer. A night with no results at all started no test, so it says nothing of any."""
     seen = {test: [] for test in tests}
+    missing = any(r is None for r in results.values()) and any(r is not None for r in results.values())
     for path in glob.glob(os.path.join(root, "**", "night-*.xml"), recursive=True):
         try:
             cases = list(ET.parse(path).getroot().iter("testcase"))
@@ -83,10 +85,10 @@ def read_quarantined(root, tests):
                 expected = skipped is not None and skipped.get("type") == "pytest.xfail"
                 failed = expected or c.find("failure") is not None or c.find("error") is not None
                 seen[test].append("failed" if failed else "skipped" if skipped is not None else "passed")
-    return {test: quarantine.night(results) for test, results in seen.items()}
+    return {test: quarantine.night(did, missing) for test, did in seen.items()}
 
 
-def report_quarantined(forge, event, nights, issues, run_link, now):
+def report_quarantined(forge, event, sha, nights, issues, run_link, now):
     """Comment on the Issue of each test in quarantine. Returns the lines to log; a run by hand only logs."""
     out = []
     for test, outcome in sorted(nights.items()):
@@ -94,7 +96,9 @@ def report_quarantined(forge, event, nights, issues, run_link, now):
         if event == "schedule":
             path = "/issues/%d/comments" % issues[test]
             earlier = [c.get("body") or "" for c in forge.call("GET", path) or []]
-            forge.call("POST", path, {"body": forge_alarm.body_text(quarantine.comment(test, outcome, earlier), run_link, now)})
+            text = quarantine.comment(test, outcome, sha, earlier)
+            if text:
+                forge.call("POST", path, {"body": forge_alarm.body_text(text, run_link, now)})
     return out
 
 
@@ -171,7 +175,7 @@ def main(argv=None):
     try:
         print("\n".join(report(forge, event, os.environ["GITHUB_SHA"], link, state, description, message, now)))
         # after the verdict, which a failed comment here must not lose
-        print("\n".join(report_quarantined(forge, event, read_quarantined(args.results, issues), issues, link, now)))
+        print("\n".join(report_quarantined(forge, event, os.environ["GITHUB_SHA"], read_quarantined(args.results, issues, results), issues, link, now)))
     except forge_alarm.ApiError as e:
         print("::error::%s" % e)
         return 1

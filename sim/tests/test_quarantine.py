@@ -97,10 +97,16 @@ def test_the_night_runs_them_and_only_reports(tmp_path):
     code, out = suite(tmp_path, "--quarantine", "report", "--junitxml", str(tmp_path / "night" / "night-0.xml"))
     assert code == 0 and "3 xfailed" in out, out
     night = str(tmp_path / "night")
-    assert night_sim.read_quarantined(night, {"test_suite.py::test_flaky": 11, "test_suite.py::test_late": 12, "test_suite.py::test_good": 13,
-                                              "test_suite.py::test_gone": 14}) == {
-        "test_suite.py::test_flaky": "failed", "test_suite.py::test_late": "failed", "test_suite.py::test_good": "passed",
-        "test_suite.py::test_gone": "did not run"}
+    tests = {"test_suite.py::test_%s" % t: n for n, t in enumerate(("flaky", "late", "good", "gone"), 11)}
+
+    def nights(shards):
+        got = night_sim.read_quarantined(night, tests, night_sim.read_results(night, shards))
+        return [got[t] for t in tests]
+    assert nights(1) == ["failed", "failed", "passed", "did not run"]
+    assert nights(2) == ["failed", "failed", "unclear", "unclear"]   # shard 1 left no file: a case may have hung there
+    os.remove(os.path.join(night, "night-0.xml"))
+    assert nights(2) == ["did not run"] * 4   # the run never got to its tests
+    code, out = suite(tmp_path, "--quarantine", "report", "--junitxml", os.path.join(night, "night-0.xml"))
     assert night_sim.verdict(night_sim.read_results(night, 1), {"sim": "success"})[0] == "success"
 
 
@@ -115,13 +121,22 @@ def test_a_night_is_passed_only_when_every_case_that_ran_passed():
     assert q.night(["skipped"]) == q.night([]) == "did not run"
 
 
-def test_the_nights_in_a_row_are_counted_from_the_issues_comments():
-    said = ["I saw this fail."]
-    for outcome, count in [("passed", 1), ("passed", 2), ("failed", None), ("passed", 1), ("did not run", None)] + [("passed", n) for n in range(2, 8)]:
-        text = q.comment("t", outcome, said)
-        assert ("passed tonight, %d night" % count in text) if count else ("%s tonight" % outcome in text)
+def test_the_nights_in_a_row_are_counted_from_the_nightlys_own_comments():
+    said, n = ["I saw this fail."], 0
+    nights = [("passed", 1), ("passed", 2), ("failed", None), ("passed", 1), ("unclear", None), ("passed", 1), ("did not run", None)]
+    for outcome, count in nights + [("passed", c) for c in range(2, 8)]:
+        n += 1
+        text = q.comment("t", outcome, "sha%d." % n, said)
+        assert ("passed tonight, %d night" % count in text) if count else ("passed tonight" not in text)
         assert ("take its line out" in text) == (count == 7)
-        said += [text, "a remark in between"]
+        # a person quoting the nightly, and the same words about another test, move no count
+        said += [text, "> " + text.replace("passed tonight", "failed tonight"), text.replace("`t`", "`u`").replace("passed tonight, ", "passed tonight, 9")]
+
+
+def test_a_night_reported_twice_counts_once():
+    first = q.comment("t", "passed", "abc", [])
+    assert q.comment("t", "passed", "abc", [first]) is None
+    assert "2 nights in a row" in q.comment("t", "passed", "def", [first])
 
 
 class FakeForge:
@@ -136,12 +151,14 @@ class FakeForge:
 
 def test_a_scheduled_night_comments_and_a_run_by_hand_only_prints():
     nights, issues = {"test_a.py::test_x": "passed"}, {"test_a.py::test_x": 7}
-    forge = FakeForge([q.comment("test_a.py::test_x", "passed", [])])
+    forge = FakeForge([q.comment("test_a.py::test_x", "passed", "abc", [])])
     for event in ("workflow_dispatch", "schedule"):
         assert forge.posted == []
-        assert night_sim.report_quarantined(forge, event, nights, issues, "URL", NOW) == ["in quarantine: test_a.py::test_x passed (Issue #7)"]
+        assert night_sim.report_quarantined(forge, event, "def", nights, issues, "URL", NOW) == ["in quarantine: test_a.py::test_x passed (Issue #7)"]
     (path, body), = forge.posted
     assert path == "/issues/7/comments" and "2 nights in a row" in body and "Run: URL" in body
+    night_sim.report_quarantined(forge, "schedule", "abc", nights, issues, "URL", NOW)   # that commit has its comment
+    assert len(forge.posted) == 1
 
 
 PAGE = """## Companion
@@ -162,9 +179,24 @@ def test_the_matrix_takes_nothing_from_a_quarantined_test_and_names_its_rows():
         assert matrix_check.check_run(PAGE, run)   # and with no list it is a problem
     line, = matrix_check.not_checked(PAGE, listed)
     assert "Works: not checked, test_a.py::test_x is in quarantine (Issue #7)" in line
-    # what only the quarantined test sees answered is not answered, tonight or in CI
-    alone = dict(other, **{"test_a.py::test_x": t(ops={"companion": ["new"]}), "test_a.py::test_companion": t(offers={"companion": ["op", "new"]})})
-    assert any("offers `new` and no passing test" in b for b in matrix_check.check_run(PAGE, alone, listed))
+
+
+def test_a_line_in_or_out_cannot_fail_the_next_full_run():
+    """An operation the quarantined test may be the only one to see answered is neither required nor forbidden."""
+    def t(role, ops, offers=("op", "new", "helped", "other")):
+        return {"outcome": "passed", "kinds": [role], "ops": {role: list(ops)}, "offers": {role: list(offers)}}
+    sources = {"test_a.py": 'ask("new"); ask("op")', "test_b.py": 'ask("op"); ask("other"); ask("new.er")'}
+    rest = {"test_b.py::test_%s" % r: t(r, ("op",), ("op",)) for r in matrix_check.ROLES.values()}
+    rest["test_b.py::test_companion"] = t("companion", ("op",))
+    listed = {"test_a.py::test_x": 7}
+    loose = matrix_check.open_operations(rest, listed, sources)
+    assert loose == {"new", "helped"}   # named in its file; named in no test file
+    without = matrix_check.check_run("", rest, listed, loose)
+    assert len(without) == 1 and "`other`" in without[0]   # only the other file asks for it: still a problem
+    # the night, which runs the test, says the same whatever it saw answered, and with no list everything is judged
+    assert matrix_check.check_run("", dict(rest, **{"test_a.py::test_x": t("companion", ("new", "other"))}), listed, loose) == without
+    assert matrix_check.open_operations(rest, {}, sources) == set()
+    assert len(matrix_check.check_run("", rest)) == 3
 
 
 def test_a_line_in_or_out_plans_the_lists_own_check_only():

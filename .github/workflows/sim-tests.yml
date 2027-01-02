@@ -158,9 +158,10 @@ jobs:
     timeout-minutes: 120
     strategy:
       fail-fast: false   # a failure in one shard says nothing about the others
-      # Two shards at a time: runners from other runs share the host, and all shards of one run starting together
-      # put a load average of 22 to 30 on 8 cores, where frames collide in simulated time and real-time waits time out (#28).
-      max-parallel: 2
+      # Three shards at a time, the number the host's owner allows: each job may use 2 of its 8 cores, and other runs share
+      # them. All shards of one run starting together put a load average of 22 to 30 on it, where frames collide in simulated
+      # time and real-time waits time out (#28). Issue #177 has the measurements, and what a higher number needs.
+      max-parallel: 3
       matrix:
         shard: ${{ fromJSON(needs.plan.outputs.shards) }}
     steps:

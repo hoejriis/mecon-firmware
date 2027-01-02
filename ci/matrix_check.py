@@ -17,8 +17,9 @@ Against a run (sim/record.py). Each named simulator test must have passed and mu
 every operation a role offers in its own `hello` must have been answered `ok` by that role in a passing test, or stand in the
 page's table of operations with no such answer; an operation in that table that is answered after all fails too. That an
 operation's name appears in a test's source counts for nothing.
-A test in quarantine (sim/quarantine.txt) proves nothing either way: its rows are listed as not checked, and an operation only
-it sees answered belongs in that table until it is back.
+A test in quarantine (sim/quarantine.txt) proves nothing either way. Its rows are listed as not checked, and so is an operation
+no other test saw answered when the quarantined test's file names it, or when no test file does (a helper asks for it). So a
+line in or out of the list needs no change to the page, and cannot fail the next full run.
 
 Prints one line per problem and exits 1 if there is any."""
 import argparse
@@ -91,6 +92,15 @@ def tests_in(root):
     return out
 
 
+def sources_in(root):
+    """{"test_x.py": its text}."""
+    out, d = {}, os.path.join(root, TESTS)
+    for f in tests_in(root):
+        with open(os.path.join(d, f)) as fh:
+            out[f] = fh.read()
+    return out
+
+
 def software_cell(row):
     """What a cell with no hardware mark says."""
     return "sim" if row.sim else "—"
@@ -157,8 +167,24 @@ def not_checked(text, quarantined):
             for r in rows_of(text) for name in r.sim if name in quarantined]
 
 
-def check_run(text, run, quarantined=()):
-    """The problems of the page against a recorded run: {test id: {"outcome", "kinds", "ops", "offers"}}."""
+def open_operations(run, quarantined, sources):
+    """The operations some role offers, no other test saw it answer, and a run with these tests in quarantine cannot judge.
+    sources: {test file: its text}."""
+    if not quarantined:
+        return set()
+    offered = {(role, op) for t in run.values() for role, ops in t["offers"].items() for op in ops}
+    answered = {(role, op) for tid, t in run.items() if t["outcome"] == "passed" and quarantine.function(tid) not in quarantined
+                for role, ops in t["ops"].items() for op in ops}
+    files = {test.partition("::")[0] for test in quarantined}
+
+    def named_in(op):
+        return {f for f, source in sources.items() if re.search(r"(?<![\w.])%s(?![\w.])" % re.escape(op), source)}
+    return {op for _, op in offered - answered if not named_in(op) or named_in(op) & files}
+
+
+def check_run(text, run, quarantined=(), not_judged=()):
+    """The problems of the page against a recorded run: {test id: {"outcome", "kinds", "ops", "offers"}}. not_judged: the
+    operations (open_operations) whose missing answer is no problem."""
     run = {tid: t for tid, t in run.items() if quarantine.function(tid) not in quarantined}
     bad, by_name = [], {}
     for tid, t in run.items():
@@ -185,7 +211,7 @@ def check_run(text, run, quarantined=()):
         if not offers[role]:
             bad.append("no %s said what it offers in this run" % role)
         for op in sorted(offers[role] - ops[role] - NOT_OPERATIONS):
-            if role not in listed.get(op, ((),))[0]:
+            if op not in not_judged and role not in listed.get(op, ((),))[0]:
                 bad.append("%s: a %s offers `%s` and no passing test saw it answered ok" % (PAGE, role, op))
     for op, (roles, why) in listed.items():
         for role in sorted(roles):
@@ -243,8 +269,12 @@ def main(argv):
             with open(name) as f:
                 run.update(json.load(f)["tests"])
         out = quarantine.load()
-        print("".join(line + "\n" for line in not_checked(text, out)), end="")
-        bad += check_run(text, run, out)
+        loose = open_operations(run, out, sources_in(ROOT))
+        for line in not_checked(text, out):
+            print(line)
+        if loose:
+            print("not checked, perhaps answered only in a test in quarantine: %s" % ", ".join(sorted(loose)))
+        bad += check_run(text, run, out, loose)
     print("\n".join(bad))
     print(counts(text))
     return 1 if bad else 0
