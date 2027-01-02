@@ -484,7 +484,7 @@ TEST(ConfigConfirm, AConfirmedChangeStaysAndItsSnapshotGoes) {
   ConfirmRig r;
   r.cli.ssid[1] = "office"; r.cli.pwd[1] = "old-fake-pw"; r.cli.prio[1] = 40;
   const std::string res = r.call(R"({"set":{"wifi.profile.1.ssid":"hotel","wifi.profile.1.pwd":"new-fake-pw"},"confirm":{"within_s":60}})", "a1");
-  EXPECT_TRUE(has(res, R"("complete":true,"reboot_needed":false,"restarting":false,"job":"a1","state":"awaiting-confirm","confirm_left_s":60)")) << res;
+  EXPECT_TRUE(has(res, R"("complete":true,"reboot_needed":false,"restarting":false,"job":"a1","job_state":"awaiting-confirm","state":"awaiting-confirm","confirm_left_s":60)")) << res;
   EXPECT_FALSE(has(res, "old-fake-pw")) << "never a previous value in a result";
   EXPECT_EQ("hotel", r.cli.ssid[1]);
   EXPECT_TRUE(has(r.sf.text(), "office") && has(r.sf.text(), "old-fake-pw")) << "the snapshot holds the whole profile";
@@ -587,7 +587,7 @@ TEST(ConfigConfirm, AWriteThatFailsRevertsTheOthersAtOnce) {
   r.cli.ssid[1] = "office"; r.cli.prio[1] = 40;
   r.cli.fail = {"set wifi.profile 1 priority 99"};
   const std::string res = r.call(R"({"set":{"wifi.profile.1.ssid":"hotel","wifi.profile.1.priority":99},"confirm":{}})", "f1");
-  EXPECT_TRUE(has(res, R"("complete":false)") && has(res, R"("state":"failed","reverted":true)")) << res;
+  EXPECT_TRUE(has(res, R"("complete":false)") && has(res, R"("job_state":"failed","state":"failed","reverted":true)")) << res;
   EXPECT_EQ("office", r.cli.ssid[1]);
   EXPECT_EQ(JOB_FAILED, r.job("f1")->state);
   EXPECT_TRUE(r.sf.f.empty());

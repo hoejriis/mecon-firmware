@@ -829,11 +829,13 @@ Status opConfigApply(OpContext& c) {
       const bool back = configRevert(*h, *job, &rb);
       const char* r = back ? APPLY_FAILED_REVERTED : APPLY_FAILED_KEPT;
       table->setState(job, JOB_FAILED, r, strlen(r));
+      w.key("job_state"); w.str("failed");   // the key every deferred answer has (OPERATIONS.md 3.1)
       w.key("state"); w.str("failed");
       w.key("reverted"); w.boolean(back);
     } else {
       // A change that takes effect only after a reboot gets that reboot as its first boot.
       table->awaitConfirm(job, (uint32_t)within, !(reboot || restarts));
+      w.key("job_state"); w.str("awaiting-confirm");
       w.key("state"); w.str("awaiting-confirm");
       w.key("confirm_left_s"); w.unum((uint32_t)within);
     }

@@ -202,6 +202,8 @@ def test_a_transfer_pauses_at_its_window_and_a_reboot_keeps_it_until_the_same_ma
     r = offer(d, msha, window=7200, rid="lp-1")
     assert r["status"] == "ok", r
     again = r["result"]
+    assert (res["job_state"], res["state"]) == ("accepted", "accepted"), res
+    assert (again["job_state"], again["state"]) == ("progress", "progress"), again
     assert again["transfer_token"] == res["transfer_token"], "a resume never issues a new token"
     assert (again["job"], again["state"], again["next"], again["frames_total"]) == ("lp-1", "progress", 72, 261), again
     g = job_get(d, "lp-1")

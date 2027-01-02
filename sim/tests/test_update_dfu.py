@@ -47,7 +47,7 @@ def test_a_dfu_offer_resets_into_the_bootloader_and_the_new_image_attests(nodes,
     n, d = dfu_board(nodes, "nf1", 91, kind)
     r = offer(d, stage_dfu(d, variant="sim_" + kind), rid="nf-1")
     assert r["status"] == "ok", r
-    assert r["result"] == {"job": "nf-1", "state": "awaiting-confirm", "dfu": "serial"}, "no token: the bootloader takes it"
+    assert r["result"] == {"job": "nf-1", "job_state": "awaiting-confirm", "state": "awaiting-confirm", "dfu": "serial"}, "no token: the bootloader takes it"
     assert n.wait_exit(10) == 76, "into the bootloader once the answer has gone out"
     declare(n, NEW)   # the bootloader installed the package
     n.start()

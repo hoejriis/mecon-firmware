@@ -165,6 +165,13 @@ size_t UpdateService::resultObject(char* out, size_t cap, const char* members, b
 
 // The update's steps in the debug ring (docs/contract/DEBUG.md section 5), by the job's id. It is the last thing the
 // ring says before the reboot into the new image, and the first after it.
+// An offer's answer names the job's first state twice: job_state is the key every deferred answer has (OPERATIONS.md 3.1),
+// and state the one an offer had alone before.
+static void writeOfferState(JsonWriter& w, uint8_t s) {
+  w.key("job_state"); w.str(jobStateName(s));
+  w.key("state"); w.str(jobStateName(s));
+}
+
 static void tell(Debug::Ev e, const Job& j) { Debug::Rec(e).str("job", j.id); }
 static void tellFailed(const Job& j, const char* why) {   // up to why's end or its closing quote
   char b[28];
@@ -549,7 +556,7 @@ Status UpdateService::opOffer(OpContext& c, uint32_t now_ms) {
     _dfu_at = now_ms + DFU_DELAY_MS;   // counted again from the reply (replyWritten)
     JsonWriter& w = *c.out;
     w.key("job"); w.str(j->id);
-    w.key("state"); w.str(jobStateName(j->state));
+    writeOfferState(w, j->state);
     w.key("dfu"); w.str("serial");
     return ST_OK;
   }
@@ -670,7 +677,7 @@ Status UpdateService::opOffer(OpContext& c, uint32_t now_ms) {
   memset(token, 0, sizeof(token));
   JsonWriter& w = *c.out;
   w.key("job"); w.str(j->id);
-  w.key("state"); w.str(jobStateName(j->state));
+  writeOfferState(w, j->state);
   if (!by_url) { w.key("transfer_token"); w.str(tok); }   // only here: never in the job, its events, update.status or a log
   w.key("next"); w.unum(0);
 #ifdef UPD_LORA
@@ -968,7 +975,7 @@ Status UpdateService::loraResume(OpContext& c, Job& j, const LoraSource& ls, uin
   hexOf(tok, tok_bytes, sizeof(tok_bytes));
   JsonWriter& w = *c.out;
   w.key("job"); w.str(id);
-  w.key("state"); w.str(jobStateName(whole ? JOB_PROGRESS : next > 0 ? JOB_PROGRESS : JOB_ACCEPTED));
+  writeOfferState(w, whole ? JOB_PROGRESS : next > 0 ? JOB_PROGRESS : JOB_ACCEPTED);
   w.key("transfer_token"); w.str(tok);
   w.key("size"); w.unum(m.image_size);
   w.key("transfer_size"); w.unum(m.transfer_size);

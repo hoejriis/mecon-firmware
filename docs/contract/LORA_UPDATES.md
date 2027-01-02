@@ -59,7 +59,7 @@ with `source.lora`. *(Since v0.3.21.)*
   earlier of `window_end` and the offer's receipt plus (`window_end` − `issued_at`). A wrong device clock can therefore
   only shorten a window, never lengthen it.
 - `preset`: only if section 9 allows it. The fast preset is a later slice: until it is built any `preset` is `refused`, `unsupported`. It is read after the rest of `source.lora`, so a malformed one is `invalid` first.
-- The answer, `{"job", "state": "accepted", "transfer_token", "size", "transfer_size", "encoding", "next": 0,
+- The answer, `{"job", "state": "accepted", "job_state": "accepted", "transfer_token", "size", "transfer_size", "encoding", "next": 0,
   "frame_bytes", "frames_total"}` (`encoding` is the manifest's `image.encoding`, `"raw"` or `"deflate"`, section 6), travels only point to point, in a result that is itself signed when the target is
   enrolled. `size` is the image as it will run; `transfer_size` the bytes that travel (equal to `size` unless
   `encoding` is `deflate`); `frames_total` is `transfer_size` divided by `frame_bytes`, rounded up. Frames index the

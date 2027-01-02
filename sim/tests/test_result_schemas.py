@@ -39,7 +39,9 @@ def test_job_confirm_cancel_and_ack_answer_in_their_schemas(nodes):
     n = ble_boot(nodes, "rj", PIN)
     b, i = ble(n)
     before = tx_of(i)
-    job = i.request("config.apply", {"set": {"tx": before - 1}, "confirm": {"within_s": 60}})["result"]["job"]
+    a = ok(i.request("config.apply", {"set": {"tx": before - 1}, "confirm": {"within_s": 60}}), "config.apply")
+    assert (a["job_state"], a["state"]) == ("awaiting-confirm", "awaiting-confirm"), a
+    job = a["job"]
     assert ok(i.request("job.confirm", {"job": job}), "job.confirm")["state"] == "confirmed"
     ok(i.request("job.ack", {"job": job}), "job.ack")
     job = i.request("config.apply", {"set": {"tx": before - 2}, "confirm": {"within_s": 60}})["result"]["job"]
@@ -115,6 +117,7 @@ def test_the_update_operations_answer_in_their_schemas(nodes):
     m = ok(d.stage(text), "update.manifest")
     assert m["preflight"] == "ok", m
     o = ok(offer(d, m["sha256"]), "update.offer")
+    assert (o["job_state"], o["state"]) == ("accepted", "accepted"), o
     assert len(o["transfer_token"]) == 32 and o["next"] == 0, "a pushed image gets its token here, and only here"
     st = ok(d.i.request("update.status"), "update.status")
     assert st["job"]["job"] == o["job"] and len(st["staged"]) == 1, st

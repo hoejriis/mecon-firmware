@@ -18,6 +18,7 @@
     "restarting": {"type": "boolean", "description": "A write (connectivity.mode) makes the device restart shortly after this result."},
     "job": {"type": "string", "minLength": 1, "maxLength": 32, "description": "With confirm: the job's identity, for job.get, job.confirm and job.cancel."},
     "state": {"type": "string", "enum": ["awaiting-confirm", "failed"], "description": "With confirm."},
+    "job_state": {"type": "string", "enum": ["awaiting-confirm", "failed"], "description": "With confirm: the same value as state, under the key every deferred answer has (OPERATIONS.md 3.1). Absent on v0.4.25 and earlier."},
     "confirm_left_s": {"type": "integer", "minimum": 30, "maximum": 900, "description": "With confirm, while awaiting confirmation."},
     "reverted": {"type": "boolean", "description": "With confirm, when a write failed: whether what did apply was put back."}
   }

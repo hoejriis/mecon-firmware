@@ -33,7 +33,7 @@ Every operation carries one class of the CLI table: `read`, `write`, `secret`, `
 
 ### 3.1 States
 
-A request that finishes at once answers its result as in v1.0. A request that cannot finish within its own exchange answers `status:"ok"` with `result.job` and the job's first state (`accepted`, or `awaiting-confirm` for a change that waits for its confirmation). The key differs by operation: `config.apply` and `update.offer` name it `result.state`; the management-channel, region and scope changes with `confirm`, and `packet.transmit`, name it `result.job_state`. A manager reads whichever is present. That covers waiting for a confirmation, needing a reboot, or taking longer than the 5 s a transport waits. From then on it is a job, and it moves through these states:
+A request that finishes at once answers its result as in v1.0. A request that cannot finish within its own exchange answers `status:"ok"` with `result.job` and the job's first state (`accepted`, or `awaiting-confirm` for a change that waits for its confirmation). Every operation names that state `result.job_state`. `config.apply` and `update.offer` also send it as `result.state`, with the same value; on v0.4.25 and earlier they send only `state`, so a manager that supports those falls back to it. The management channel's own `state` is the binding's (`none`, `bound` or `stale`), never the job's. That covers waiting for a confirmation, needing a reboot, or taking longer than the 5 s a transport waits. From then on it is a job, and it moves through these states:
 
 | State | Means | Terminal |
 |---|---|---|
@@ -104,7 +104,7 @@ The bound on any pending change is therefore `within_s` plus at most one reboot.
   - The snapshot holds records, not CLI lines; a revert rebuilds each line from the key table.
   - A previous value with a byte below 0x20 or 0x7F, or a snapshot that cannot be saved, refuses the request (`busy` / `storage`) with nothing written.
   - The file goes when its job ends, and at boot when no awaiting job owns it. The flash file systems are copy-on-write, so the old blocks may keep the bytes until reused, as they do for the prefs.
-- **Apply.** If a write fails, what did apply is reverted at once, and the job ends `failed` with `reverted`. Otherwise the result carries `job`, `state:"awaiting-confirm"` and `confirm_left_s`. A key that applies only after a reboot (`radio`, `wifi.enabled`) gets that reboot as its first.
+- **Apply.** If a write fails, what did apply is reverted at once, and the job ends `failed` with `reverted`. Otherwise the result carries `job`, `job_state:"awaiting-confirm"` (and the same in `state`) and `confirm_left_s`. A key that applies only after a reboot (`radio`, `wifi.enabled`) gets that reboot as its first.
   - The device does not reboot by itself for these keys: the manager asks for the reboot.
   - Until that boot, `within_s` bounds the wait, so a change nobody activates is reverted. At that boot the window starts again in full.
   - `confirm_left_s` counts running seconds, and is saved every 30 seconds and at every boot, so the job and its time survive the reboot.

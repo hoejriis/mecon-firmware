@@ -28,6 +28,20 @@
         "paused"
       ]
     },
+    "job_state": {
+      "enum": [
+        "accepted",
+        "progress",
+        "applied",
+        "awaiting-confirm",
+        "confirmed",
+        "reverted",
+        "failed",
+        "cancelled",
+        "paused"
+      ],
+      "description": "The same value as state, under the key every deferred answer has (OPERATIONS.md 3.1). Absent on v0.4.25 and earlier."
+    },
     "transfer_token": {
       "type": "string",
       "pattern": "^[0-9a-f]{32}$"
