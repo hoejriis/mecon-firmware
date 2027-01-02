@@ -39,7 +39,8 @@ SHARED = (
     "src/helpers/ESP32Board.cpp", "src/helpers/ESP32Board.h", "src/helpers/EntropyPool.h",
     "src/helpers/IdentityStore.cpp", "src/helpers/IdentityStore.h", "src/helpers/KeyValueStore.h",
     "src/helpers/LazySaveRetry.h", "src/helpers/MeconImageDesc.cpp", "src/helpers/MeconVersion.h",
-    "src/helpers/MeshEventListener.h", "src/helpers/NRF52Board.cpp", "src/helpers/NRF52Board.h",
+    "src/helpers/MeshEventListener.h", "src/helpers/MsgEvents.cpp", "src/helpers/MsgEvents.h",
+    "src/helpers/NRF52Board.cpp", "src/helpers/NRF52Board.h",
     "src/helpers/NrfFlashWords.cpp", "src/helpers/NrfFlashWords.h", "src/helpers/NrfWorker.cpp",
     "src/helpers/NrfWorker.h", "src/helpers/PassBlame.h", "src/helpers/PrefsBatch.h",
     "src/helpers/RTC_RX8130CE.cpp", "src/helpers/RTC_RX8130CE.h", "src/helpers/RefCountedDigitalPin.h",
@@ -198,7 +199,7 @@ AREAS = {
         ),
         "tests": tests("""
             message_ops message_deliver inbox mesh mesh_protocol channel_favourite upstream_119
-            inventory_after_write screen_privacy companion_transport contacts channel_ops
+            inventory_after_write screen_privacy companion_transport contacts channel_ops msg_events
         """),
     },
     "regions": {

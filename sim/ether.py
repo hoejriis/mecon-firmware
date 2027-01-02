@@ -211,14 +211,17 @@ class Ether:
             time.sleep(0.005)
         return False
 
-    def hold_at(self, t_us, timeout=60.0):
+    def hold_at(self, t_us, timeout=60.0, wait=True):
         """Lock-step only: let broker time advance no further than `t_us` until release(), and wait (wall clock, at most
         `timeout` s) until it is there with every node blocked on its next grant. Input sent to a node while held (a CLI
-        line) is then read by its first loop() after the release, at a known broker time. True if the hold was reached."""
+        line) is then read by its first loop() after the release, at a known broker time. True if the hold was reached.
+        `wait=False` only sets the hold, before a node is started: a busy host then cannot let its boot run past `t_us`."""
         assert self.lockstep, "hold_at needs a lock-step ether"
         with self.lock:
             self._hold_us = int(t_us)
             self._barrier()
+        if not wait:
+            return False
         end = time.monotonic() + timeout
         while time.monotonic() < end:
             with self.lock:

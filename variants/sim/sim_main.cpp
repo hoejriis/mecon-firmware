@@ -7,6 +7,7 @@
 #include "sim_config.h"
 #include "sim_clock.h"
 #include "sim_toa.h"
+#include "sim_coverage.h"
 
 void setup();
 void loop();
@@ -28,6 +29,7 @@ static void simLoopProbe() {
 
 int main(int argc, char** argv) {
   signal(SIGPIPE, SIG_IGN);
+  sim_coverage_begin();
   for (int i = 1; i < argc; i++) {
     std::string a = argv[i];
     auto next = [&]() -> const char* { return i + 1 < argc ? argv[++i] : ""; };

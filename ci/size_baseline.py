@@ -11,6 +11,7 @@ Environment: as ci/forge_alarm.py, whose API client it uses. The token needs con
 """
 import base64
 import re
+import subprocess
 import sys
 
 import forge_alarm
@@ -62,7 +63,29 @@ def body(changes, run_link):
     return "\n".join(lines + ["", "Measured by: " + run_link])
 
 
-def publish(forge, old_text, new_text, changes, run_link):
+def push_branch(old_text, new_text, title):
+    """Commits the new budget on main's current tip and pushes it as BRANCH, with the checkout's own credentials. The
+    forge's contents API answers HTTP 500 to the workflow's token (Issue #261); a push with that token works. Returns
+    why nothing was pushed, or None: main's file is read again from the fetched tip, so a row changed on main meanwhile
+    is never reverted, and a tip that already holds the new rows needs no commit."""
+    def git(*args, **kw):
+        return subprocess.run(["git", "-c", "user.name=size baseline", "-c", "user.email=size-baseline@noreply.invalid",
+                               *args], check=True, **kw)
+    git("fetch", "--no-tags", "--depth=1", "origin", "main")
+    tip = git("show", "FETCH_HEAD:" + PATH, capture_output=True, text=True).stdout
+    if tip == new_text:
+        return "main already holds these rows: nothing opened"
+    if tip != old_text:
+        return "main's %s changed after these builds started: nothing opened, the next nightly measures again" % PATH
+    git("checkout", "-q", "-B", BRANCH, "FETCH_HEAD")
+    with open(PATH, "w") as f:
+        f.write(new_text)
+    git("commit", "-q", "-m", title, "--", PATH)
+    git("push", "--force", "origin", "HEAD:refs/heads/" + BRANCH)
+    return None
+
+
+def publish(forge, old_text, new_text, changes, run_link, push=push_branch):
     """Opens the pull request. Returns what it did, as text."""
     page = 1
     while True:
@@ -79,8 +102,9 @@ def publish(forge, old_text, new_text, changes, run_link):
     if any(r["ref"] == "refs/heads/" + BRANCH for r in forge.call("GET", "/git/refs") or []):
         forge.call("DELETE", "/branches/" + BRANCH)   # left by a closed pull request: only this script writes to it
     title = "CI: size budget rows set to the nightly's measured sizes"
-    forge.call("PUT", "/contents/" + PATH, {"branch": "main", "new_branch": BRANCH, "sha": current["sha"], "message": title,
-                                            "content": base64.b64encode(new_text.encode()).decode()})
+    skipped = push(old_text, new_text, title)
+    if skipped:
+        return skipped
     pr = forge.call("POST", "/pulls", {"title": title, "head": BRANCH, "base": "main", "body": body(changes, run_link)})
     return "opened pull request %d (%d rows)" % (pr["number"], len({c[0] for c in changes}))
 

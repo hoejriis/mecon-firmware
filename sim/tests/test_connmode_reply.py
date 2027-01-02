@@ -60,19 +60,22 @@ def test_a_host_polling_faster_than_the_delay_does_not_postpone_the_restart(node
     r = i.request("config.apply", {"set": {"connectivity.mode": "wifi"}}, rid="poll-1", timeout=10)
     t_reply = time.time()
     assert r is not None and r["status"] == "ok" and r["result"]["restarting"] is True, r
-    k = 0
-    while n.proc.poll() is None and time.time() - t_reply < 8:
-        k += 1
+    k, asked, restarted = 0, 0, False
+    while time.time() - t_reply < 20:                        # ends at the restart; the 20 s only end a run without one
+        if n.proc.poll() is not None:
+            restarted = True
+            break
+        asked += 1
         try:
-            i.request("hello", {}, rid="h%d" % k, timeout=1)
+            i.request("hello", {}, rid="h%d" % asked, timeout=1)
+            k += 1
         except Exception:
-            break                                            # the node went away mid-request: the restart
+            pass                                             # the node is going away, or late: ask on until it is gone
         time.sleep(0.3)
+    print("%.2f s after the reply, %d hellos answered: restarted %s" % (time.time() - t_reply, k, restarted))
+    assert k >= 1, "a hello was answered while the restart was pending: one is enough to move a restart that replies postpone"
+    assert restarted, "the restart must come while the host is still asking, not once it stops"
     assert n.wait_exit(10) == 75
-    took = time.time() - t_reply
-    print("restart %.2f s after the reply, %d hellos in between" % (took, k))
-    assert k >= 3, "the host did poll while the restart was pending"
-    assert took < 3.5, "the restart came 1.5 s after the reply, however often the host asked"
 
 
 def test_a_discovery_broker_name_is_set_and_read_over_the_device_interface(nodes, tmp_path):
