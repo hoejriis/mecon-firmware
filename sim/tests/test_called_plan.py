@@ -1,5 +1,8 @@
 """ci/called_plan.py: a workflow called by CI decides its own work, since the caller's needs never reach it (Issue #86)."""
+import json
 import os
+import re
+import subprocess
 import sys
 
 import yaml
@@ -45,6 +48,25 @@ def test_a_unit_run_not_finished_or_not_found_does_not_stop_it():
         assert D("pull_request", CODE, False, state) == {"skip": False, "mutation": True}
 
 
+def test_heavy_work_withheld_for_want_of_an_approval_plans_none():
+    assert D("pull_request", CODE, False, "success", False) == {"skip": True, "mutation": False}
+
+
+def test_a_called_workflow_obeys_the_record_of_its_own_run(monkeypatch, capsys):
+    import heavy_gate
+    monkeypatch.setenv("GITHUB_RUN_ID", "7")
+
+    def row(i, run, text):
+        return {"id": i, "context": heavy_gate.RECORD, "status": "success", "description": "run %s: %s" % (run, text)}
+    src = ["src/helpers/mqtt/MqttCore.cpp"]
+    withheld, go = row(1, 7, heavy_gate.WAITS), row(2, 7, heavy_gate.RUN)
+    none, all_ = {"skip": "true", "mutation": "false"}, {"skip": "false", "mutation": "true"}
+    assert _main(monkeypatch, capsys, "pull_request", src, [withheld]) == none
+    assert _main(monkeypatch, capsys, "pull_request", src, [row(1, 7, "nothing to do")]) == none
+    assert _main(monkeypatch, capsys, "pull_request", src, [go, withheld]) == all_   # a re-run's newer answer
+    assert _main(monkeypatch, capsys, "pull_request", src, [row(9, 77, heavy_gate.WAITS)]) == all_   # another run's
+
+
 def test_a_run_by_hand_or_a_schedule_runs_everything():
     for event in ("workflow_dispatch", "schedule"):
         assert D(event, DOCS, True, "failure") == {"skip": False, "mutation": True}
@@ -64,6 +86,8 @@ def test_every_status_page_is_read_and_the_newest_row_wins(monkeypatch):
     rows = main_inherit.all_statuses("https://forge", "o/r", "sha", "t")
     assert len(rows) == 51 and len(pages) == 2
     assert called_plan.unit_state_of(rows, "pull_request") == "failure"
+    new = None   # the forge's answer for the page after a last full one
+    assert len(main_inherit.all_statuses("https://forge", "o/r", "sha", "t")) == 50
 
 
 def _main(monkeypatch, capsys, event, changed, statuses, sha="abc"):
@@ -130,6 +154,106 @@ def test_the_called_plan_jobs_decide_their_own_work():
         assert "python3 ci/called_plan.py " in run["run"], name
         assert "grep -qx" in run["run"], name   # and its answer is used
         assert run["env"].get("FORGE_TOKEN") == "${{ github.token }}", name
+
+
+def test_ci_decides_the_main_run_in_one_step_of_its_own():
+    steps = _wf("ci.yml")["jobs"]["changes"]["steps"]
+    deciding = [i for i, s in enumerate(steps) if "ci/main_inherit.py" in s.get("run", "")]
+    assert len(deciding) == 1
+    step = steps[deciding[0]]
+    assert step["name"] == "Main run: full set or gate subset"
+    assert step["env"]["FORGE_TOKEN"] == "${{ github.token }}"
+    paths = next(i for i, s in enumerate(steps) if s.get("id") == "paths")
+    assert deciding[0] < paths and "cat inherit.txt >> plan.txt" in steps[paths]["run"]
+
+
+def _pr_build_plan(tmp_path, scope):
+    """Runs the plan step of PR Build Check with a stand-in for ci/main_inherit.py; returns its envs."""
+    step = next(s for s in _wf("pr-build-check.yml")["jobs"]["plan"]["steps"] if s.get("id") == "plan")
+    assert step["env"]["FORGE_TOKEN"] == "${{ github.token }}"
+    (tmp_path / "ci").mkdir(exist_ok=True)
+    (tmp_path / "ci" / "main_inherit.py").write_text("print('scope=%s')\n" % scope)
+    out = tmp_path / "out"
+    out.write_text("")
+    subprocess.run(["bash", "-e", "-c", re.sub(r"\$\{\{.*?\}\}", "x", step["run"])], check=True, cwd=tmp_path,
+                   env=dict(os.environ, FULL="true", GITHUB_OUTPUT=str(out)))
+    return json.loads(out.read_text().split("envs=", 1)[1])
+
+
+def test_pr_build_check_builds_nothing_the_short_list_or_everything(tmp_path):
+    assert _pr_build_plan(tmp_path, "subset") == []
+    assert len(_pr_build_plan(tmp_path, "scoped")) == 4
+    assert len(_pr_build_plan(tmp_path, "full")) == 15
+    build = _wf("pr-build-check.yml")["jobs"]["build"]
+    assert build["if"] == "needs.plan.outputs.envs != '[]'"
+    assert "'[\"none\"]'" in build["strategy"]["matrix"]["environment"]   # never an empty matrix
+
+
+def _push_plan(tmp_path, workflow, scope):
+    """Runs a called workflow's plan step for a push, with stand-ins for the ci/ scripts; returns what the planner saw."""
+    step = next(s for s in _wf(workflow)["jobs"]["plan"]["steps"] if s.get("id") == "plan")
+    ci = tmp_path / "ci"
+    ci.mkdir(exist_ok=True)
+    (ci / "called_plan.py").write_text("import sys\nprint('EVENT=push' if sys.argv[1] == 'context' else 'skip=false')\n")
+    (ci / "main_inherit.py").write_text(
+        "import sys\nassert sys.argv[1:3] == ['scope', 'push']\n"
+        "if %r == 'scoped': open('changed.txt', 'w').write('src/x.cpp\\n')\nprint('scope=%s')\n" % (scope, scope))
+    (ci / "board_plan.py").write_text("import os\nprint('SAW', os.environ['FULL'], open('changed.txt').read().split())\n")
+    (ci / "sim_plan.py").write_text("print('files ' + ' '.join(open('changed.txt').read().split()))\n")
+    (tmp_path / "out").write_text("")
+    done = subprocess.run(["bash", "-e", "-c", re.sub(r"\$\{\{.*?\}\}", "x", step["run"])], check=True, cwd=tmp_path,
+                          capture_output=True, text=True, env=dict(os.environ, GITHUB_OUTPUT=str(tmp_path / "out"),
+                                                                   GITHUB_SERVER_URL="https://forge", SKIP="false"))
+    return done.stdout
+
+
+def test_a_scoped_push_plans_boards_and_tests_like_a_pull_request(tmp_path):
+    assert "SAW false ['src/x.cpp']" in _push_plan(tmp_path, "target-boards.yml", "scoped")
+    assert "plan: files src/x.cpp" in _push_plan(tmp_path, "sim-tests.yml", "scoped")
+
+
+def test_a_push_that_is_not_scoped_plans_everything(tmp_path):
+    assert "SAW true []" in _push_plan(tmp_path, "target-boards.yml", "full")
+    assert "plan: full" in _push_plan(tmp_path, "sim-tests.yml", "full")
+
+
+def _nightly_plan(tmp_path, tested):
+    """Runs the boards plan step for a scheduled run, with stand-ins for curl and the ci/ scripts."""
+    step = next(s for s in _wf("target-boards.yml")["jobs"]["plan"]["steps"] if s.get("id") == "plan")
+    (tmp_path / "ci").mkdir(exist_ok=True)
+    (tmp_path / "ci" / "called_plan.py").write_text("print('EVENT=schedule')\n")
+    (tmp_path / "ci" / "board_plan.py").write_text(
+        "import os, sys\nif sys.argv[1:2] == ['tested']:\n    print('%s')\nelse:\n"
+        "    print('SAW', os.environ['FULL'], os.environ['NIGHTLY'])\n" % tested)
+    (tmp_path / "curl").write_text("#!/bin/sh\necho '{}'\n")
+    (tmp_path / "curl").chmod(0o755)
+    (tmp_path / "out").write_text("")
+    done = subprocess.run(["bash", "-e", "-c", re.sub(r"\$\{\{.*?\}\}", "x", step["run"])], check=True, cwd=tmp_path,
+                          capture_output=True, text=True,
+                          env=dict(os.environ, PATH="%s:%s" % (tmp_path, os.environ["PATH"]), SKIP="false",
+                                   GITHUB_OUTPUT=str(tmp_path / "out"), GITHUB_SERVER_URL="https://forge"))
+    return done.stdout, (tmp_path / "out").read_text()
+
+
+def test_the_nightly_builds_every_env_on_the_nightly_lane(tmp_path):
+    out, outputs = _nightly_plan(tmp_path, "false")
+    assert "SAW true true" in out and "nightly=true" in outputs
+
+
+def test_the_nightly_skips_a_commit_already_tested(tmp_path):
+    out, outputs = _nightly_plan(tmp_path, "true")
+    assert "SAW" not in out and "envs=[]" in outputs and "nightly=false" in outputs
+
+
+def test_every_checkout_of_a_run_that_a_review_started_takes_the_pull_requests_head():
+    n = 0
+    for name in ("ci.yml", "sim-tests.yml", "target-boards.yml", "mutation.yml", "run-unit-tests.yml", "floor-layout.yml"):
+        for job in _wf(name)["jobs"].values():
+            for step in job.get("steps", []):
+                if step.get("uses", "").startswith("actions/checkout@"):
+                    n += 1
+                    assert step["with"]["ref"] == "${{ github.event.review && github.event.pull_request.head.sha || '' }}", name
+    assert n > 10
 
 
 def test_no_called_workflow_takes_a_skip_input():
@@ -207,7 +331,7 @@ def test_the_context_prints_only_safe_shell_assignments(tmp_path, monkeypatch, c
     monkeypatch.setenv("GITHUB_BASE_REF", "no-such-branch-for-this-test")
     called_plan.main(["x", "context"])
     out = capsys.readouterr().out.splitlines()
-    assert out == ["EVENT=pull_request", "BASE_SHA=", "FULL_CI=false"]
+    assert out == ["EVENT=pull_request", "BASE_SHA=", "HEAD_SHA=", "FULL_CI=false"]
 
 
 def test_the_called_plan_steps_use_the_derived_event_not_the_expression():
@@ -217,9 +341,7 @@ def test_the_called_plan_steps_use_the_derived_event_not_the_expression():
         run = next(s for s in steps if s.get("id") == step)
         assert 'ctx=$(python3 ci/called_plan.py context)' in run["run"] and 'eval "$ctx"' in run["run"], name
         assert "${{ github.event_name }}" not in run["run"], name
-        # SELF_HOSTED_OK applies on GitHub only (it starts with the github.com server check)
-        env = {k: v for k, v in (run.get("env") or {}).items() if k != "SELF_HOSTED_OK"}
-        assert "github.event_name" not in str(env), name
+        assert "github.event_name" not in str(run.get("env") or {}), name
         assert "github.event.pull_request.base.sha" not in run["run"], name
 
 
@@ -280,7 +402,7 @@ def test_a_change_with_no_mutants_gives_the_mutant_job_a_matrix_to_skip():
     matrix = job["strategy"]["matrix"]["mutant"]
     assert "needs.list.outputs.mutants != '[]' && needs.list.outputs.mutants ||" in matrix
     fallback = __import__("re").search(r"\|\|\s*'(\[.*\])'\s*\)", matrix).group(1)
-    assert __import__("json").loads(fallback) == [{"m": "none", "lane": "hosted", "nightly": False}]
+    assert __import__("json").loads(fallback) == [{"m": "none", "nightly": False}]
     assert job["if"].strip() == "needs.list.outputs.mutants != '[]'"
 
 
@@ -288,7 +410,7 @@ def test_the_placeholder_asks_for_the_short_lane_and_batches_keep_theirs():
     # the forge skips the placeholder only once a runner takes it: on the gating lane it waited behind sim jobs and held
     # the gate of run 1009 for an hour (Issue #155). Real batches still go to the CI or nightly runners.
     job = _wf("mutation.yml")["jobs"]["mutant"]
-    forge = job["runs-on"].split("github.server_url != 'https://github.com' && (", 1)[1]
+    forge = job["runs-on"].split("${{ ", 1)[1]
     assert forge.startswith("matrix.mutant.m == 'none' && 'short' || (matrix.mutant.nightly &&")
     assert job["timeout-minutes"].startswith("${{ matrix.mutant.m == 'none' && 15 ||")
 
@@ -311,3 +433,23 @@ def test_the_nightly_label_comes_from_the_matrix_not_the_event():
     listing = next(s for s in _wf("mutation.yml")["jobs"]["list"]["steps"] if s.get("id") == "list")["run"]
     assert 'nightly: $nightly' in listing and '--argjson nightly "$NIGHTLY"' in listing
     assert listing.index("NIGHTLY=false") < listing.index("batches=$(jq")
+
+
+def test_every_job_asks_for_a_forge_runner():
+    # CI runs on the forge only (Issue #176): no job branches on the server or names a runner label the forge does not have
+    import glob, json, os, re
+    root = os.path.join(os.path.dirname(__file__), "..", "..", ".github")
+    files = glob.glob(root + "/workflows/*.yml") + glob.glob(root + "/actions/*/action.yml")
+    assert len(files) > 5
+    for path in files:
+        assert "github.server_url" not in open(path).read(), path
+    for path in glob.glob(root + "/workflows/*.yml"):
+        for name, job in _wf(os.path.basename(path))["jobs"].items():
+            if "uses" in job:
+                continue
+            runs_on = job["runs-on"]
+            labels = {runs_on}
+            if "${{" in runs_on:   # every quoted value is a label or a JSON list of them, but for the placeholder's name
+                quoted = [q for q in re.findall(r"'([^']*)'", runs_on) if q != "none"]
+                labels = {x for q in quoted for x in (json.loads(q) if q.startswith("[") else [q])}
+            assert labels and labels <= {"short", "mecon-fw-ci", "nightly"}, (path, name, labels)

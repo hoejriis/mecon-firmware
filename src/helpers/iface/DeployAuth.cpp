@@ -6,6 +6,7 @@
 #include "DeployAuth.h"
 #include <Arduino.h>
 #include <helpers/CryptoRNG.h>
+#include <helpers/DebugRing.h>
 #include <helpers/Posture.h>
 #include "Wipe.h"
 #include <helpers/cli/CliCaller.h>
@@ -680,7 +681,20 @@ bool noProfiles(void*, uint8_t) { return false; }   // a role with no MQTT profi
 // nowhere else.
 bool DeployAuth::viaCable() const { return _ctx.transport == Cli::T_USB && !_ctx.remote; }
 
+// The debug ring hears of a provisioning from the cable or signed by a member. A request nobody vouches for is refused
+// before anything is read, so it is no attempt, and it must not be able to fill the ring.
 Status DeployAuth::opProvision(OpContext& c) {
+  const bool attempt = _signed || (_ctx.transport == Cli::T_USB && _ctx.auth == Cli::A_CABLE);
+  if (attempt) Debug::Rec(Debug::E_PROVISION_STARTED).boolean("first", _dep_ls == Dep::LS_ABSENT);
+  bool duplicate = false;
+  const Status st = provision(c, &duplicate);
+  if (!attempt) return st;
+  if (st == ST_OK) Debug::Rec(Debug::E_PROVISION_COMPLETED).boolean("duplicate", duplicate);
+  else Debug::Rec(Debug::E_PROVISION_FAILED).str("why", c.error);
+  return st;
+}
+
+Status DeployAuth::provision(OpContext& c, bool* duplicate) {
   JsonWriter& w = *c.out;
   if (_dep_ls == Dep::LS_CORRUPT) {   // never reopen a first provisioning over something that cannot be read
     if (_dep) _dep->auth_rejections++;
@@ -719,6 +733,7 @@ Status DeployAuth::opProvision(OpContext& c) {
       }
     }
     if (pe == Dep::P_DUPLICATE) {
+      *duplicate = true;
       w.key("duplicate"); w.boolean(true);
       writeFields(w, *_dep, k->cur.rec, k->cur.set_text, false, _env.node_key);
       st = ST_OK;

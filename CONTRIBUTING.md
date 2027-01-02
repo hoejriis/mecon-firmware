@@ -1,6 +1,6 @@
 # Contributing
 
-This repository holds the firmware source (MeshCore 1.19.0 with this project's additions), its simulated-board test suite, the documentation and the public contracts. Useful contributions are hardware evidence on the four test boards, bug reports with a reproduction, tests, documentation corrections and contract questions. To build and test, follow [architecture: testing](docs/ARCHITECTURE.md#testing) and the [test harness](docs/SIMULATION.md). Every change to a file that exists upstream is added to [`docs/UPSTREAM_DELTA.md`](docs/UPSTREAM_DELTA.md) in the same pull request.
+This repository holds the firmware source (MeshCore 1.19.0 with this project's additions), its simulated-board test suite, the documentation and the public contracts. Useful contributions are hardware evidence on the four test boards, bug reports with a reproduction, tests, documentation corrections and contract questions. To build and test, follow [architecture: testing](docs/ARCHITECTURE.md#testing) and the [test harness](docs/SIMULATION.md). Every change to a file that exists upstream is added to [`docs/UPSTREAM_DELTA.md`](docs/UPSTREAM_DELTA.md) in the same pull request. Push freely and ask for review: the simulator, board builds and mutation check run once a review approves the head, and the gate is red until then ([CI](docs/CI_AND_RELEASE.md#heavy-jobs-run-on-an-approved-head)).
 
 Problems, questions and beta interest from people without a forge account go to [GitHub Issues on the mirror](https://github.com/hoejriis/mecon-firmware/issues); the project refiles anything actionable on the forge and closes the GitHub Issue with a pointer. The documentation and source are mirrored on GitHub; Issues, pull requests, CI, releases and release assets stay on the forge ([git.deimos.dk](https://git.deimos.dk/hoejriis/mecon-firmware/issues)), and release assets are not mirrored.
 
@@ -46,7 +46,7 @@ Legacy compatibility belongs in migration adapters, not in the target contract.
 
 ## Upstream changes
 
-Keep upstream MeshCore ancestry intact and document unavoidable hooks. New MeshCore releases should be merged and tested across every supported board/role.
+Keep upstream MeshCore ancestry intact. Put new behaviour in this project's own files: a hook, `src/helpers/iface/` or an added variant. A change inside an upstream file costs work at every upstream release, so it needs a row in the [upstream delta register](docs/UPSTREAM_DELTA.md) that says why it cannot be an extension. CI fails without one (`ci/upstream_check.py`). New MeshCore releases should be merged and tested across every supported board/role.
 
 ## Hardware claims
 

@@ -94,7 +94,7 @@ def test_channels_keeps_only_the_public_one_and_the_contacts(nodes):
     assert d.i.request("contact.list")["result"]["count"] == 1, "the contacts stay"
 
 
-@pytest.mark.parametrize("kind", ["companion_standalone", "repeater"])
+@pytest.mark.parametrize("kind", KINDS)
 def test_factory_is_the_native_reset(nodes, kind):
     # The simulator derives a new identity from the node's seed, so the key it makes after the erase is the same one:
     # what the erase removed is read from the settings instead.

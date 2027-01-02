@@ -7,8 +7,8 @@ Prints one line: `full`, `none`, or `files <test file> ...`.
 
 - full: a change to anything the simulated boards are built from or run on (FULL below), to a firmware source the map
   places in SHARED or does not place at all, or to docs/contract/ (the schemas and fixtures the tests load). The suite is
-  integration tests: a change in a shared helper breaks tests named for another area. main, a dispatch and a full-ci pull
-  request run full without asking this script.
+  integration tests: a change in a shared helper breaks tests named for another area. A dispatch, a full-ci pull request
+  and a push to main that needs the full set (ci/main_inherit.py) run full without asking this script.
 - full also for a changed module every test runs through: one the harness or conftest.py imports, directly or through
   another module, by whole module name (the harness imports tools/bench/meshcore_companion.py, which imports tools/mecon_iface.py).
 - files, for a firmware source (src/, examples/, variants/; Issue #44): ci/sim_areas.py places every tracked source in
@@ -30,7 +30,7 @@ Prints one line: `full`, `none`, or `files <test file> ...`.
   set estimated (sim/shard_times.json) above one shard's time runs full instead, on the six shards: an area that shares
   tests with the LoRa suite is such a set.
 - none: no test names a changed file or its directory. Name matching sees literal names only: a test that builds a
-  path at run time from parts is not seen, which is why main runs every test on each merge.
+  path at run time from parts is not seen, which is why the nightly run runs every test on main.
 """
 import json
 import os
@@ -131,10 +131,8 @@ def capped(p, times, limit=FILES_LIMIT_S):
     return "full" if not isinstance(p, str) and estimate(p, times) > limit else p
 
 
-def main(argv):
-    if len(argv) != 2:
-        sys.exit(__doc__)
-    changed = [l.strip() for l in open(argv[1]) if l.strip()]
+def load():
+    """(tests, shared) for plan(), from the checkout."""
     d = os.path.join(ROOT, TESTS)
     tests = {TESTS + f: open(os.path.join(d, f), encoding="utf-8").read()
              for f in sorted(os.listdir(d)) if f.startswith("test_") and f.endswith(".py")}
@@ -149,10 +147,20 @@ def main(argv):
             for f in files:
                 if f.endswith(".py") and f != "__init__.py":
                     modules[f[:-3]] = open(os.path.join(dirpath, f), encoding="utf-8", errors="replace").read()
-    shared = shared_closure(shared, modules)
-    p = plan(changed, tests, shared) if changed else "full"
+    return tests, shared_closure(shared, modules)
+
+
+def shard_times():
+    return json.load(open(os.path.join(ROOT, "sim", "shard_times.json"), encoding="utf-8"))
+
+
+def main(argv):
+    if len(argv) != 2:
+        sys.exit(__doc__)
+    changed = [l.strip() for l in open(argv[1]) if l.strip()]
+    p = plan(changed, *load()) if changed else "full"
     if not isinstance(p, str):
-        p = capped(p, json.load(open(os.path.join(ROOT, "sim", "shard_times.json"), encoding="utf-8")))
+        p = capped(p, shard_times())
     print(p if isinstance(p, str) else "files " + " ".join(p))
 
 

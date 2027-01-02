@@ -1,18 +1,26 @@
-"""Which boards a pull request builds (.github/workflows/target-boards.yml, job plan; #30, #56).
+"""Which boards a pull request builds (.github/workflows/target-boards.yml, job plan; #30, #56, #248).
 
-A pull request that changes no firmware input builds nothing. One that changes only files inside variants/<dir>/ builds
-that directory's envs. One that changes other firmware inputs builds the PR set plus the envs of any changed variants
-directory. One that changes what every build shares (platformio.ini, boards/, the build-input files under ci/, this
-module, the workflow) builds every env, as does main, a tag, a manual run and a ready pull request labelled full-ci.
-
-ci/size-budget.txt is the exception among the ci/ files (Issue #30): each row is one env's budget, so a change to it builds
-the PR set plus the envs whose row changed, was added or was removed, compared with the base's copy (budget-base.txt, written
-by the workflow). A change to its comments alone changes no row. If the base's copy cannot be read, it builds every env.
+A pull request builds only the boards its change reaches:
+- nothing, for a change to no firmware input, or only to an example that none of these boards runs;
+- the envs of variants/<dir>/, for a change inside it;
+- a role's Heltec V3 build and its nRF52 builds, for a change only to that role's own sources (ROLES);
+- SHARED_SET, two Heltec V3 builds and every env of the stack gate, for a change to any other firmware source;
+- SHARED_SET and the loader, for a change to the build job itself (BUILD_JOB: the workflow, its tools, this plan): between
+  them they take every path of the job;
+- the env of each changed row of ci/size-budget.txt, compared with the base's copy (budget-base.txt, written by the
+  workflow). A change to its comments builds nothing; if the base's copy cannot be read, every env builds;
+- every env, for a change to what every build shares (platformio.ini, boards/, the build-input files under ci/), and for a
+  ready pull request labelled full-ci, as nightly, on a tag, by hand and on a push to main that needs the full set. A
+  change to nothing in platformio.ini but its native test sections builds nothing (compared with the base's copy, platformio-base.ini, written by the workflow).
+A change of more than one kind builds the envs of each, except that a role adds nothing to SHARED_SET.
+A push to main whose pull request's run tested its exact tree builds nothing; one where only main moved under that pull
+request is planned like a pull request (ci/main_inherit.py), its budget rows compared with both bases.
 """
 import glob
 import json
 import os
 import re
+import sys
 
 ALL = [
     "Heltec_v3_companion_radio_usb", "Heltec_v3_companion_radio_ble", "Heltec_v3_companion_radio_wifi",
@@ -29,24 +37,50 @@ ALL = [
     # (ci/known-upstream-failures.txt).
 ]
 
-# A pull request's set: the stack gate's eight nRF52 envs (the gate guards every source change), the loader, and
-# the ESP32 boards' released Companion and Repeater (ci/release-variants.json).
-PR_EXTRA = ["WioTrackerL1_loader",
-            "Heltec_v3_companion_radio_standalone", "Heltec_v3_repeater",
-            "heltec_v4_companion_radio_standalone", "heltec_v4_repeater"]
+# The sources only one role compiles, and what a change to nothing else builds: that role's released build on the Heltec V3,
+# and every nRF52 build of it that the stack gate checks (the workflow's STACK_ENVS). The depths differ per transport and per
+# board, and the nRF52 envs share one job, so each costs a minute or so and no runner of its own.
+COMPANION = ["Heltec_v3_companion_radio_standalone", "t1000e_companion_radio_usb", "t1000e_companion_radio_ble",
+             "WioTrackerL1_companion_radio_usb", "WioTrackerL1_companion_radio_ble"]
+REPEATER = ["Heltec_v3_repeater", "t1000e_repeater", "WioTrackerL1_repeater"]
+ROOM_SERVER = ["Heltec_v3_room_server", "t1000e_room_server", "WioTrackerL1_room_server"]
+
+# What a change to shared firmware source builds: the Heltec V3's two released builds with the most flash used (the V4 has the
+# same chip) and every env of the stack gate. WioTrackerL1_loader joins them when the change reaches it.
+SHARED_SET = COMPANION + REPEATER + [e for e in ROOM_SERVER if e != "Heltec_v3_room_server"]
+
+ROLES = {
+    "examples/companion_radio/": COMPANION,
+    "src/helpers/ui/companion-new/": COMPANION,
+    "src/helpers/ui/companion-orig/": COMPANION,
+    "examples/simple_repeater/": REPEATER,
+    "examples/simple_room_server/": ROOM_SERVER,
+    "src/helpers/ui/server/": REPEATER + ROOM_SERVER,
+}
+
+# The nRF52 apply loader is a program of its own. The first list is compiled into nothing else; the second is what it shares
+# with the firmware (every header it includes, and one source).
+LOADER = "WioTrackerL1_loader"
+LOADER_ONLY = ("src/loader/nrf52/LdrMain.cpp", "src/loader/nrf52/LdrStartup.cpp")
+LOADER_SHARED = ("src/loader/nrf52/LdrFlash.h", "src/loader/nrf52/LdrLayout.h", "src/loader/nrf52/LdrQspi.h",
+                 "src/helpers/deployment/DepAuthority.h", "src/helpers/deployment/DepHmac.cpp",
+                 "src/helpers/deployment/DepHmac.h", "src/helpers/deployment/DepMarker.h",
+                 "src/helpers/deployment/DepMarkerPage.h", "src/helpers/deployment/DepRecord.h",
+                 "src/helpers/updates/UpdFloorPage.h", "src/helpers/updates/UpdLoader.h")
 
 FIRMWARE_DIRS = ("src/", "include/", "lib/", "examples/", "variants/", "boards/", "arch/", "bin/")
 FIRMWARE_FILES = ("platformio.ini", "ci/lib-lock.json", "ci/release-variants.json", "ci/size-budget.txt",
                   "ci/known-upstream-failures.txt", ".github/workflows/target-boards.yml", "ci/board_plan.py",
-                  "ci/called_plan.py", "tools/lib_lock.py", "tools/pio_fetch.py", "tools/stack_callgraph.py")
+                  "ci/called_plan.py", "ci/main_inherit.py", "ci/size_check.py", "ci/size_record.py",
+                  "tools/lib_lock.py", "tools/pio_fetch.py", "tools/stack_callgraph.py")
 # What every build shares: a change to any of these builds every env
 SHARED_DIRS = ("boards/",)
-# the tools the workflow's build job runs: a change to one can change or break every build
-BUILD_TOOLS = ("tools/lib_lock.py", "tools/pio_fetch.py", "tools/stack_callgraph.py")
+SHARED_FILES = ("platformio.ini", "ci/lib-lock.json", "ci/release-variants.json", "ci/known-upstream-failures.txt")
+# The build job: the workflow, the tools it runs, and what plans and judges the builds
+BUILD_JOB = (".github/workflows/target-boards.yml", "tools/lib_lock.py", "tools/pio_fetch.py", "tools/stack_callgraph.py",
+             "ci/board_plan.py", "ci/called_plan.py", "ci/main_inherit.py", "ci/size_check.py", "ci/size_record.py")
 BUDGET = "ci/size-budget.txt"
-SHARED_FILES = ("platformio.ini", "ci/lib-lock.json", "ci/release-variants.json",
-                "ci/known-upstream-failures.txt", "ci/board_plan.py", "ci/called_plan.py",
-                ".github/workflows/target-boards.yml") + BUILD_TOOLS
+NATIVE = "env:native"   # the unit tests' envs: they run on the build host, and no board extends them
 
 
 def extra_scripts_of(text):
@@ -71,6 +105,17 @@ def extra_scripts_of(text):
     return out
 
 
+def native_only(base_text, head_text):
+    """Do two platformio.ini texts differ in nothing but native test sections? False when the base text is unknown."""
+    if base_text is None:
+        return False
+
+    def boards(text):
+        parts = re.split(r"^\[([^\]]+)\]", text, flags=re.M)
+        return [parts[0]] + [(name, body) for name, body in zip(parts[1::2], parts[2::2]) if not name.startswith(NATIVE)]
+    return boards(base_text) == boards(head_text)
+
+
 def budget_rows(text):
     """{env: its budget line, whitespace normalised} for the rows of a size-budget text (comments and blank lines skipped)."""
     rows = {}
@@ -90,34 +135,36 @@ def budget_changed_envs(base_text, head_text):
     return {e for e in set(a) | set(b) if a.get(e) != b.get(e)}
 
 
-def plan(changed, full_flag, all_envs, pr_set, variant_envs, extra_scripts=frozenset(), budget_envs=None):
+def plan(changed, full_flag, all_envs, variant_envs, extra_scripts=frozenset(), budget_envs=None):
     """(envs in all_envs order, full) for a pull request's changed paths. budget_envs: the envs whose size-budget row the
     pull request changed (budget_changed_envs), or None when that is unknown; read only when ci/size-budget.txt changed."""
-    inputs = [c for c in changed
-              if c.startswith(FIRMWARE_DIRS) or c in FIRMWARE_FILES or c in extra_scripts]
-    shared = any(c in SHARED_FILES or c.startswith(SHARED_DIRS) for c in changed)
-    if BUDGET in changed and budget_envs is None:
-        shared = True   # the rows that changed are unknown: build every env, as before
-    if full_flag or shared:
+    every = full_flag or any(c in SHARED_FILES or c.startswith(SHARED_DIRS) for c in changed)
+    if every or (BUDGET in changed and budget_envs is None):
         return list(all_envs), True
-    if not inputs:
-        return [], False
-    dirs = set()
-    only_variants = True
-    for c in inputs:
+    envs, roles, shared = set(), set(), False
+    for c in changed:
+        if not (c.startswith(FIRMWARE_DIRS) or c in FIRMWARE_FILES or c in extra_scripts):
+            continue
         parts = c.split("/")
-        if parts[0] == "variants" and len(parts) >= 3:
-            dirs.add(parts[1])
+        role = next((r for r in ROLES if c.startswith(r)), None)
+        if c == BUDGET:
+            envs |= set(budget_envs)
+        elif parts[0] == "variants" and len(parts) >= 3:
+            envs |= variant_envs.get(parts[1], set())
+        elif c in BUILD_JOB:
+            shared = True
+            envs.add(LOADER)
+        elif c in LOADER_ONLY:
+            envs.add(LOADER)
+        elif role:
+            roles |= set(ROLES[role])
+        elif parts[0] == "examples" and len(parts) >= 3 and c not in extra_scripts:
+            continue   # an example none of these boards runs: the nightly builds it
         else:
-            only_variants = False
-    envs = set()
-    if not only_variants:
-        envs |= set(pr_set)
-    for d in dirs:
-        envs |= variant_envs.get(d, set())
-    if BUDGET in changed:
-        envs |= set(budget_envs)
-    envs &= set(all_envs)
+            shared = True
+            if c in LOADER_SHARED:
+                envs.add(LOADER)
+    envs |= set(SHARED_SET) if shared else roles
     return [e for e in all_envs if e in envs], False
 
 
@@ -163,9 +210,18 @@ def group(envs):
     return out
 
 
+WORKFLOW = "target-boards.yml"
+
+
+def tested(runs, sha):
+    """Whether a finished scheduled run of the target boards tested sha. A red run counts: it has already raised its alarm,
+    and the same builds of the same commit only repeat it. A cancelled run does not."""
+    return any(r.get("workflow_id") == WORKFLOW and r.get("trigger_event") == "schedule" and r.get("commit_sha") == sha
+               and r.get("status") in ("success", "failure") for r in runs)
+
+
 def main():
     changed = [l.strip() for l in open("changed.txt") if l.strip()]
-    pr_set = json.loads(os.environ["STACK_ENVS"]) + PR_EXTRA
     inis = glob.glob("variants/*/platformio.ini")
     variant_envs = {}
     for ini in inis:
@@ -177,13 +233,27 @@ def main():
             extra |= extra_scripts_of(open(ini).read())
     budget_envs = None
     if BUDGET in changed and os.path.exists("budget-base.txt") and os.path.exists(BUDGET):
-        budget_envs = budget_changed_envs(open("budget-base.txt").read(), open(BUDGET).read())
+        # a scoped push to main has a second base (ci/main_inherit.py): the rows that differ from either one
+        budget_envs = set()
+        for base in ("budget-base.txt", "budget-base-2.txt"):
+            if os.path.exists(base):
+                budget_envs |= budget_changed_envs(open(base).read(), open(BUDGET).read())
         print("size-budget rows changed: %s" % (", ".join(sorted(budget_envs)) or "none"))
-    out, full = plan(changed, os.environ["FULL"] == "true", ALL, pr_set, variant_envs, extra, budget_envs)
-    print("%s: %d of %d envs" % ("full" if full else "pull request", len(out), len(ALL)))
+    if "platformio.ini" in changed and os.path.exists("platformio-base.ini"):
+        if native_only(open("platformio-base.ini").read(), open("platformio.ini").read()):
+            print("platformio.ini: only native test sections changed")
+            changed.remove("platformio.ini")
+    out, full = plan(changed, os.environ["FULL"] == "true", ALL, variant_envs, extra, budget_envs)
+    print("%s: %d of %d envs: %s" % ("full" if full else "pull request", len(out), len(ALL), " ".join(out) or "none"))
+    groups = group(out)
+    if os.environ.get("NIGHTLY") == "true":
+        groups = [dict(g, nightly=True) for g in groups]   # the build job's runs-on reads it
     with open(os.environ["GITHUB_OUTPUT"], "a") as f:
-        f.write("envs=%s\ngroups=%s\nfull=%s\n" % (json.dumps(out), json.dumps(group(out)), "true" if full else "false"))
+        f.write("envs=%s\ngroups=%s\nfull=%s\n" % (json.dumps(out), json.dumps(groups), "true" if full else "false"))
 
 
 if __name__ == "__main__":
-    main()
+    if sys.argv[1:2] == ["tested"]:   # board_plan.py tested <commit sha>, the forge's run list on stdin
+        print("true" if tested(json.load(sys.stdin).get("workflow_runs", []), sys.argv[2]) else "false")
+    else:
+        main()

@@ -9,8 +9,9 @@ Notes for coding agents, and people, building, testing and changing this firmwar
 - Native unit tests: `sh sim/run.sh pio test -e native -f <test_dir>`.
 - ESP32 targets need their rebuilt IDF libraries first, per environment, and again after building another board:
   `sh sim/run.sh sh bin/idf5_libs.sh <env>`, then `sh sim/run.sh pio run -e <env>` ([PLATFORM](docs/PLATFORM.md)).
-- Flash budgets live in `ci/size-budget.txt`. When a build goes over, raise it to the measured use, rounded up to a
-  whole KB, and say why in the commit. (The rows were first seeded at use plus 4 KB.)
+- `ci/size-budget.txt` holds each build's last measured size. The nightly keeps it up to date, so leave it alone while a
+  build stays within its margin (`MARGIN` in `ci/size_check.py`). When CI says a build is over it, shrink the build, or
+  raise its row to the measured use, rounded up to a whole KB, and say why in the commit.
 
 ## Mutation tests
 

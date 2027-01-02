@@ -45,9 +45,9 @@ def check_wrapped(d, r, job, key):
         mecon_kx.unwrap(SEEDS[INST_A], node_pub, job, bytes(bad))
 
 
-@pytest.mark.parametrize("kind", ["companion", "repeater"])
+@pytest.mark.parametrize("kind", ["companion", "repeater", "room_server"])
 def test_clear_with_no_record_wrapped_for_the_signing_member_once_enrolled(nodes, kind):
-    d = dev_boot(nodes, "ke" + kind[:2]) if kind == "companion" else srv_boot(nodes, "repeater", "ke" + kind[:2])
+    d = dev_boot(nodes, "ke" + kind[:2]) if kind == "companion" else srv_boot(nodes, kind, "ke" + kind[:2])
     key = clear_key(d)
     assert d.provision()["status"] == "ok"
     r = d.i.request("identity.key.export")

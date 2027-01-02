@@ -16,8 +16,7 @@ mutate svc_ack_save_failure_ignored src/helpers/iface/JobService.cpp '    if (!p
 mutate svc_confirm_without_the_role src/helpers/iface/JobService.cpp '  if (!_confirm || !_confirm(_user, *j)) { c.error = "confirm-failed"; return ST_FAILED; }' '' unit:test_job_service
 mutate svc_cancel_never_reverts src/helpers/iface/JobService.cpp '  if (j->state == JOB_AWAITING) {   // applied: cancelling is the revert' '  if (false) {' unit:test_job_service
 mutate svc_deadline_too_fast src/helpers/iface/JobService.cpp '  const uint32_t secs = (now_ms - _tick_ms) / 1000;' '  const uint32_t secs = (now_ms - _tick_ms) / 100;' unit:test_job_service
-mutate jobs_status_missing_companion examples/companion_radio/MeconIface.cpp '  m->jobs().writeStatus(w);' '' sim/tests/test_jobs.py::test_the_companion_answers_an_empty_table_and_keeps_it_over_a_reboot
-mutate jobs_status_missing_console src/helpers/iface/ConsoleIface.cpp '  m->jobs().writeStatus(w);' '' sim/tests/test_jobs.py::test_the_console_answers_an_empty_table_and_keeps_it_over_a_reboot
+mutate jobs_status_missing_companion src/helpers/iface/SharedOps.h '    m->jobs().writeStatus(w);' '' sim/tests/test_jobs.py::test_the_companion_answers_an_empty_table_and_keeps_it_over_a_reboot sim/tests/test_jobs.py::test_the_console_answers_an_empty_table_and_keeps_it_over_a_reboot
 mutate jobs_unsigned_ack_once_enrolled src/helpers/iface/DeployAuth.cpp '  const bool plain_read = op.priv == PRIV_READ && strcmp(op.name, "job.ack") != 0;' '  const bool plain_read = op.priv == PRIV_READ;' sim/tests/test_jobs.py::test_once_enrolled_an_unsigned_caller_may_read_jobs_but_not_release_or_change_them
 mutate svc_boot_count_unsaved src/helpers/iface/JobService.cpp '    bool changed = _t->openJob() != nullptr;' '    bool changed = false;' unit:test_job_service
 mutate svc_time_left_unsaved src/helpers/iface/JobService.cpp '  if (awaiting && _unsaved_s >= SAVE_EVERY_S) changed = true;' '' unit:test_job_service
@@ -53,7 +52,8 @@ mutate apply_owed_save_dropped src/helpers/PrefsBatch.h '  if (s.save) s.save(s.
 mutate apply_batch_left_open src/helpers/PrefsBatch.h '  state() = State();
   if (s.save)' '  if (s.save)' sim/tests/test_device_interface.py::test_apply_writes_through_the_cli_and_survives_a_reboot
 # the operation matrix accounts for what hello says (#268)
-mutate op_without_a_matrix_row examples/companion_radio/MeconIface.cpp 'const char* const CAPABILITIES[] = {"hello", ' 'const char* const CAPABILITIES[] = {"zz.op", "hello", ' sim/tests/test_operations_matrix.py
+mutate op_without_a_matrix_row src/helpers/iface/SharedOps.h '      {"status.get", opStatus,' '      {"zz.op", opStatus, PRIV_READ, false},
+      {"status.get", opStatus,' sim/tests/test_operations_matrix.py
 mutate revert_saves_per_key src/helpers/iface/IfaceConfig.cpp '  PrefsBatch::begin();   // as for the apply: one save after the last line, before the snapshot goes' '' sim/tests/test_device_interface.py::test_a_revert_saves_the_prefs_once_and_puts_back_every_key
 mutate revert_owed_save_dropped src/helpers/iface/IfaceConfig.cpp '  PrefsBatch::end();
   if (buf) { wipe(buf, ConfigSnap::IMAGE_MAX); free(buf); }' '  PrefsBatch::state() = PrefsBatch::State();
