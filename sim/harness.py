@@ -65,6 +65,13 @@ class WifiEnv:
         self.path = str(path)
         self.aps = {}
         self.scan_mode = "ok"
+        self.late_auth_ms = 0
+        self._write()
+
+    def late_auth(self, ms):
+        """Each failed join's auth failure is reported a second time this many node milliseconds later, as the ESP32
+        driver can do (0: never)."""
+        self.late_auth_ms = ms
         self._write()
 
     def scan(self, mode):
@@ -90,6 +97,8 @@ class WifiEnv:
         tmp = self.path + ".tmp"
         with open(tmp, "w") as f:
             f.write("#scan\t%s\n" % self.scan_mode)
+            if self.late_auth_ms:
+                f.write("#late-auth\t%d\n" % self.late_auth_ms)
             for ssid, (pw, rssi, up) in self.aps.items():
                 f.write("%s\t%s\t%d\t%d\n" % (ssid, pw, rssi, 1 if up else 0))
         os.replace(tmp, self.path)

@@ -153,6 +153,7 @@ bool WifiCore::betterExists(uint32_t now) {
 }
 
 void WifiCore::connectTo(uint32_t now, uint8_t i) {
+  _retry_shared = _state == WifiState::Connecting && _cur != NONE && _cur != i && strcmp(_profiles->ssid(_cur), _profiles->ssid(i)) == 0;
   _cur = i;
   _blind = false;
   _drop_pending = false;
@@ -243,6 +244,10 @@ WifiAction WifiCore::poll(uint32_t now) {
     case WifiState::Connecting:
       if (_drop_pending && (uint32_t)(now - _drop_at) >= _t.join_drop_settle_ms) {   // no link followed: a real failure
         _drop_pending = false;
+        if (_retry_shared) {   // it may be the other profile's: one more join settles whose it was
+          connectTo(now, _cur);
+          return poll(now);
+        }
         failProfile(now, _cur, _drop_reason == WifiDrop::AuthFailed ? WifiFail::AuthFailed
                                : _drop_reason == WifiDrop::NotFound ? WifiFail::NotFound
                                : _drop_reason == WifiDrop::Timeout ? WifiFail::Timeout : WifiFail::Other, _drop_raw);

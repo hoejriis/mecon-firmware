@@ -9,6 +9,10 @@
 //  * Failover: an auth failure, a not-found, a connect timeout or repeated quick drops put the profile into a
 //    cooldown (auth failures escalate, so a wrong password is not retried every minute) and the next visible
 //    profile is tried.
+//  * Two profiles of one network (same SSID): a failure report cannot say which of the two it is for, and the driver can
+//    repeat the first one's after the second one's join has started. So when a failed join is followed by the other
+//    profile of that network, its first failure is not held against it: the join is asked for once more, and that
+//    one's failure counts.
 //  * Return: while on a profile that is not the best configured one, rescan periodically; switch up only to a
 //    profile that has been seen in every scan for the whole hold-down time.
 //  * Nothing reachable: back off (doubling, capped), then scan again.
@@ -141,6 +145,7 @@ private:
   WifiDrop _drop_reason = WifiDrop::Other;
   uint8_t _drop_raw = 0;
   uint32_t _drop_at = 0;
+  bool _retry_shared = false;       // the join before this one failed on the same SSID: one failure asks again, uncounted
   WifiAction _pending;
   uint32_t _backoff_ms = 0;
   uint32_t _backoff_until = 0;

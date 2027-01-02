@@ -36,6 +36,10 @@ void (*g_cb)(WiFiEvent_t, WiFiEventInfo_t) = nullptr;
 //   wedge  the next scan never ends and the driver refuses new scans until esp_wifi_scan_stop (then back to ok)
 //   deaf   the done event reaches the event handler but not Arduino's tables (the driver keeps the list)
 bool g_scan_running = false, g_drv_busy = false, g_hang = false, g_wedge_armed = false, g_deaf = false;
+// The driver can report a failed join a second time after the next join has started (docs/WIFI.md). A line
+// "#late-auth<TAB>ms" repeats each auth failure that much later, naming the network it was for.
+unsigned long g_late_auth_ms = 0, g_late_at = 0;
+std::string g_late_ssid;
 bool g_drv_list = false, g_ard_have = false;
 std::string g_scan_mode = "ok";
 unsigned long g_scan_at = 0;
@@ -53,6 +57,7 @@ void reload() {
   if (!f) return;
   g_sig_ns = ns; g_sig_size = st.st_size; g_sig_ino = st.st_ino;
   std::vector<Ap> aps;
+  g_late_auth_ms = 0;
   char line[256];
   while (fgets(line, sizeof line, f)) {
     line[strcspn(line, "\r\n")] = 0;
@@ -64,6 +69,7 @@ void reload() {
       }
       continue;
     }
+    if (strncmp(line, "#late-auth\t", 11) == 0) { g_late_auth_ms = (unsigned long)atol(line + 11); continue; }
     char* t1 = strchr(line, '\t');
     if (!t1) continue;
     *t1++ = 0;
@@ -85,12 +91,12 @@ const Ap* find(const std::string& ssid) {
   return nullptr;
 }
 
-void fire(int ev, uint8_t reason) {
+void fire(int ev, uint8_t reason, const std::string& ssid = g_ssid) {
   if (!g_cb) return;
   WiFiEventInfo_t info = {};
   info.wifi_sta_disconnected.reason = reason;
-  size_t n = g_ssid.size() < sizeof(info.wifi_sta_disconnected.ssid) ? g_ssid.size() : sizeof(info.wifi_sta_disconnected.ssid);
-  memcpy(info.wifi_sta_disconnected.ssid, g_ssid.data(), n);   // the network the event is about, as the driver names it
+  size_t n = ssid.size() < sizeof(info.wifi_sta_disconnected.ssid) ? ssid.size() : sizeof(info.wifi_sta_disconnected.ssid);
+  memcpy(info.wifi_sta_disconnected.ssid, ssid.data(), n);   // the network the event is about, as the driver names it
   info.wifi_sta_disconnected.ssid_len = (uint8_t)n;
   g_cb(ev, info);
 }
@@ -204,6 +210,12 @@ void sim_wifi_poll() {
       g_scan_done_cb(g_scan_done_arg, WIFI_EVENT, WIFI_EVENT_SCAN_DONE, &ev);
     }
   }
+  if (g_late_at && (long)(now - g_late_at) >= 0) {
+    g_late_at = 0;
+    fprintf(stderr, "SIMWIFI late-fail ssid=%s reason=auth\n", g_late_ssid.c_str());
+    fflush(stderr);
+    fire(ARDUINO_EVENT_WIFI_STA_DISCONNECTED, 202, g_late_ssid);
+  }
   if (g_phase == CONNECTING && (unsigned long)(now - g_phase_at) >= CONNECT_MS) {
     const Ap* a = find(g_ssid);
     if (!a) {
@@ -216,6 +228,7 @@ void sim_wifi_poll() {
       fprintf(stderr, "SIMWIFI fail ssid=%s reason=auth\n", g_ssid.c_str());
       fflush(stderr);
       fire(ARDUINO_EVENT_WIFI_STA_DISCONNECTED, 202);   // WIFI_REASON_AUTH_FAIL
+      if (g_late_auth_ms) { g_late_at = now + g_late_auth_ms; g_late_ssid = g_ssid; }
     } else {
       g_phase = CONNECTED; g_status = WL_CONNECTED;
       fprintf(stderr, "SIMWIFI up ssid=%s\n", g_ssid.c_str());

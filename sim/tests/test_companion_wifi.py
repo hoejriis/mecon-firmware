@@ -203,6 +203,22 @@ def test_editing_the_profile_in_use_applies_without_a_reboot(nodes, env):
 
 
 
+def test_a_wrong_password_does_not_cool_down_the_other_profile_of_the_network(nodes, env):
+    # Issue #159: the driver reports the first profile's failure again after the second one's join has started, and both
+    # name the same network. Charged to the second, it kept the board off a network it had the password for.
+    e = env()
+    e.set("one", "right-fake")
+    e.late_auth(1300)   # 300 ms into the second join, and its settle time ends before the link is up
+    n, c = usb_node(nodes, "late", e)
+    configure(c, [("one", "wrong-fake", 90), ("one", "right-fake", 10)])
+    c = reboot(n, c)
+    assert wait_event(n, "late-fail", "one")
+    assert "profile=1" in wait_status(c, "connected", timeout=5)   # 100 s of node time: no cooldown in between
+    listing = c.cli("get wifi.profiles")
+    assert "0: one prio=90 pwd=set last=auth" in listing, listing
+    assert "1: one prio=10 pwd=set last=none" in listing, listing
+
+
 def test_a_switch_between_profiles_of_one_network_does_not_count_its_own_leave(nodes, env):
     # Two profiles name the same network. Switching up leaves it and joins it again, so the leave names the network
     # being joined, and only its reason tells it from a failure. Counted, it would fail the join inside the settle

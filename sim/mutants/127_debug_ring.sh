@@ -24,3 +24,6 @@ mutate debug_before_kept_after_seq_mismatch src/helpers/DebugRing.cpp "      if 
 mutate debug_esp_reset_denylist src/helpers/DebugRing.h "inline bool espResetKeepsRam(int r) { return r == 3 || r == 4 || r == 5 || r == 6 || r == 7; }" "inline bool espResetKeepsRam(int r) { return r != 0 && r != 1 && r != 9; }" unit:test_debug_ring
 mutate debug_nrf_reset_any_bit src/helpers/DebugRing.h "inline bool nrfResetKeepsRam(uint32_t resetreas) { return resetreas != 0 && (resetreas & ~NRF_KEEPS_RAM) == 0; }" "inline bool nrfResetKeepsRam(uint32_t resetreas) { return resetreas != 0; }" unit:test_debug_ring
 mutate debug_code_cut src/helpers/DebugRing.cpp "  char ts[12], code[24];" "  char ts[12], code[14];" unit:test_debug_ring
+# ESP-IDF 5's reset reasons have names (a cable reset is 11)
+mutate debug_cable_reset_unnamed src/helpers/EspResetName.h "    case 11: return \"USB peripheral reset\";
+" "" unit:test_debug_ring

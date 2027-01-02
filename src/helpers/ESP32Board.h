@@ -16,6 +16,7 @@
 #include "esp_system.h"
 #include <driver/rtc_io.h>
 #include <helpers/KeyValueStore.h>
+#include <helpers/EspResetName.h>
 
 class ESP32Board : public mesh::MainBoard {
 protected:
@@ -202,6 +203,7 @@ public:
       case ESP_RST_SDIO:
         return "SDIO reset";
       default:
+        if (const char* name = espLateResetName((int)reason)) return name;
         static char buf[40];
         snprintf(buf, sizeof(buf), "Unknown reset reason (%d)", reason);
         return buf;

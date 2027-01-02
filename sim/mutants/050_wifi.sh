@@ -58,3 +58,8 @@ mutate wifi_link_keeps_stuck_count $WIFI_CORE "  _blind = false;
   clearStuck();" "  _blind = false;" unit:test_wifi_core
 mutate wifi_stale_drop_charged $WIFI_CORE "  if (ssid && ssid[0] && _cur != NONE && strcmp(ssid, _profiles->ssid(_cur)) != 0) return;" "" unit:test_wifi_core
 mutate wifi_drop_ssid_ignores_own $WIFI_CORE "strcmp(ssid, _profiles->ssid(_cur)) != 0) return;" "strcmp(ssid, _profiles->ssid(_cur)) == 0) return;" unit:test_wifi_core
+# Issue #159: two profiles of one network, where a failure report cannot say whose it is
+mutate wifi_shared_ssid_first_failure_charged $WIFI_CORE "        if (_retry_shared) {   // it may be" "        if (false) {   // it may be" unit:test_wifi_core
+mutate wifi_shared_ssid_first_failure_charged_sim $WIFI_CORE "        if (_retry_shared) {   // it may be" "        if (false) {   // it may be" $WIFI_SIM::test_a_wrong_password_does_not_cool_down_the_other_profile_of_the_network
+mutate wifi_shared_ssid_never_charged $WIFI_CORE "_state == WifiState::Connecting && _cur != NONE && _cur != i && strcmp" "_state == WifiState::Connecting && _cur != NONE && strcmp" unit:test_wifi_core
+mutate wifi_other_network_gets_a_second_join $WIFI_CORE "_cur != i && strcmp(_profiles->ssid(_cur), _profiles->ssid(i)) == 0;" "_cur != i;" unit:test_wifi_core

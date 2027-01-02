@@ -36,7 +36,7 @@ SHARED = (
     "src/helpers/CryptoRNG.h", "src/helpers/DebugRing.cpp", "src/helpers/DebugRing.h",
     "src/helpers/iface/DebugOps.cpp", "src/helpers/iface/DebugOps.h", "src/helpers/DynamicConfigSerializer.cpp",
     "src/helpers/DynamicConfigSerializer.h",
-    "src/helpers/ESP32Board.cpp", "src/helpers/ESP32Board.h", "src/helpers/EntropyPool.h",
+    "src/helpers/ESP32Board.cpp", "src/helpers/ESP32Board.h", "src/helpers/EntropyPool.h", "src/helpers/EspResetName.h",
     "src/helpers/IdentityStore.cpp", "src/helpers/IdentityStore.h", "src/helpers/KeyValueStore.h",
     "src/helpers/LazySaveRetry.h", "src/helpers/MeconImageDesc.cpp", "src/helpers/MeconVersion.h",
     "src/helpers/MeshEventListener.h", "src/helpers/MsgEvents.cpp", "src/helpers/MsgEvents.h",

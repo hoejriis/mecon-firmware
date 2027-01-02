@@ -219,6 +219,43 @@ TEST(WifiCore, ALateFailureOfThePreviousProfileIsNotChargedToTheNextOne) {
   EXPECT_EQ(WifiFail::None, r.core.lastFail(1));
 }
 
+// Two profiles of one network: the late report names the network being joined, so the name cannot tell whose it is.
+// The good profile must not be cooled down for the other one's wrong password (Issue #159: over seven minutes in backoff).
+TEST(WifiCore, ALateFailureOfAProfileWithTheSameSsidIsNotChargedToTheNextOne) {
+  Rig r;
+  r.profile(0, "home", 100, "wrong"); r.profile(1, "home", 50, "right");
+  r.ap("home", "right");
+  r.join_ms["home"] = 3000;   // the late report lands inside the second join, and the settle time ends before it
+  r.late_auth_ms = 1500;
+  r.start(); r.run(12000);
+  EXPECT_EQ(WifiState::Connected, r.state());
+  EXPECT_EQ(1, r.core.current());
+  EXPECT_EQ(WifiFail::AuthFailed, r.core.lastFail(0));
+  EXPECT_EQ(WifiFail::None, r.core.lastFail(1));
+}
+
+// The second chance is one: a second profile that is wrong too is charged, after one join more.
+TEST(WifiCore, TwoWrongProfilesOfOneNetworkAreBothCharged) {
+  Rig r;
+  r.profile(0, "home", 100, "wrong"); r.profile(1, "home", 50, "wrong too");
+  r.ap("home", "right");
+  r.start(); r.run(10000);
+  EXPECT_EQ(WifiFail::AuthFailed, r.core.lastFail(0));
+  EXPECT_EQ(WifiFail::AuthFailed, r.core.lastFail(1));
+  EXPECT_EQ((std::vector<uint8_t>{0, 1, 1}), r.connects);
+  EXPECT_EQ(WifiState::Backoff, r.state());
+}
+
+// A profile of another network gets no second chance: its report names it.
+TEST(WifiCore, AProfileOfAnotherNetworkIsChargedAtItsFirstFailure) {
+  Rig r;
+  r.profile(0, "home", 100, "wrong"); r.profile(1, "office", 50, "wrong too");
+  r.ap("home", "right"); r.ap("office", "right");
+  r.start(); r.run(10000);
+  EXPECT_EQ((std::vector<uint8_t>{0, 1}), r.connects);
+  EXPECT_EQ(WifiFail::AuthFailed, r.core.lastFail(1));
+}
+
 // A drop that names the network being joined still counts.
 TEST(WifiCore, AFailureNamingTheCurrentNetworkStillCounts) {
   Rig r;

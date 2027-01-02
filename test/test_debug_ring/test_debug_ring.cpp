@@ -6,6 +6,7 @@
 #include <string.h>
 #include "helpers/BleEvents.h"
 #include "helpers/DebugRing.h"
+#include "helpers/EspResetName.h"
 
 using namespace Debug;
 
@@ -142,6 +143,16 @@ TEST_F(DebugRingTest, AnEntrySealedUnderAnotherSeqIsNotShownOrKept) {
   ASSERT_EQ(beforeCount(), 2u);
   EXPECT_EQ(beforeAt(0)->code, 10);
   EXPECT_EQ(beforeAt(1)->code, 12);
+}
+
+TEST(DebugResetReasons, TheReasonsOfEspIdf5HaveNames) {
+  EXPECT_STREQ("USB peripheral reset", espLateResetName(11));   // a reset over the board's own USB port
+  EXPECT_STREQ("JTAG reset", espLateResetName(12));
+  EXPECT_STREQ("eFuse error reset", espLateResetName(13));
+  EXPECT_STREQ("Power glitch reset", espLateResetName(14));
+  EXPECT_STREQ("CPU lockup reset", espLateResetName(15));
+  EXPECT_EQ(nullptr, espLateResetName(10));   // ESP32Board.h names the earlier ones
+  EXPECT_EQ(nullptr, espLateResetName(16));
 }
 
 TEST(DebugResetReasons, OnlyTheResetsKnownToLeaveRamAloneKeepIt) {
