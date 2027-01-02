@@ -3,8 +3,8 @@
 
     sim_plan.py <file listing the changed paths, one per line>
 
-Prints one line: `full`, `none`, or `files <shards> <entry> ...`, an entry being a test file or `role=<role>`: every test that
-boots the role (sim/boots.py). `pytest sim/tests --plan "<entry> ..." --shard <i>/<shards>` runs it. Which rule added what
+Prints one line: `full`, `none`, or `files <entry> ...`, an entry being a test file or `role=<role>`: every test that
+boots the role (sim/boots.py). `pytest sim/tests --plan "<entry> ..." ` runs it. Which rule added what
 goes to stderr, one line per changed path.
 
 - full: a change to anything the simulated boards are built from or run on (FULL below), to a firmware source the map
@@ -32,13 +32,12 @@ goes to stderr, one line per changed path.
 - files, for anything else not in FULL: the test files that name a changed file, by its name or, for a Python file, its
   module name (some tests read workflows, ci/ files and tools/ modules, and a test file can import another's fixtures), or,
   for a file that is not Python, its directory (a test that reads every workflow by a pattern; not for the files in
-  sim_areas.NO_DIRECTORY_MATCH, which no test opens), and every changed test file itself. The list is split
-  over as many shards as its measured time (sim/shard_times.json) needs, at most the six of a full run.
+  sim_areas.NO_DIRECTORY_MATCH, which no test opens), and every changed test file itself. ci/sim_pack.py gives the list
+  as many jobs as its measured time needs.
 - none: no test names a changed file or its directory. Name matching sees literal names only: a test that builds a
   path at run time from parts is not seen, which is why the nightly run runs every test on main.
 """
 import json
-import math
 import os
 import re
 import subprocess
@@ -52,7 +51,7 @@ import boots  # noqa: E402
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
 TESTS = "sim/tests/"
 FULL = ("lib/", "boards/", "arch/", "bin/", "platformio.ini",
-        ".github/workflows/sim-tests.yml", "ci/sim_plan.py", "ci/sim_areas.py")
+        ".github/workflows/sim-tests.yml", "ci/sim_plan.py", "ci/sim_areas.py", "ci/sim_pack.py")
 
 
 def word(name, text):
@@ -167,25 +166,19 @@ def plan(changed, tests, shared="", why=None, targets=mutant_targets):
     return sorted(picked) if picked else "none"
 
 
-def estimate(entries, times, known=None, unknown=60.0):
-    """Seconds the planned tests take, from sim/shard_times.json ({"<test file>::<test>": seconds}); a planned file with no
-    measured test counts as `unknown` seconds. known: sim/boots.py's reading of the tests, needed for a role entry."""
+def planned(entries, times, known=None, unknown=60.0):
+    """{test: seconds} of the planned tests, from sim/shard_times.json ({"<test file>::<test>": seconds}); a planned file with
+    no measured test counts as one of `unknown` seconds. known: sim/boots.py's reading of the tests, needed for a role entry."""
     if known is None and any(e.startswith("role=") for e in entries):
         known = boots.load()
     files = {os.path.basename(e) for e in entries if not e.startswith("role=")}
-    measured = {k.split("::")[0] for k in times}
-    return (sum(v for k, v in times.items() if k.split("::")[0] in files or (known and boots.selects(entries, k, known)))
-            + unknown * len(files - measured))
+    got = {k: v for k, v in times.items() if k.split("::")[0] in files or (known and boots.selects(entries, k, known))}
+    return {**got, **{f + "::": unknown for f in files - {k.split("::")[0] for k in times}}}
 
 
-# one shard of a full run takes about this long: a list gets as many shards as it needs, up to a full run's
-SHARD_S = 25 * 60
-MAX_SHARDS = 6
-
-
-def shards(entries, times, limit=SHARD_S):
-    """How many shards run a list."""
-    return max(1, min(MAX_SHARDS, math.ceil(estimate(entries, times) / limit)))
+def estimate(entries, times, known=None, unknown=60.0):
+    """Seconds the planned tests take."""
+    return sum(planned(entries, times, known, unknown).values())
 
 
 def load():
@@ -211,9 +204,9 @@ def shard_times():
     return json.load(open(os.path.join(ROOT, "sim", "shard_times.json"), encoding="utf-8"))
 
 
-def line(p, times):
-    """The plan as the workflow reads it: full, none, or files <shards> <entry> ..."""
-    return p if isinstance(p, str) else "files %d %s" % (shards(p, times), " ".join(p)) if p else "none"
+def line(p):
+    """The plan as ci/sim_pack.py reads it: full, none, or files <entry> ..."""
+    return p if isinstance(p, str) else "files " + " ".join(p) if p else "none"
 
 
 def main(argv):
@@ -226,7 +219,7 @@ def main(argv):
         print(w, file=sys.stderr)
     if not isinstance(p, str):
         print("estimated %.0f of %.0f minutes" % (estimate(p, times) / 60, sum(times.values()) / 60), file=sys.stderr)
-    print(line(p, times))
+    print(line(p))
 
 
 if __name__ == "__main__":

@@ -15,7 +15,7 @@ SHARED = "import mecon_iface\n"
 
 def test_firmware_and_build_inputs_run_everything():
     for c in ["src/main.cpp", "variants/sim/x.h", "platformio.ini", "lib/x/y.c", "boards/b.json", "bin/idf5_libs.sh",
-              "examples/x.cpp", "arch/a.c", ".github/workflows/sim-tests.yml", "ci/sim_plan.py"]:
+              "examples/x.cpp", "arch/a.c", ".github/workflows/sim-tests.yml", "ci/sim_plan.py", "ci/sim_pack.py"]:
         assert sim_plan.plan([c], TESTS, SHARED) == "full", c
 
 
@@ -58,8 +58,8 @@ def test_the_script_on_this_repository(tmp_path):
         return subprocess.run([sys.executable, script, str(f)], capture_output=True, text=True, check=True).stdout.strip()
     assert run([]) == "full"   # no list of changes: every test
     assert run(["src/main.cpp"]) == "full"
-    assert run(["sim/tests/test_sim_plan.py"]) == "files 1 sim/tests/test_sim_plan.py"
-    assert run(["examples/simple_repeater/MyMesh.cpp"]).split()[2] == "role=repeater"
+    assert run(["sim/tests/test_sim_plan.py"]) == "files sim/tests/test_sim_plan.py"
+    assert run(["examples/simple_repeater/MyMesh.cpp"]).split()[1] == "role=repeater"
 
 
 def test_a_module_the_harness_imports_through_another_runs_everything():
@@ -108,12 +108,10 @@ def test_the_estimate_sums_each_files_measured_tests():
     assert sim_plan.estimate(["sim/tests/test_new.py"], times, unknown=60.0) == 60.0
 
 
-def test_a_list_gets_the_shards_its_time_needs_up_to_a_full_runs():
-    times = {"test_slow.py::t": 1000.0, "test_fast.py::t": 10.0}
-    assert sim_plan.shards(["sim/tests/test_slow.py"], times, limit=1000.0) == 1
-    assert sim_plan.shards(["sim/tests/test_slow.py", "sim/tests/test_fast.py"], times, limit=1000.0) == 2
-    assert sim_plan.shards(["sim/tests/test_slow.py"], times, limit=10.0) == sim_plan.MAX_SHARDS == 6
-    assert sim_plan.shards(["sim/tests/test_fast.py"], {"test_fast.py::t": 0.0}) == 1
+def test_the_planned_tests_are_the_measured_ones_and_one_for_a_file_without():
+    times = {"test_a.py::t1": 30.0, "test_a.py::t2": 45.0, "test_ab.py::t": 999.0}
+    assert sim_plan.planned(["sim/tests/test_a.py", "sim/tests/test_new.py"], times) == {
+        "test_a.py::t1": 30.0, "test_a.py::t2": 45.0, "test_new.py::": 60.0}
 
 
 def test_a_contract_schema_runs_the_tests_that_load_it():

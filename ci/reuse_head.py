@@ -214,7 +214,7 @@ def main(argv):
     if what == "decide":
         print("reuse=%s" % result)
     elif what == "sim":
-        print("own plan" if result is None else sim_plan.line(result, sim_plan.shard_times()))
+        print("own plan" if result is None else sim_plan.line(result))
     elif result:
         print("\n".join(result))
 

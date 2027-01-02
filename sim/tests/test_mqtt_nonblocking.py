@@ -114,7 +114,8 @@ def test_a_connect_attempt_does_not_stall_the_main_loop(nodes, tmp_path, holes, 
     c = _reboot(n, c)
     wait_until(lambda: _opens(n) >= 1, "the first connect attempt", 20)
     baseline = max(loop_gaps(n) or [0])   # the board's own longest gap so far in this run (boot), under this run's load
-    # the console answers while the attempt is in flight, and says so
+    # The console answers while the attempt is in flight: "connecting" says so. How long the answer took is printed, not
+    # judged: a loaded host stretches it, and the bound on the main loop's gap below allows for the host (Issue #177).
     t0 = time.time()
     s = c.cli("get mqtt.status", timeout=30)
     took = time.time() - t0
@@ -126,7 +127,6 @@ def test_a_connect_attempt_does_not_stall_the_main_loop(nodes, tmp_path, holes, 
     print("%s: longest main-loop gap %d ms (before the attempt %d ms, host lateness %d ms, bound %d ms); console answered in "
           "%.2f s: %s" % (label, max(gaps or [0]), baseline, late, limit, took, s))
     assert "connecting" in s, s
-    assert took < 1.0, "the console waited %.1f s for the connect" % took
     assert max(gaps or [0]) < limit, ("main loop stalled %s ms during the connect attempt (bound %d ms; before the attempt %d "
                                       "ms, host lateness %d ms)" % (gaps, limit, baseline, late))
 

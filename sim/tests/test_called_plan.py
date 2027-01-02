@@ -199,9 +199,10 @@ def _push_plan(tmp_path, workflow, scope):
         "import sys\nassert sys.argv[1:3] == ['scope', 'push']\n"
         "if %r == 'scoped': open('changed.txt', 'w').write('src/x.cpp\\n')\nprint('scope=%s')\n" % (scope, scope))
     (ci / "board_plan.py").write_text("import os\nprint('SAW', os.environ['FULL'], open('changed.txt').read().split())\n")
-    (ci / "sim_plan.py").write_text("print('files 2 ' + ' '.join(open('changed.txt').read().split()))\n")
+    (ci / "sim_plan.py").write_text("print('files ' + ' '.join(open('changed.txt').read().split()))\n")
     (tmp_path / "out").write_text("")
-    done = subprocess.run(["bash", "-e", "-c", re.sub(r"\$\{\{.*?\}\}", "x", step["run"])], check=True, cwd=tmp_path,
+    script = step["run"].replace("ci/sim_pack.py", os.path.join(ROOT, "ci", "sim_pack.py"))   # the real one: it reads no change
+    done = subprocess.run(["bash", "-e", "-c", re.sub(r"\$\{\{.*?\}\}", "x", script)], check=True, cwd=tmp_path,
                           capture_output=True, text=True, env=dict(os.environ, GITHUB_OUTPUT=str(tmp_path / "out"),
                                                                    GITHUB_SERVER_URL="https://forge", SKIP="false"))
     return done.stdout
@@ -209,9 +210,8 @@ def _push_plan(tmp_path, workflow, scope):
 
 def test_a_scoped_push_plans_boards_and_tests_like_a_pull_request(tmp_path):
     assert "SAW false ['src/x.cpp']" in _push_plan(tmp_path, "target-boards.yml", "scoped")
-    assert "plan: files 2 src/x.cpp" in _push_plan(tmp_path, "sim-tests.yml", "scoped")
-    out = (tmp_path / "out").read_text()
-    assert "files=src/x.cpp\n" in out and out.count('"of": 2, "nightly": false, "list": true') == 2   # its own shards
+    assert "plan: files src/x.cpp" in _push_plan(tmp_path, "sim-tests.yml", "scoped")
+    assert "mode=files\nfiles=src/x.cpp\n" in (tmp_path / "out").read_text()
 
 
 def test_a_push_that_is_not_scoped_plans_everything(tmp_path):

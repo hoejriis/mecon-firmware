@@ -20,7 +20,7 @@ Release assets (images, manifests, `update-set.json`) exist only on the forge's 
 | `unit` | `run-unit-tests.yml`: the native unit tests, the generated-file checks and the release-key tool tests. |
 | `floor` | `floor-layout.yml`: every nRF52 build with a security floor page ends its image below it (`ci/floor_layout.py`). |
 | `sim` | `sim-tests.yml`: the simulated-board suite (`docs/SIMULATION.md`), planned by `ci/sim_plan.py` from the source areas in `ci/sim_areas.py`. |
-| `boards` | `target-boards.yml`: compiles the boards the project intends to verify on hardware, planned by `ci/board_plan.py`. |
+| `boards` | `target-boards.yml`: compiles the boards the project intends to verify on hardware, planned by `ci/board_plan.py`. A pull request builds those its change reaches (see below). |
 | `mutation` | `mutation.yml`: breaks one piece of code at a time (`sim/mutate.sh`) and requires the tests that guard it to fail. A pull request runs the mutants its change touches; the full set runs weekly on `main`. |
 | `gate` | The one verdict. It reads each simulator shard's newest attempt (`ci/shard_rerun.py`). |
 
@@ -48,6 +48,19 @@ The `changes` job says which earlier head counts, and why or why not, in the ste
 
 A documentation-only change starts no build or test job, only `changes` and `gate`.
 
+### Boards a pull request builds
+
+| The change | Builds |
+|---|---|
+| One `variants/` directory | that board's envs |
+| One role's own sources (`examples/<role>/`, its screens) | that role on the Heltec V3 and in each of its envs that the stack gate checks |
+| Any other firmware source | ten envs in two jobs: the V3's standalone Companion and Repeater, and the eight nRF52 envs that the stack gate checks. The nRF52 loader too, when the change reaches it |
+| The build job (the workflow, its tools, the plan) | the same ten envs and the loader |
+| Rows of `ci/size-budget.txt` | the envs of those rows |
+| What every build shares (`platformio.ini` outside its native test sections, `boards/`, the library lock), or the label `full-ci` | every env |
+
+So a pull request can pass and still put another env over its size budget. That env is checked in the next run that builds every env, the nightly at the latest.
+
 A push to `main` that merges a pull request has one of three outcomes (`ci/main_inherit.py`):
 
 - **Gate subset** (the unit tests; no simulator shard, board build or mutant): the pull request's `gate` passed and the push has exactly the tree it tested, which is the case when `main` did not move under the pull request.
@@ -61,7 +74,7 @@ No push to `main` runs a mutation spot check. `PR Build Check` follows the same 
 Do not push again to retry a shard. When its failure is not caused by the change:
 
 1. Save the failed shard's log: the rerun replaces it.
-2. On the run's page, rerun that one job, `sim (4 of 6)` for example. It takes about half an hour, not a full run. The simulator programs it needs are kept for three days.
+2. On the run's page, rerun that one job, `sim (4 of 5)` for example. It takes about 40 minutes, not a full run. The simulator programs it needs are kept for three days (a run of one job builds its own).
 3. When it has passed, rerun the `matrix` job, which failed for want of that shard's record. It checks the conformance matrix against what every shard did, and takes seconds.
 4. Then rerun the `gate` job. The forge starts neither again by itself. The gate passes when the newest attempt of every shard passed, and `matrix` after them.
 
@@ -72,7 +85,7 @@ The `sim` line of the run keeps its first result; the gate's log says which atte
 | Workflow | Trigger | What it does |
 |---|---|---|
 | `all-boards.yml` | Nightly, by hand | Compiles every PlatformIO environment in the repository, in shards, against `ci/known-upstream-failures.txt`. `ci/nightly_plan.py` packs the shards by family (platform and IDF library set) and estimated minutes, so a toolchain or library rebuild is paid in as few shards as fit and each shard stays under about 35 minutes. `ci/drift_envs.py` picks the environments for a rebuild of an unchanged commit, and `ci/core_dir.py` gives each shard its PlatformIO core directory. Compiling is not a hardware-support claim. |
-| `sim-tests.yml` | Nightly (00:10 UTC), by hand, and called by `ci.yml` | Nightly, runs the whole simulator suite on `main` in six shards, two at a time, on the nightly runners. It skips a commit that a finished scheduled run already tested. `ci/night_sim.py` posts the commit status `nightly / sim` and, when a test, a shard or the conformance matrix fails, opens or comments on one Issue naming each shard and its failed tests. The result is advisory. A run by hand with `report` posts `nightly / sim (by hand)` and prints the Issue text instead. |
+| `sim-tests.yml` | Nightly (00:10 UTC), by hand, and called by `ci.yml` | Nightly, runs the whole simulator suite on `main` in shards (`ci/sim_pack.py` decides how many), two at a time, on the nightly runners. A run that planned tests and ran none fails (`tests-ran`). It skips a commit that a finished scheduled run already tested. `ci/night_sim.py` posts the commit status `nightly / sim` and, when a test, a shard or the conformance matrix fails, opens or comments on one Issue naming each shard and its failed tests. The result is advisory. A run by hand with `report` posts `nightly / sim (by hand)` and prints the Issue text instead. |
 | `target-boards.yml` | Nightly (22:35 UTC), by hand, and called by `ci.yml` | Nightly, builds every target board on `main` (the list in `ci/board_plan.py`) on the nightly runners and checks the size budgets, so a board that a pull request or a scoped push to `main` did not build is still built and checked. It skips a commit that a finished scheduled run already tested. A failed or cancelled run opens or comments on the Issue "Nightly target boards failed". The result is advisory. |
 | `pr-build-check.yml` | Push to `main` | The upstream pull-request build check; builds nothing when the push runs the gate subset, and the shorter list on a scoped run. |
 | `forge-watch.yml` | Every two hours | Runs `ci/forge_alarm.py watch`: raises one tracking Issue for a release left as a draft too long (`tools/draft_releases.py` decides which) or a nightly that did not start. |

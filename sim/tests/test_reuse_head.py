@@ -111,7 +111,7 @@ def test_a_test_file_both_sides_touch_runs_again(repo):
     repo.on_main({PR_FILE: edited(30, "main's line\n"), OTHER: edited()})
     repo.take_main()
     repo.run("decide")
-    assert repo.run("sim") == "files 1 " + PR_FILE
+    assert repo.run("sim") == "files " + PR_FILE
 
 
 def test_a_shared_source_on_main_runs_everything(repo):
@@ -127,7 +127,7 @@ def test_a_pull_request_that_plans_every_test_runs_those_main_can_have_changed(r
     repo.on_main({OTHER: edited()})
     repo.take_main()
     repo.run("decide")
-    assert repo.run("sim") == "files 1 " + OTHER
+    assert repo.run("sim") == "files " + OTHER
 
 
 def test_one_more_line_runs_everything(repo):
@@ -166,7 +166,7 @@ def test_lines_that_only_moved_are_the_same_change(repo):
     repo.on_main({PR_FILE: "new first line\n" + BODY})
     repo.take_main()
     assert repo.run("decide") == "reuse=" + first
-    assert repo.run("sim") == "files 1 " + PR_FILE
+    assert repo.run("sim") == "files " + PR_FILE
 
 
 @pytest.mark.parametrize("state", ["failure", "pending", None])
@@ -189,7 +189,7 @@ def test_a_merge_whose_run_never_finished_is_passed_over_and_all_of_main_counts(
     repo.on_main({OTHER: edited()})
     repo.take_main()
     assert repo.run("decide") == "reuse=" + first
-    assert repo.run("sim") == "files 1 " + PR_FILE   # main's first move, not only its last
+    assert repo.run("sim") == "files " + PR_FILE   # main's first move, not only its last
 
 
 def test_a_merge_of_another_branch_is_another_change(repo):
@@ -284,11 +284,11 @@ def test_the_mutants_command_reads_the_real_list(repo, monkeypatch):
     assert "killed 3 of these 4" in repo.why
 
 
-def test_a_long_list_gets_its_shards():
+def test_a_long_list_stays_a_list():
     files = [PR_FILE, OTHER]
     times = {os.path.basename(f) + "::t": 1000 for f in files}
     assert reuse_head.sim_files("full", files, times) == files
-    assert reuse_head.sim_plan.line(files, times) == "files 2 " + " ".join(files)
+    assert reuse_head.sim_plan.line(files) == "files " + " ".join(files)
     assert reuse_head.sim_files(files, [OTHER], times) == [OTHER]
     assert reuse_head.sim_files("none", files, times) == reuse_head.sim_files(files, "none", times) == []
 
@@ -336,7 +336,7 @@ def test_the_sim_command_reads_the_roles_itself(repo, monkeypatch):
     repo.on_main({PR_FILE: edited(), OTHER: edited()})
     repo.take_main()
     repo.run("decide")
-    assert repo.run("sim") == "files 1 " + PR_FILE
+    assert repo.run("sim") == "files " + PR_FILE
 
 
 def test_the_mutants_command_reads_the_roles_itself(repo, monkeypatch):

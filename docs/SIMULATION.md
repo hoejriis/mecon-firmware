@@ -18,7 +18,7 @@ sim/run.sh python3 -m pytest sim/tests -q
 
 The simulator builds only on Linux: `variants/sim/sim_wifi.cpp` and `variants/sim/sim_mqtt_net.cpp` read file times through `st_mtim`, which macOS does not have (it names the field `st_mtimespec`). On a Mac, build and run it in the dev container with `sim/run.sh`, as above.
 
-In CI the suite runs in six shards, split by test on measured times by `sim/shard.py` (the times are in `sim/shard_times.json`), because it takes hours in one job. Each shard collects the whole suite and keeps its own part, so no test is dropped, and `sim/tests/test_shard.py` checks the split.
+In CI the suite runs in shards, split by test on measured times by `sim/shard.py` (the times are in `sim/shard_times.json`), because it takes hours in one job. `ci/sim_pack.py` takes the fewest shards that keep each at about 36 minutes of measured tests, so that none passes 45 minutes on a busy host; `sim/shard_times.py` refreshes the times from the logs or the nightly JUnit files of one green run. Each shard collects the whole suite and keeps its own part, so no test is dropped, and `sim/tests/test_shard.py` checks the split.
 
 `pytest sim/tests --record <file>` writes down what each test did (`sim/record.py`): the roles it started, the operations each role answered `ok` and what each offered in `hello`. A full CI run records every shard, and `ci/matrix_check.py --results` then checks the [conformance matrix](CONFORMANCE_MATRIX.md) against it.
 
@@ -28,7 +28,7 @@ A pull request does not always run the whole suite. A manual dispatch, the night
 - The roles a test boots are read from its source by `sim/boots.py`: the node kinds named in the test, in the helpers and fixtures it uses, and in its own parameters (`test_x[repeater]` boots a Repeater). The `nodes` fixture fails a test that boots a role not read for it, so write the kind as a string.
 - A schema or fixture in `docs/contract/` runs the tests that name it and those that load schemas by a built name; `OPERATIONS.md` runs the operation matrix check. A topic file in `sim/mutants/` runs the tests its mutants name. `docs/ui/`, `docs/UI.md` and `docs/CLI_REFERENCE.md` run the tests that read them. No test reads any other file under `docs/`, so one of those runs nothing.
 - A change to `lib/`, `boards/`, `arch/`, `bin/`, a `platformio.ini` at the top, the harness, the shared test files, or a module the harness imports runs every test. A change to a test, a tool or a CI file runs the test files that name it.
-- A list runs on as many shards as its measured time (`sim/shard_times.json`) needs, at most the six of a full run: `python3 -m pytest sim/tests --plan "<entries>" --shard <i>/<n>`.
+- A list takes as few jobs as its measured time (`sim/shard_times.json`) needs (`ci/sim_pack.py`). Up to 24 minutes of tests run in one job, which builds the simulator programs itself; a longer list shares one build and is split like a full run: `python3 -m pytest sim/tests --plan "<entries>" --shard <i>/<n>`.
 
 `sim/run.sh <cmd>` is `docker run` with the repo mounted and the PlatformIO cache volume
 attached. For long jobs run it detached with output redirected to a file under
@@ -205,6 +205,8 @@ start_after=0)`, which puts both the `ether` fixture and every node made by `nod
   To make something happen at a known broker time, `Ether.hold_at(t)` lets time advance no further than `t` and
   waits until every node is blocked on its grant; a CLI line sent then is read by the node's first `loop()` after
   `Ether.release()` (`test_lockstep.py`'s deferral test queues two adverts 200 ms apart this way).
+  A command that must come early in a boot needs the hold before the node starts, or a busy host lets the boot run past
+  that time first: `hold_at(t, wait=False)`, start the node, then `hold_at(t)` (`test_advert_budget.py`).
   When a test fails, the `ether` fixture prints the broker's last 40 transmissions
   (sender, start, type, who heard it, who lost it and why) under "Captured stdout teardown".
 
@@ -247,6 +249,22 @@ start_after=0)`, which puts both the `ether` fixture and every node made by `nod
 
 * `test_connectivity_mode.py` – connectivity-mode switching and screens on `companion_standalone` ([Connectivity mode](CONNECTIVITY_MODE.md)), time scale 10: the default mode starts only the BLE interface, even with a Wi-Fi profile; Wi-Fi mode starts only the Wi-Fi controller and survives a power cycle; BLE, Wi-Fi, BLE, Wi-Fi never brings up both stacks; a damaged mode byte starts BLE; a power cut in the temp file (two points) and before the rename keeps the previous prefs and a clean switch works afterwards; USB management (name, key export, Wi-Fi status) in both modes and across a switch; a remote switch refused and audited with the device not restarting; the cable switch audited; bad input changes nothing; the button switches only after a confirming long press (not before, audit entry `button`), a click or a double click cancels, an unconfirmed prompt times out, the button works in Hardened and in the other direction and the Bluetooth page is skipped in Wi-Fi mode; the screens in BLE mode (PIN class, phone connected), with a default PIN (warning), following the posture, in Wi-Fi mode (network name, IP, link lost, no profile, Hardened without MQTT), and the MQTT line against real Mosquitto (plain, TLS verified, TLS unverified, no session); and no Wi-Fi or MQTT credential in any frame of any boot, nor in any file or log but `prefs.json`.
 * `test_heap_floor.py` – the enforced heap floor ([Heap floor](CONNECTIVITY_MODE.md#heap-floor)) on `companion_standalone`, time scale 20 (a look about every 3 s), the simulated heap rewritten while the node runs: a healthy heap reports `heap_low=0 floor=20480` and no audit entry; the first look comes right after setup (time scale 1: low within seconds of a boot, not a minute); exactly the floor is not low and one byte below is; the episode holds at the floor and one byte short of floor + 2,048 and ends at floor + 2,048; one audit entry per episode however many looks it spans, and a second episode makes the same entry `x2`; the largest block, not the total free heap, is the figure; `LOW MEM` on the home status line (`BLE LOW MEM`, or alone when the default-PIN text would not fit) only while low; the state is not kept across a boot.
+
+## Coverage map
+
+Which firmware sources each test file executes, measured rather than named by hand. A later step lets a pull request's simulator plan select tests by it.
+
+```
+SIM_COVERAGE=1 sh sim/build.sh                       # every sim env with gcov counts (replaces the normal build)
+SIM_COVERAGE_DIR=.sim-logs/cov sh sim/run.sh python3 -m pytest sim/tests/<files>
+sh sim/run.sh python3 ci/sim_coverage_map.py .sim-logs/cov > .sim-logs/sim-coverage-map.json
+sh sim/build.sh                                      # back to the normal build
+```
+
+- The coverage build adds `-fprofile-arcs -ftest-coverage` and defines `SIM_COVERAGE`. gcov writes a process's counts only at `exit()`, so under that flag a SIGTERM (how the harness stops a node) writes them and then ends the process by the same signal; the power-cut fault paths write them before `_exit` (`variants/sim/sim_coverage.cpp`). Without the flag none of this is compiled.
+- With `SIM_COVERAGE_DIR` set, the harness gives every node `GCOV_PREFIX=<dir>/<test file>`, taken from the test pytest is running, so each test file's counts stay apart, also across parallel shards.
+- `ci/sim_coverage_map.py` pairs each count file with its notes file from the build and reads them with `gcov --json-format`. A source, header included, counts for a test file when at least one of its lines ran. Files outside the repository (the toolchain, the PlatformIO libraries) are left out. The output lists every test file that started a node, those whose nodes ran nothing, and `{source: [test files]}`.
+- A node killed with SIGKILL writes no counts, so a test that only cuts power that way under-reports. The map is therefore used alongside the hand-written areas (`ci/sim_areas.py`), never instead of them.
 
 ## Unit tests (`pio test -e native`)
 

@@ -2,7 +2,6 @@
 on a damaged file."""
 import os
 import struct
-import time
 
 import pytest
 
@@ -111,13 +110,13 @@ def test_duplicated_ids_that_branch_at_every_level_are_listed_at_once(nodes):
         f.write(header + body)
     rep.start()
     cli = CliClient(rep)
-    t0 = time.monotonic()
-    tree = cli.command("region")
-    took = time.monotonic() - t0
+    before = rep.cpu_s()
+    tree = cli.command("region", timeout=30)
+    used = rep.cpu_s() - before   # not elapsed time: a loaded host once stretched the listing to 1.0 s (Issue #177)
     alive = cli.command("ver")
     cli.close()
     assert tree.splitlines()[:2] == ["*^ F", " Top F"]
-    assert took < 1.0, "the listing took %.1f s" % took
+    assert used < 1.0, "the listing used %.1f s of processor time" % used
     assert alive
 
 

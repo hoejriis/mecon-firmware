@@ -11,6 +11,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.join(HERE, "..", "..")
 sys.path.insert(0, os.path.join(ROOT, "ci"))
 import sim_areas  # noqa: E402
+import sim_pack  # noqa: E402
 import sim_plan  # noqa: E402
 from sim import boots  # noqa: E402
 
@@ -80,6 +81,10 @@ def test_a_one_area_change_plans_files_not_full():
     assert len(p) < len(real_tests()) / 4, len(p)
 
 
+def one_job(p):
+    return sim_pack.pack("files " + " ".join(p), TIMES)["build"] == "none"   # and it builds for itself
+
+
 def test_the_narrow_areas_plan_a_fraction_of_the_suite():
     # an area that shares tests with a hub (the LoRa suite alone is longer than one shard) needs several shards; these are
     # the areas whose tests are their own, so a test added to one that pulls in a hub fails here
@@ -89,7 +94,7 @@ def test_the_narrow_areas_plan_a_fraction_of_the_suite():
         p = plan([f])
         assert not isinstance(p, str), name
         assert len(p) < len(real_tests()) / 3, (name, len(p))
-        assert sim_plan.shards(p, TIMES) == 1, name
+        assert one_job(p), name
 
 
 def test_a_shared_file_plans_everything():
@@ -173,7 +178,7 @@ def test_a_role_change_runs_the_tests_that_boot_the_role():
         assert [e for e in p if e.startswith("role=")] == ["role=" + r], p
         assert set(sim_areas.ROLE_SHARED_TESTS) <= set(p)
     # the acceptance of Issue #171: a Sensor change runs the Sensor's tests and the shared ones, in one shard
-    assert sim_plan.shards(got["sensor"], TIMES) == 1 and share(got["sensor"]) < 0.05
+    assert one_job(got["sensor"]) and share(got["sensor"]) < 0.05
     assert share(got["room_server"]) < 0.3 and share(got["repeater"]) < 0.6
 
 

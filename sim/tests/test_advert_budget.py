@@ -17,6 +17,7 @@ from sim.harness import CliClient
 RTC = 1760000000
 TAIL = re.compile(r", adverts (\d+) ms, local (?:every (\d+) s|off)$")
 LIMIT_1PCT_MS = 36000
+CHANGE_US = 5e6   # broker time at which the slow preset is asked for
 
 
 def own_adverts(ether, name, since_us):
@@ -33,13 +34,21 @@ def tail(cli):
 @pytest.mark.lockstep(quantum_us=10000)
 def test_a_slow_preset_stretches_the_two_minute_advert_and_keeps_duty_headroom(ether, nodes):
     e = ether
+    # The preset must change before the boot advert (17 s): the hour is seeded as used at boot, in full for the band the node
+    # then has, and once the 10 % band's seed stands, the 1 % band sends nothing for longer than this test lasts. So broker
+    # time is held at 5 s until the command is in, however late a busy host sends it.
+    e.hold_at(CHANGE_US, wait=False)
     rep = nodes("repeater", "rp", ether_path=e.path, seed=3, rtc=RTC).start()
     cli = CliClient(rep)
+    try:
+        assert e.hold_at(CHANGE_US), "the node did not reach %.0f s" % (CHANGE_US / 1e6)
+        # SF10/125 at 868.1 MHz: the 1 % band, 36 s an hour. Live, nothing saved.
+        cli.sock.sendall(b"tempradio 868.1,125,10,5,120\r")
+    finally:
+        e.release()
+    assert "OK" in cli.command_all("get advert.interval"), "tempradio was refused"
     assert cli.command("get advert.interval") == "> 2", "a fresh install adverts every 2 minutes"
-    # SF10/125 at 868.1 MHz: the 1 % band, 36 s an hour. Live, nothing saved.
-    assert cli.command("tempradio 868.1,125,10,5,120").startswith("OK")
-    assert e.wait_until_us(e.now_us() + 3e6)
-    start = e.now_us()
+    start = CHANGE_US + 3e6   # the change is due 2 s after the command
 
     # 20 minutes: at 2 minutes that would be 10 adverts; the stretched schedule allows a few.
     assert e.wait_until_us(start + 20 * 60e6, timeout=600)
