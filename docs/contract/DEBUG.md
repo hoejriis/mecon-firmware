@@ -1,6 +1,6 @@
 # Debugging a device over its link
 
-> **Status: version 1 (2026-12-25), partly built, on `main` and in no release yet.** Built: the ring, the `debug` stream, `debug.list`, the rules of section 1 and the `boot`, `wifi`, `ble`, `provision`, `config`, `mqtt`, `tls`, `update` and `msg` events of section 5. Not built: `diag.wifi.scan`, and the `dns` and `mdns` events. Each part loses its mark when a release carries it.
+> **Status: version 1 (2026-12-25), partly built.** Since v0.4.23: the ring, the `debug` stream, `debug.list`, the rules of section 1 and the `boot` and `wifi` events of section 5. Since v0.4.24: the `ble`, `provision`, `config`, `mqtt`, `tls` and `update` events. On `main`, not yet in a release: the `msg` events. Not built: `diag.wifi.scan`, and the `dns` and `mdns` events. Each part loses its mark when a release carries it.
 
 A device that cannot join its Wi-Fi, reach its broker or finish an update often says no more than `backoff`, `last=other` or nothing at all. This page defines what a device reports, so that whoever holds a key to it can tell why: the Reader, an agent or a manager. It is reported over the USB cable or any other link the device answers on.
 

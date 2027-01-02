@@ -129,17 +129,17 @@ hits the memory, the `sync` function can simply return 0.
 
 ## Reference material
 
-[DESIGN.md](DESIGN.md) - DESIGN.md contains a fully detailed dive into how
+DESIGN.md (in the upstream littlefs repository) - DESIGN.md contains a fully detailed dive into how
 littlefs actually works. I would encourage you to read it since the
 solutions and tradeoffs at work here are quite interesting.
 
-[SPEC.md](SPEC.md) - SPEC.md contains the on-disk specification of littlefs
+SPEC.md (in the upstream littlefs repository) - SPEC.md contains the on-disk specification of littlefs
 with all the nitty-gritty details. Can be useful for developing tooling.
 
 ## Testing
 
 The littlefs comes with a test suite designed to run on a PC using the
-[emulated block device](emubd/lfs_emubd.h) found in the emubd directory.
+emulated block device found in the emubd directory of the upstream littlefs repository.
 The tests assume a Linux environment and can be started with make:
 
 ``` bash

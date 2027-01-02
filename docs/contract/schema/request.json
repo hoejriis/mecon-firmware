@@ -9,6 +9,6 @@
     "id": {"type": "string", "pattern": "^[0-9A-Za-z._:-]{1,32}$"},
     "op": {"type": "string", "pattern": "^[0-9A-Za-z._-]{1,32}$"},
     "args": {"type": "object"},
-    "auth": {"description": "Reserved for signed authority (Issue #95). A v1.0 device refuses any request that carries it."}
+    "auth": {"description": "Reserved for signed authority. A v1.0 device refuses any request that carries it."}
   }
 }

@@ -1,3 +1,5 @@
+> **From upstream MeshCore.** Any flashing or building instructions on this page install stock MeshCore, not this firmware. For mecon-firmware, see [install and set up a device](GETTING_STARTED.md).
+
 # QR Codes
 
 This document provides an overview of QR Code formats that can be used for sharing MeshCore channels and contacts. The formats described below are supported by the MeshCore mobile app.

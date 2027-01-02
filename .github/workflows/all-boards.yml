@@ -3,8 +3,9 @@ name: All boards
 # Compiles every PlatformIO environment in the repository (the full upstream
 # board set plus this project's additions), split into shards packed by family and estimated minutes
 # (ci/nightly_plan.py: about 35 minutes and at most 14 envs a shard).
-# Pull requests run the smaller upstream PR build check; this workflow is the full
-# software verification. A run by hand and a pull request build every env. A
+# On a pull request it runs only when the pull request edits this file and is labelled full-ci
+# (target-boards.yml builds what a change reaches); this workflow is the full software verification.
+# A run by hand builds every env. A
 # nightly builds the release variants (ci/release-variants.json) and one seventh of
 # the other envs, chosen by weekday (ci/nightly_plan.py), so every env builds once a
 # week and a night fits the two nightly runners.

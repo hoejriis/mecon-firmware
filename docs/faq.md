@@ -1,3 +1,5 @@
+> **From upstream MeshCore.** Any flashing or building instructions on this page install stock MeshCore, not this firmware. For mecon-firmware, see [install and set up a device](GETTING_STARTED.md).
+
 # Frequently Asked Questions
 
 A list of frequently-asked questions and answers for MeshCore

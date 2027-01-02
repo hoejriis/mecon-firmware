@@ -32,7 +32,7 @@ These are results from particular runs, not a guarantee for your device. If you 
 
 ## 3. Install from a signed release
 
-This is the shortest path to a device, and the one this project releases. Download the files for your board and role from the [releases page](https://git.deimos.dk/hoejriis/mecon-firmware/releases). A release lists 14 variants (since v0.3.0). Each file is named `<variant>-v1.19.0-mecon.<tag>.<ending>`. What each ending is:
+This is the shortest path to a device, and the one this project releases. Download the files for your board and role from the [releases page](https://git.deimos.dk/hoejriis/mecon-firmware/releases). A release lists 14 variants (since v0.3.0). Each file is named `<variant>-v1.19.0-mecon.<tag>.<ending>`. A release may also list some of these files a second time as `<variant>.<ending>`, without the version: the images uploaded before signing. Use the versioned files, which the manifests name. What each ending is:
 
 | Ending | Board | What it is | Use |
 |---|---|---|---|

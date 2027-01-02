@@ -1,3 +1,5 @@
+> **From upstream MeshCore.** Any flashing or building instructions on this page install stock MeshCore, not this firmware. For mecon-firmware, see [install and set up a device](GETTING_STARTED.md).
+
 # Payload Format
 
 Inside each [MeshCore Packet](./packet_format.md) is a payload, identified by the payload type in the packet header. The types of payloads are:

@@ -9,8 +9,9 @@ name: Mutation check
 #   screen privacy; and the regression mutants of fixed bugs. A full set every week does not fit the nightly runners.
 # - full: a run by hand, and a pull request that is ready and labelled full-ci (an opt-in for a risky change).
 # - spot: every other pull request. Only the mutants that the change touches run
-#   (sim/mutate_select.py: the file they mutate, their topic file or a test they name), plus a smoke set of one mutant
-#   per topic when the mutation machinery itself changed. A change that touches no mutant runs none.
+#   (sim/mutate_select.py: the file they mutate changed, or the change adds or edits them), plus a smoke set of mutants
+#   from several topics when the mutation machinery itself changed. A changed test alone selects nothing, and a change
+#   that touches no mutant runs none.
 
 on:
   # Called by the CI workflow (ci.yml), which decides from the changed paths whether this has work (Issue #50).

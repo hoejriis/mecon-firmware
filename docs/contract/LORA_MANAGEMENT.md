@@ -107,8 +107,7 @@ encrypted on both paths. A node is addressed by its node public key, as native M
   those copies at the radio setting in use: 4.5 airtimes of a full
   frame plus 0.5 s (the frame itself, up to 2.5 airtimes of a repeater's delay at the default `txdelay` of 0.5, the
   copy), and never less than 4 s and 0.8 s. At SF10, BW 125 kHz that is about 8 s each. A channel message's frames
-  then have that gap times their count, plus one gap, to arrive whole, never less than 60 s *(on main, not yet in a
-  release)*. Channel members can read it, and
+  then have that gap times their count, plus one gap, to arrive whole, never less than 60 s *(since v0.4.22)*. Channel members can read it, and
   membership is a weaker boundary than a pairwise key. So the channel carries only results that say nothing beyond
   the job:
   - the status envelope;

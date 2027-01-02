@@ -29,7 +29,7 @@ This page is the one telemetry model. The device interface ([DEVICE_INTERFACE](D
 | `inventory` | contacts, channels, neighbours, clients: counts; on the Companion a paged snapshot of the entries | private | 3600 s / 300 s |
 | `rf` | the replies to this Companion's `rf.request`: `{"from","xid","message"}`, as they came. A reply is never dropped silently: one too large for an event once escaped is `{"from","xid","error":"too-large","size"}`; one whose event waits for room on a subscribed link's queue is held up to 10 s (one at a time), with other events on that queue leaving room for it meanwhile, then sent as `"error":"queue-full"` if it still cannot go (since v0.3.6). A Companion, and *since v0.4.12* a Repeater, which relays `rf.request` and sends each reply event as it completes, holding none | private | event |
 | `screen` | framebuffer snapshots of the device's own display | private | 60 s; at most 1 per 5 s |
-| `debug` | the debug ring's entries: this boot's first, marked history, then each new one ([Debugging](DEBUG.md)) *(on main, not yet in a release)* | posture; a key to the device only | event per entry, at most 20/s (no period) |
+| `debug` | the debug ring's entries: this boot's first, marked history, then each new one ([Debugging](DEBUG.md)) *(since v0.4.23)* | posture; a key to the device only | event per entry, at most 20/s (no period) |
 
 ## 3. Fields
 

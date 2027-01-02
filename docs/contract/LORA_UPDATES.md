@@ -182,8 +182,7 @@ The image travels as raw bytes, never as base64 or JSON, because on LoRa every b
     `<variant>-<version>.deflate`. The update set's index lists both in the variant's entry (UPDATES section 3.1). The
     signing script makes the transfer with `tools/mecon_release_set.py` (zlib, through `tools/mecon_lora_bulk.py`) and
     refuses the release unless it inflates, as a target checks it, to the image's digest; it checks this again before
-    it attaches the set to the draft. An nRF52 variant has neither. *(From the first release
-    after this change.)*
+    it attaches the set to the draft. An nRF52 variant has neither. *(Since v0.3.25.)*
 
 ## 7. Pause, resume, deadlines
 
@@ -227,7 +226,7 @@ claimed board by board, in [hardware evidence](../HARDWARE_VERIFIED.md), only wh
 | Kind of board | Where the image goes | Apply | Revert | Bench boards |
 |---|---|---|---|---|
 | ESP32 with two app slots | the inactive app slot | UPDATES section 7, unchanged | UPDATES section 7, unchanged | Heltec V3, V4 |
-| nRF52840 with external QSPI flash | staged in QSPI and verified there (a stage board, below); the Repeater and Room server only | by the loader (section 12), after it backs up the running image in QSPI *(From the first release after this change.)* | the loader restores the backup (UPDATES section 7) | Wio Tracker L1 |
+| nRF52840 with external QSPI flash | staged in QSPI and verified there (a stage board, below); the Repeater and Room server only | by the loader (section 12), after it backs up the running image in QSPI *(Since v0.4.3.)* | the loader restores the backup (UPDATES section 7) | Wio Tracker L1 |
 | nRF52840 without enough external flash | not enabled | — | — | SenseCAP T1000-E |
 
 A build compiles the path in only where it is enabled (`UPD_LORA`, `src/helpers/updates/UpdFeatures.h`): an ESP32 build, the
@@ -374,7 +373,7 @@ A Backend implements the manager side of sections 3 to 7 against the same fixtur
 > **Status: built, its logic tested on the host (`src/helpers/updates/UpdLoader.h`) and in the simulator, with the QSPI
 > stage writer (`src/helpers/updates/UpdStage.h`). The loader program (`src/loader/nrf52`, env `WioTrackerL1_loader`) and
 > the Wio Repeater and Room server linked above it, with the running image's side of the apply, are the release builds of
-> those two roles *(From the first release after this change.)* Their release `.zip` and `.uf2` carry the loader and main joined; main alone is
+> those two roles *(Since v0.4.3.)*. Their release `.zip` and `.uf2` carry the loader and main joined; main alone is
 > the stage image (UPDATES section 3.1). On a Wio test board, bench builds applied, confirmed and reverted an image (below,
 > "On a board"); a power cut during an apply has not been run on one.**
 

@@ -2,7 +2,7 @@
 
 The other pages describe the finished product. This page says what you can get today and how far each capability has been checked. [Hardware evidence](HARDWARE_VERIFIED.md) says what has run on which board, and the [conformance matrix](CONFORMANCE_MATRIX.md) lays it out per board and role.
 
-The documentation and source are mirrored on GitHub; Issues, pull requests, CI, releases and release assets stay on the forge ([git.deimos.dk](https://git.deimos.dk/hoejriis/mecon-firmware/issues)), and release assets are not mirrored.
+The documentation and source are mirrored on GitHub; Issues, pull requests, CI, releases and release assets stay on the forge ([git.deimos.dk](https://git.deimos.dk/hoejriis/mecon-firmware/issues)), and release assets are not mirrored. Links to sibling repositories on `github.com/hoejriis` go to mirrors too; their Issues, pull requests and releases are on the forge.
 
 The [releases page](https://git.deimos.dk/hoejriis/mecon-firmware/releases) is the source for the latest release and for what each release contains and what was and was not run. The table below says which release a capability first appeared in, and what it has run on; a capability newer than the table is in that release's notes.
 
@@ -41,6 +41,7 @@ The [releases page](https://git.deimos.dk/hoejriis/mecon-firmware/releases) is t
 | One signed console line (`cli.run`) | From v0.4.0, in every build with the device interface, not over LoRa | Heltec V3 over USB: 30 of 30 checks | Any other board, and Bluetooth, a broker and the Repeater and Room server consoles, on a board |
 | nRF52 recovery from a damaged file system (boot guard, `fs_recovery`) | From v0.4.0, nRF52 Companion, Repeater, Room server and Sensor | Wio Tracker L1: the second file system formatted after 3 boots and InternalFS after 5, by driving the assert path | A file system damaged by a real cut write. The T1000-E |
 | Signed update onto a v0.4 release from an earlier release | Each release is signed for the path from v0.3.0 onwards | None: the test boards were flashed over the cable (the four boards for v0.4.0; a Heltec V3 Companion and a Heltec V4 Repeater for v0.4.11 and v0.4.12) | A signed update onto any v0.4 release on any board |
+| Debug ring, `debug` stream and `debug.list`, for a caller with a key to the device ([debugging](contract/DEBUG.md)) | From v0.4.23, with boot and Wi-Fi events. BLE, provisioning, config, broker and update events from v0.4.24. Message events are on `main`, not yet in a release | None recorded. Simulator and unit tests pass | Reading the ring from a board |
 | Cross-device sends | `packet.transmit` on the Repeater from v0.3.6. `message.send` on the Companion | `packet.transmit` on a Heltec V4 Repeater, and on Wio Tracker L1 and SenseCAP T1000-E Repeaters, received on a Companion. `message.send` over USB on a Heltec V3 | A manager's coordinated send across several gateways. That is the manager's feature, not the firmware's, and no end-to-end run is recorded |
 
 Other limits:

@@ -1,3 +1,5 @@
+> **From upstream MeshCore.** Any flashing or building instructions on this page install stock MeshCore, not this firmware. For mecon-firmware, see [install and set up a device](GETTING_STARTED.md).
+
 # MeshCore KISS Modem Protocol
 
 Standard KISS TNC firmware for MeshCore LoRa radios. Compatible with any KISS client (Direwolf, APRSdroid, YAAC, etc.) for sending and receiving raw packets. MeshCore-specific extensions (cryptography, radio configuration, telemetry) are available through the standard SetHardware (0x06) command.

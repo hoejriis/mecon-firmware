@@ -1,3 +1,5 @@
+> **From upstream MeshCore.** Any flashing or building instructions on this page install stock MeshCore, not this firmware. For mecon-firmware, see [install and set up a device](GETTING_STARTED.md).
+
 # Stats Binary Frame Structures
 
 Binary frame structures for companion radio stats commands. All multi-byte integers use little-endian byte order.

@@ -21,7 +21,7 @@ Release assets (images, manifests, `update-set.json`) exist only on the forge's 
 | `floor` | `floor-layout.yml`: every nRF52 build with a security floor page ends its image below it (`ci/floor_layout.py`). |
 | `sim` | `sim-tests.yml`: the simulated-board suite (`docs/SIMULATION.md`), planned by `ci/sim_plan.py` from the source areas in `ci/sim_areas.py`. |
 | `boards` | `target-boards.yml`: compiles the boards the project intends to verify on hardware, planned by `ci/board_plan.py`. A pull request builds those its change reaches (see below). |
-| `mutation` | `mutation.yml`: breaks one piece of code at a time (`sim/mutate.sh`) and requires the tests that guard it to fail. A pull request runs the mutants its change touches; the full set runs weekly on `main`. |
+| `mutation` | `mutation.yml`: breaks one piece of code at a time (`sim/mutate.sh`) and requires the tests that guard it to fail. A pull request runs the mutants its change adds or edits and an even spread of the others it touches, up to 40 in all (`SPOT_MAX`); the guarded set runs weekly on `main` (`sim/mutate_select.py`), and the full set runs by hand and on a pull request labelled `full-ci`. |
 | `gate` | The one verdict. It reads each simulator shard's newest attempt (`ci/shard_rerun.py`). |
 
 ### Heavy jobs run on an approved head
@@ -44,7 +44,7 @@ Merging `main` into an approved pull request makes a new head, which needs its o
 - Merge `main`, do not rebase, to keep the earlier head's results: a rebased head has no earlier head to compare with.
 - One line changed beside the merge, a change to these rules, to the approval gate or to the simulator's or the mutation workflow, or any error reading the forge runs everything the change plans. So does the `full-ci` label.
 
-The `changes` job says which earlier head counts, and why or why not, in the step "Which earlier head's results count"; the gate's log names it. The plan is a match on names and areas, so it can miss an interaction between two changes. A merge to `main` runs the gate subset when its tree is the one the pull request tested, so nothing repeats the whole suite there until a nightly run of it exists (Issue #183).
+The `changes` job says which earlier head counts, and why or why not, in the step "Which earlier head's results count"; the gate's log names it. The plan is a match on names and areas, so it can miss an interaction between two changes. A merge to `main` runs the gate subset when its tree is the one the pull request tested, and the nightly run covers the whole suite.
 
 A documentation-only change starts no build or test job, only `changes` and `gate`.
 

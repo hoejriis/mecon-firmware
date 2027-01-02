@@ -11,8 +11,8 @@ client would. It is the regression rig for work that has no hardware to run on.
 Everything runs inside the dev container (never on the host). The image carries `mosquitto`, `mosquitto-clients`, `openssl` and `libssl-dev` for the MQTT tests (CI installs the same packages):
 
 ```sh
-sim/build.sh sim_repeater          # pio run -e sim_repeater, log in .sim-logs/
-sim/build.sh sim_companion
+docker build -t mecon-firmware-dev .   # the dev image, once
+sim/build.sh                       # builds every simulated board, logs in .sim-logs/
 sim/run.sh python3 -m pytest sim/tests -q
 ```
 

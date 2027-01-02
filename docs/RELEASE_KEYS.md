@@ -16,7 +16,7 @@ No private key is ever printed, logged, committed or sent. `tools/mecon_release_
 
 Releases are built and published on the forge ([CI and release](CI_AND_RELEASE.md)), and a person signs each one by hand. Release assets exist only on forge releases; the GitHub mirror carries no releases and no assets.
 
-Pushing a tag `vX.Y.Z` runs [`signed-release.yml`](https://github.com/hoejriis/mecon-firmware/blob/main/.github/workflows/signed-release.yml). It runs `build`, which builds every variant in `ci/release-variants.json`, and then `stage-for-hand-signing`, which leaves a draft pre-release with the unsigned images and nothing else. The forge's runners hold no key, so no job signs. Then, on the signing host, in a checkout of the tag:
+Pushing a tag `vX.Y.Z` runs [`signed-release.yml`](../.github/workflows/signed-release.yml). It runs `build`, which builds every variant in `ci/release-variants.json`, and then `stage-for-hand-signing`, which leaves a draft pre-release with the unsigned images and nothing else. The forge's runners hold no key, so no job signs. Then, on the signing host, in a checkout of the tag:
 
 ```
 tools/sign_release_by_hand.sh vX.Y.Z <seed file> <token file>

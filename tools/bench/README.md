@@ -1,4 +1,4 @@
-# Bench Companion client over BLE (Issue #679)
+# Bench Companion client over BLE
 
 A MeshCore Companion client for a Linux bench host with BlueZ. It takes the protocol parts of three Bluetooth checks off a
 person's sitting: what the device sends and receives over the native Companion protocol. What the stock phone app shows

@@ -1,5 +1,7 @@
 # Integrating a manager
 
+Links to `github.com/hoejriis` repositories go to mirrors of the source and documentation (security reports are the exception: they go to GitHub private vulnerability reporting). Issues, pull requests and releases of these repositories are on the forge, git.deimos.dk.
+
 A manager is any application that manages mecon-firmware devices through the public contracts: a backend, a desktop tool, a script. None is required, and [mecon-backend](https://github.com/hoejriis/mecon-backend) is one implementation among any others (see [how the device interface relates to the backend contracts](#how-the-device-interface-relates-to-the-backend-contracts)). The normative pages are listed in the [contract index](contract/README.md).
 
 ## Start with capabilities

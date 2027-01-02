@@ -1,5 +1,7 @@
 # Why mecon-firmware?
 
+Links to `github.com/hoejriis` repositories go to mirrors of the source and documentation (security reports are the exception: they go to GitHub private vulnerability reporting). Issues, pull requests and releases of these repositories are on the forge, git.deimos.dk.
+
 MeshCore is valuable because the mesh keeps working without any infrastructure. mecon-firmware starts from that property and keeps it: everything it adds sits on top of an ordinary MeshCore node and can be absent without breaking the node.
 
 ## Design goals

@@ -160,7 +160,7 @@ These are the same stock pages as on any MeshCore `ui-new` build; they are captu
 
 ### Boot splash
 
-**Changed, on the Companion (`ui-new`) and the Repeater.** For 4 s after boot, both show the same screen (`src/helpers/ui/MeconSplash.h`): the MeshContinuum mark (32 px, rendered from the brand's one-colour mark) and wordmark, a rule, `https://mecon.cloud/`, `MECON` with this firmware's version and `MeshCore` with the upstream version it is built on (from `v1.18.0-mecon.0.3.7`: `MECON 0.3.7`, `MeshCore 1.18.0`). It names no role and no posture. Stock showed the MeshCore logo, `https://meshcore.io`, the version and the build date. The Repeater's power-off screen keeps the stock logo.
+**Changed, on the Companion (`ui-new`) and the Repeater.** For 4 s after boot, both show the same screen (`src/helpers/ui/MeconSplash.h`): the MeshContinuum mark (32 px, rendered from the brand's one-colour mark) and wordmark, a rule, `https://mecon.cloud/`, `MECON` with this firmware's version and `MeshCore` with the upstream version it is built on (from `v1.19.0-mecon.0.4.25`: `MECON 0.4.25`, `MeshCore 1.19.0`). It names no role and no posture. Stock showed the MeshCore logo, `https://meshcore.io`, the version and the build date. The Repeater's power-off screen keeps the stock logo.
 
 ![The boot splash at 128x64, shown 8 times larger](ui/splash_8x.png)
 

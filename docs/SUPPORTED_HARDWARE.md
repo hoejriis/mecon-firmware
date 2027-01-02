@@ -1,5 +1,7 @@
 # Supported hardware and roles
 
+Links to `github.com/hoejriis` repositories go to mirrors of the source and documentation (security reports are the exception: they go to GitHub private vulnerability reporting). Issues, pull requests and releases of these repositories are on the forge, git.deimos.dk.
+
 Which board to choose, which role to run on it, and what each combination can do when finished. Some of it has not run on every board, management over LoRa included: see [availability](AVAILABILITY.md). A device also reports its own capabilities (`hello` lists every operation and telemetry stream the build and board support), so a manager should read those rather than infer them from the board name.
 
 ## MECON fleet product profiles versus upstream roles

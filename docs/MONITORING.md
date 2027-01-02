@@ -15,6 +15,7 @@
   - `events_dropped` counts signed events dropped for want of room (a completed `rf` reply or a `job` event first waits up to 10 s), and on the nRF52 boards `cable_dropped` counts frames dropped because the cable host stopped reading.
 
   `rf`, `lora_tx`, `events_dropped`, `cable_dropped` and `last_hang` are left out of a `status.get` answered over LoRa.
+- The debug ring, the `debug` stream and `debug.list` say why a device cannot join its Wi-Fi (from v0.4.23), reach its broker or finish an update (from v0.4.24). They need a key to the device ([debugging](contract/DEBUG.md)).
 - The connectivity page on boards with a screen: mode, posture, PIN state, Wi-Fi and MQTT ([screens and buttons](UI.md)).
 
 ## Telemetry streams

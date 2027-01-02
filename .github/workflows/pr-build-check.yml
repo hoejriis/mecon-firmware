@@ -1,8 +1,8 @@
 name: PR Build Check
 
-# Not on pull requests (Issue #45): Target boards builds the Heltec V3 Repeater on every pull request, and the nightly
-# All boards run builds every environment, the nRF52, RP2040 and STM32 families included, against
-# ci/known-upstream-failures.txt. A pull request that breaks only one of those families shows in the next nightly.
+# Not on pull requests (Issue #45): Target boards builds the boards a pull request's change reaches, and the nightly
+# All boards runs build every environment within a week, the nRF52, RP2040 and STM32 families included, against
+# ci/known-upstream-failures.txt. A break that Target boards does not build shows in one of those nightlies.
 on:
   push:
     branches: [main, dev]
