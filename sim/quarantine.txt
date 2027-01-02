@@ -1,0 +1,6 @@
+# Simulator tests in quarantine: each fails now and then without a related change (docs/CI_AND_RELEASE.md, "A test in quarantine").
+# A pull request and a push to main leave them out; the nightly runs them, and its comments on the test's Issue count the nights
+# passed in a row. At seven, the line goes.
+#
+# One line each: the test as <file>::<function>, without parameters, and its Issue number. For example:
+#   test_example.py::test_something 123

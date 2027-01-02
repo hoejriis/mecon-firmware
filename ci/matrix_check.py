@@ -17,6 +17,8 @@ Against a run (sim/record.py). Each named simulator test must have passed and mu
 every operation a role offers in its own `hello` must have been answered `ok` by that role in a passing test, or stand in the
 page's table of operations with no such answer; an operation in that table that is answered after all fails too. That an
 operation's name appears in a test's source counts for nothing.
+A test in quarantine (sim/quarantine.txt) proves nothing either way: its rows are listed as not checked, and an operation only
+it sees answered belongs in that table until it is back.
 
 Prints one line per problem and exits 1 if there is any."""
 import argparse
@@ -28,6 +30,9 @@ import subprocess
 import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(ROOT, "sim"))
+import quarantine  # noqa: E402
+
 PAGE = "docs/CONFORMANCE_MATRIX.md"
 TESTS = "sim/tests"
 ROLES = {"Companion": "companion", "Repeater": "repeater", "Room server": "room_server"}
@@ -146,13 +151,22 @@ def role_of(kind):
     return next((r for r in ROLES.values() if kind.startswith(r)), kind)
 
 
-def check_run(text, run):
+def not_checked(text, quarantined):
+    """One line for each row that names a test in quarantine ({test: Issue})."""
+    return ["%s: not checked, %s is in quarantine (Issue #%d)" % (r, name, quarantined[name])
+            for r in rows_of(text) for name in r.sim if name in quarantined]
+
+
+def check_run(text, run, quarantined=()):
     """The problems of the page against a recorded run: {test id: {"outcome", "kinds", "ops", "offers"}}."""
+    run = {tid: t for tid, t in run.items() if quarantine.function(tid) not in quarantined}
     bad, by_name = [], {}
     for tid, t in run.items():
         by_name.setdefault(tid.split("[")[0], []).append(t)
     for r in rows_of(text):
         for name in r.sim:
+            if name in quarantined:
+                continue
             of_role = [t for t in by_name.get(name, []) if ROLES[r.role] in map(role_of, t["kinds"])]
             if name not in by_name:
                 bad.append("%s: %s did not run" % (r, name))
@@ -228,7 +242,9 @@ def main(argv):
         for name in a.results:
             with open(name) as f:
                 run.update(json.load(f)["tests"])
-        bad += check_run(text, run)
+        out = quarantine.load()
+        print("".join(line + "\n" for line in not_checked(text, out)), end="")
+        bad += check_run(text, run, out)
     print("\n".join(bad))
     print(counts(text))
     return 1 if bad else 0

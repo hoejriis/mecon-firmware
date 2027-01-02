@@ -418,4 +418,4 @@ def place(path):
 # Data files no simulator test opens: only the board builds read them (ci/board_plan.py names the budget file; a test
 # that lists it by name is still matched). The directory rule in sim_plan.py, which matches a test that reads a whole
 # directory, would add every test that says "ci" for them.
-NO_DIRECTORY_MATCH = ("ci/size-budget.txt",)
+NO_DIRECTORY_MATCH = ("ci/size-budget.txt", "sim/quarantine.txt")

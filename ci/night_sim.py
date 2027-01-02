@@ -12,6 +12,9 @@ A scheduled run posts the status "nightly / sim". A run by hand posts "nightly /
 instead of posting it: a trial, or a run of a few tests, is not the night's verdict on main. A shard without a JUnit
 file did not finish, which is a failure too.
 
+A test in quarantine (sim/quarantine.txt) decides nothing: its failures stand in the JUnit file as expected ones. A scheduled
+run comments on each such test's Issue how the night went and how many it has passed in a row (sim/quarantine.py).
+
 Environment: FORGE_TOKEN (never printed); GITHUB_SERVER_URL, GITHUB_REPOSITORY, GITHUB_RUN_ID, GITHUB_SHA. Stdlib only.
 """
 import argparse
@@ -26,6 +29,8 @@ from datetime import datetime, timezone
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import called_plan  # noqa: E402
 import forge_alarm  # noqa: E402
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "sim"))
+import quarantine  # noqa: E402
 
 WORKFLOW = "sim-tests.yml"
 CONTEXT = "nightly / sim"
@@ -60,6 +65,36 @@ def read_results(root, count):
         m = re.fullmatch(r"night-(\d+)\.xml", os.path.basename(path))
         if m and int(m.group(1)) in out:
             out[int(m.group(1))] = read_shard(path)
+    return out
+
+
+def read_quarantined(root, tests):
+    """{test: how its night went (quarantine.night)} of the tests in quarantine, from every shard's JUnit file."""
+    seen = {test: [] for test in tests}
+    for path in glob.glob(os.path.join(root, "**", "night-*.xml"), recursive=True):
+        try:
+            cases = list(ET.parse(path).getroot().iter("testcase"))
+        except (OSError, ET.ParseError):
+            continue
+        for c in cases:
+            test = quarantine.function("%s.py::%s" % (c.get("classname", "").rpartition(".")[2], c.get("name", "")))
+            if test in seen:
+                skipped = c.find("skipped")
+                expected = skipped is not None and skipped.get("type") == "pytest.xfail"
+                failed = expected or c.find("failure") is not None or c.find("error") is not None
+                seen[test].append("failed" if failed else "skipped" if skipped is not None else "passed")
+    return {test: quarantine.night(results) for test, results in seen.items()}
+
+
+def report_quarantined(forge, event, nights, issues, run_link, now):
+    """Comment on the Issue of each test in quarantine. Returns the lines to log; a run by hand only logs."""
+    out = []
+    for test, outcome in sorted(nights.items()):
+        out.append("in quarantine: %s %s (Issue #%d)" % (test, outcome, issues[test]))
+        if event == "schedule":
+            path = "/issues/%d/comments" % issues[test]
+            earlier = [c.get("body") or "" for c in forge.call("GET", path) or []]
+            forge.call("POST", path, {"body": forge_alarm.body_text(quarantine.comment(test, outcome, earlier), run_link, now)})
     return out
 
 
@@ -131,9 +166,12 @@ def main(argv=None):
     results = read_results(args.results, args.shards)
     jobs = {job: getattr(args, job) for job in ("plan", "build", "sim", "matrix") if getattr(args, job)}
     state, description, message = verdict(results, jobs)
+    issues = quarantine.load()
+    forge, now = forge_alarm.Forge(server, repo, token), datetime.now(timezone.utc)
     try:
-        print("\n".join(report(forge_alarm.Forge(server, repo, token), event, os.environ["GITHUB_SHA"], link, state,
-                               description, message, datetime.now(timezone.utc))))
+        print("\n".join(report(forge, event, os.environ["GITHUB_SHA"], link, state, description, message, now)))
+        # after the verdict, which a failed comment here must not lose
+        print("\n".join(report_quarantined(forge, event, read_quarantined(args.results, issues), issues, link, now)))
     except forge_alarm.ApiError as e:
         print("::error::%s" % e)
         return 1

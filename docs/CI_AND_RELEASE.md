@@ -80,6 +80,22 @@ Do not push again to retry a shard. When its failure is not caused by the change
 
 The `sim` line of the run keeps its first result; the gate's log says which attempt it read. Rerun a shard once: a second failure is a bug, or a flaky test with an Issue of its own.
 
+### A test in quarantine
+
+A simulator test that fails on `main`, or on an approved pull request, without a related change goes into quarantine the same day, so that it stops nobody else. Quarantine is a wait for a fix, not a fix.
+
+1. Open an Issue for that test alone, with the failure and the host load from the log.
+2. Add a line to `sim/quarantine.txt`, the test function and the Issue's number, in a pull request of its own. It is reviewed like any other, and runs only the list's own check.
+
+From then on:
+
+- **Pull requests and pushes to `main`** leave the test out. The log of the run names each test left out and its Issue.
+- **The nightly** runs it. A failure there fails nothing. The nightly comments on the Issue how the test went, and how many nights it has passed in a row.
+- **The conformance matrix** takes nothing from it: the rows that name it are listed as not checked. An operation that no other test sees answered goes into the matrix's table of such operations meanwhile.
+- **At seven nights in a row** the comment says so: the line goes, and the Issue is done. A failed night starts the count again. A night on an unchanged `main` runs nothing and does not count.
+
+`python3 -m pytest sim/tests/<file>` runs a quarantined test like any other, as does a run by hand with arguments.
+
 ## Other workflows
 
 | Workflow | Trigger | What it does |

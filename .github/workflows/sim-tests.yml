@@ -183,15 +183,17 @@ jobs:
           FILES: ${{ needs.plan.outputs.files }}
           # Only a run that reports needs the results as a file (ci/night_sim.py reads them)
           JUNIT: ${{ needs.plan.outputs.report == 'true' && format('--junitxml=night-{0}.xml', matrix.shard.id) || '' }}
+          # A test in quarantine (sim/quarantine.txt) runs at night, where its failure fails nothing, and not in CI
+          QUARANTINE: ${{ needs.plan.outputs.report == 'true' && 'report' || 'leave-out' }}
         run: |
           echo "host at start: $(nproc) CPUs, load $(cut -d' ' -f1-3 /proc/loadavg 2>/dev/null || echo unknown)"
           trap 'echo "host at end: $(nproc) CPUs, load $(cut -d" " -f1-3 /proc/loadavg 2>/dev/null || echo unknown)"' EXIT
           if [ "$MODE" = args ]; then
             python3 -m pytest $PYTEST_ARGS -v $JUNIT
           elif [ "$MODE" = files ]; then
-            python3 -m pytest $FILES -v $JUNIT
+            python3 -m pytest $FILES -v --quarantine "$QUARANTINE" $JUNIT
           else
-            python3 -m pytest sim/tests --shard ${{ matrix.shard.id }}/${{ matrix.shard.of }} -v --record record-${{ matrix.shard.id }}.json $JUNIT
+            python3 -m pytest sim/tests --shard ${{ matrix.shard.id }}/${{ matrix.shard.of }} -v --record record-${{ matrix.shard.id }}.json --quarantine "$QUARANTINE" $JUNIT
           fi
       - name: What this shard's tests did, for the matrix job
         if: needs.plan.outputs.mode == 'full'

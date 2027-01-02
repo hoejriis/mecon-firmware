@@ -42,6 +42,7 @@ import sim_pack
 
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
 TESTS = "sim/tests/"
+QUARANTINE = "sim/quarantine.txt"   # a line in or out changes no test: only the list's own check runs
 FULL = ("lib/", "boards/", "arch/", "bin/", "platformio.ini", "docs/contract/",
         ".github/workflows/sim-tests.yml", "ci/sim_plan.py", "ci/sim_areas.py", "ci/sim_pack.py")
 
@@ -85,7 +86,7 @@ def plan(changed, tests, shared=""):
             elif base == "platformio.ini":
                 picked |= set(sim_areas.INI_TESTS)   # a board's own file: no simulated build, but tests read the ini files
             continue
-        if c.startswith(FULL) or (c.startswith("sim/") and not c.startswith(TESTS)):
+        if c.startswith(FULL) or (c.startswith("sim/") and not c.startswith(TESTS) and c != QUARANTINE):
             return "full"
         if c.startswith("docs/"):
             # docs/contract/ is in FULL. The three documents the tests read are in sim_areas.DOCS (they build the path at run

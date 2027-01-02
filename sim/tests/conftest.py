@@ -5,7 +5,7 @@ import pytest
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
 
-from sim import harness  # noqa: E402
+from sim import harness, quarantine  # noqa: E402
 import loadinfo  # noqa: E402
 from sim.ether import Ether  # noqa: E402
 
@@ -41,9 +41,29 @@ def pytest_addoption(parser):
                      help="run one shard of the suite, split by test on measured times (sim/shard.py)")
     parser.addoption("--record", default=None, metavar="FILE",
                      help="write down what each test started and which operations answered ok (sim/record.py)")
+    parser.addoption("--quarantine", default="run", choices=("run", "leave-out", "report"),
+                     help="the tests in sim/quarantine.txt: run them as any other, leave them out, or run them and report a "
+                          "failure as expected, which fails no run (the nightly)")
 
 
+def _leave_out_quarantined(config, items):
+    """--quarantine leave-out. After the split into shards, so a line in the list moves no other test."""
+    config.sim_left_out = []
+    if config.getoption("--quarantine") != "leave-out":
+        return
+    config.sim_left_out = [item for item in items if quarantine.function(_record_id(item)) in config.sim_quarantine]
+    items[:] = [item for item in items if item not in config.sim_left_out]
+    config.hook.pytest_deselected(items=config.sim_left_out)
+
+
+@pytest.hookimpl(hookwrapper=True)
 def pytest_collection_modifyitems(config, items):
+    _keep_shard(config, items)
+    yield   # pytest's own -k and -m
+    _leave_out_quarantined(config, items)
+
+
+def _keep_shard(config, items):
     """--shard i/n keeps this shard's tests. Every shard collects the same suite and sim/shard.py assigns each test to
     exactly one, so splitting cannot drop a test."""
     spec = config.getoption("--shard")
@@ -72,10 +92,15 @@ def pytest_terminal_summary(terminalreporter):
     line = _LOAD.line()
     if line:
         terminalreporter.write_line(line)
+    config = terminalreporter.config
+    for test in sorted({quarantine.function(_record_id(item)) for item in config.sim_left_out}):
+        terminalreporter.write_line("left out, in quarantine: %s (Issue #%d)" % (test, config.sim_quarantine[test]))
 
 
 def pytest_configure(config):
     config.sim_recorder = None
+    config.sim_left_out = []
+    config.sim_quarantine = quarantine.load()
     if config.getoption("--record"):
         sys.path.insert(0, os.path.join(harness.REPO, "tools"))
         import mecon_iface
@@ -102,7 +127,9 @@ def pytest_runtest_protocol(item):
         rec.end()
 
 
-def pytest_sessionfinish(session):
+def pytest_sessionfinish(session, exitstatus):
+    if exitstatus == pytest.ExitCode.NO_TESTS_COLLECTED and session.config.sim_left_out:
+        session.exitstatus = pytest.ExitCode.OK   # every planned test is in quarantine: nothing to run is no failure
     if session.config.sim_recorder:
         session.config.sim_recorder.write()
 
@@ -113,10 +140,13 @@ def pytest_runtest_makereport(item, call):
     rep = outcome.get_result()
     if item.config.sim_recorder:
         item.config.sim_recorder.report(_record_id(item), rep)
+    issue = item.config.sim_quarantine.get(quarantine.function(_record_id(item)))
     loadinfo.annotate(rep)   # a failed test's report names the host's load (Issue #28)
     _LOAD.sample()           # and every report samples it, for the run's peak (Issue #153)
     if rep.when == "call":
         item.sim_call_failed = rep.failed
+    if issue and rep.failed and item.config.getoption("--quarantine") == "report":
+        rep.outcome, rep.wasxfail = "skipped", "in quarantine, Issue #%d" % issue   # shown, and read by ci/night_sim.py, as xfailed
 
 
 def _ether_log(e, last=40):
