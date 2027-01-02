@@ -15,7 +15,7 @@ SHARED = "import mecon_iface\n"
 
 def test_firmware_and_build_inputs_run_everything():
     for c in ["src/main.cpp", "variants/sim/x.h", "platformio.ini", "lib/x/y.c", "boards/b.json", "bin/idf5_libs.sh",
-              "examples/x.cpp", "arch/a.c", "docs/contract/OPERATIONS.md", ".github/workflows/sim-tests.yml", "ci/sim_plan.py"]:
+              "examples/x.cpp", "arch/a.c", "docs/contract/OPERATIONS.md", ".github/workflows/sim-tests.yml", "ci/sim_plan.py", "ci/sim_pack.py"]:
         assert sim_plan.plan([c], TESTS, SHARED) == "full", c
 
 
@@ -107,8 +107,8 @@ def test_the_estimate_sums_each_files_measured_tests():
     assert sim_plan.estimate(["sim/tests/test_new.py"], times, unknown=60.0) == 60.0
 
 
-def test_a_files_set_longer_than_one_shard_runs_full_on_the_shards():
-    # a set above one shard's time would run serially in one job, past the six shards and the job's limit
+def test_a_files_set_longer_than_one_job_runs_full_on_the_shards():
+    # a set above one job's time would run serially in that job, past its limit
     times = {"test_slow.py::t": 1000.0, "test_fast.py::t": 10.0}
     assert sim_plan.capped(["sim/tests/test_slow.py", "sim/tests/test_fast.py"], times, limit=1000.0) == "full"
     assert sim_plan.capped(["sim/tests/test_slow.py"], times, limit=1000.0) == ["sim/tests/test_slow.py"]

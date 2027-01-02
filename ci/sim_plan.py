@@ -26,9 +26,9 @@ Prints one line: `full`, `none`, or `files <test file> ...`.
 - files, for anything else not in FULL: the test files that name a changed file, by its name or, for a Python file, its
   module name (some tests read workflows, ci/ files and tools/ modules, and a test file can import another's fixtures), or,
   for a file that is not Python, its directory (a test that reads every workflow by a pattern; not for the files in
-  sim_areas.NO_DIRECTORY_MATCH, which no test opens), and every changed test file itself. All files run in one job, so a
-  set estimated (sim/shard_times.json) above one shard's time runs full instead, on the six shards: an area that shares
-  tests with the LoRa suite is such a set.
+  sim_areas.NO_DIRECTORY_MATCH, which no test opens), and every changed test file itself. All files run in one job, which
+  builds the programs too, so a set estimated (sim/shard_times.json) above what that job has time for (ci/sim_pack.py) runs
+  full instead, on the shards: an area that shares tests with the LoRa suite is such a set.
 - none: no test names a changed file or its directory. Name matching sees literal names only: a test that builds a
   path at run time from parts is not seen, which is why the nightly run runs every test on main.
 """
@@ -38,11 +38,12 @@ import re
 import sys
 
 import sim_areas
+import sim_pack
 
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
 TESTS = "sim/tests/"
 FULL = ("lib/", "boards/", "arch/", "bin/", "platformio.ini", "docs/contract/",
-        ".github/workflows/sim-tests.yml", "ci/sim_plan.py", "ci/sim_areas.py")
+        ".github/workflows/sim-tests.yml", "ci/sim_plan.py", "ci/sim_areas.py", "ci/sim_pack.py")
 
 
 def word(name, text):
@@ -122,11 +123,7 @@ def estimate(files, times, unknown=60.0):
     return total
 
 
-# files mode runs its files in one job: above one full shard's measured time (about 25 min) the six shards finish sooner
-FILES_LIMIT_S = 25 * 60
-
-
-def capped(p, times, limit=FILES_LIMIT_S):
+def capped(p, times, limit=sim_pack.OWN_BUILD_S):
     """The plan, or "full" for a list of files estimated to take longer than `limit` seconds in one job."""
     return "full" if not isinstance(p, str) and estimate(p, times) > limit else p
 
