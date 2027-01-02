@@ -82,6 +82,16 @@ UTF-8 JSON objects. A string may write any character as `\uXXXX`, a character ou
 
 Native operations stay native: messaging, contacts, channels, adverts, clock, reboot and key import/export keep their Companion commands and CLI lines. The interface operations that reach the same state ([managed operations](OPERATIONS.md)) stand beside them, on the same tables. Telemetry families and their streams are specified in [telemetry](TELEMETRY.md).
 
+**For a device manager's reads and acts.** A manager that speaks of device health, diagnostics, a log tail, or assigning and retiring an identity uses the operations below; the interface has no operations by those names.
+
+| A manager's | Served by |
+|---|---|
+| health | `status.get`; the `health`, `runtime`, `radio`, `power` and `connectivity` streams through `sub.start` ([telemetry](TELEMETRY.md)); on a Repeater or Room server also `board.get` |
+| diagnostics | `debug.list` and the `debug` stream ([Debugging](DEBUG.md)); on a Companion also `lora.trace` |
+| log tail | `audit.list`, paged history newest first (with `"kind":"cli.run"`, the record of signed console lines), then the `logs` stream for each new entry. `log.read` is a Repeater's packet log, console only |
+| identity assign | `deployment.provision` for a first provisioning or a signed re-enrolment ([authority contract](AUTHORITY.md) section 6.1); `identity.rotate` for a new owner of a device already in the Deployment (section 11); `identity.get` and `identity.rotation` to read |
+| identity retire | a manager: a newer authority set that lists it in `revoked`, through `deployment.authority_update` (section 6.2), after which its requests are refused `issuer_revoked`. The device: `device.reset` with the `deployment`, `identity` or `factory` scope ([operations contract](OPERATIONS.md) section 3.5), from the unsigned cable or, on a device with no record, paired BLE; never over a broker or LoRa |
+
 ### 5. Settings: one store, the CLI's
 
 `config.get` and `config.apply` are built on the existing CLI settings, not beside them. Each schema key maps to the CLI `get`/`set` it stands for (`name` → `get name`/`set name`, `wifi.profile.1.ssid` → `set wifi.profile 1 ssid`), so there is one store, one validation and one audit trail. A key the CLI has no line for does not exist in the schema. Nor does a key for hardware the board lacks: a build without Wi-Fi (the Wio Tracker L1 and SenseCAP T1000-E Companions) lists no `wifi.*` key and no `connectivity.mode`, and `config.apply` of one is `invalid`, as for any key the device does not have.
