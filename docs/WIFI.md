@@ -49,7 +49,7 @@ If profile 0 has no stored SSID the compile-time `WIFI_SSID` / `WIFI_PWD` build 
 
 ## Commands
 
-All of them run on a trusted local transport (USB console, or BLE with a non-default PIN); the TCP companion port refuses the CLI, and a remote CLI caller may run the `get` forms only. A broker may run them over MQTT only as the [Command-line engine](CLI.md) allows.
+All of them run on a trusted local transport (USB console, or BLE with a non-default PIN); the TCP companion port refuses the CLI, and over LoRa a repeater's logged-in admin may run them in Normal posture on a device with no Deployment record; in Hardened, on an enrolled device (unless the request is signed), or for any other remote caller, only the `get` forms. The password is never sent back: `get wifi.pwd` answers that it is write-only. A broker may run them over MQTT only as the [Command-line engine](CLI.md) allows.
 
 | Command | Effect |
 |---|---|
