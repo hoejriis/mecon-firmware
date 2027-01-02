@@ -17,6 +17,7 @@ sim/shard_times.json. The number is not written down anywhere else: it follows t
 shard when the table is refreshed. sim/shard.py then splits the tests over that number of shards."""
 import argparse
 import json
+import math
 import os
 import sys
 
@@ -37,8 +38,11 @@ def shard_count(times, target=TARGET_S):
     if not times:
         return 1
     most = max(target, max(times.values()) + FLOOR_S)
+    # With this many, a shard's even share is under FLOOR_S and its longest test fits beside it: `most` is always met by then.
+    # The bound is for an assign() that is broken and spreads nothing: the loop then still ends.
+    enough = min(len(times), math.ceil(sum(times.values()) / FLOOR_S))
     n = 1
-    while max(shard.assign(list(times), n, times)[1]) > most:
+    while n < enough and max(shard.assign(list(times), n, times)[1]) > most:
         n += 1
     return n
 

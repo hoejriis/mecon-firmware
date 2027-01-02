@@ -9,3 +9,5 @@ mutate sim_pack_packs_to_the_limit ci/sim_pack.py 'TARGET_S = 36 * 60' 'TARGET_S
 mutate sim_pack_small_run_waits_for_a_build ci/sim_pack.py '"shared" if mode == "full" else' '"shared" if mode != "none" else' $T351::test_a_small_selection_is_one_job_that_builds_for_itself
 mutate sim_pack_takes_any_plan ci/sim_pack.py '    if mode not in ("full", "none", "files", "args") or bool(files.strip()) != (mode == "files"):' '    if False:' $T351::test_an_unknown_plan_is_refused
 mutate sim_pack_loses_the_nightly_lane ci/sim_pack.py '"nightly": nightly}' '"nightly": False}' $T351::test_a_full_run_shares_one_build_and_carries_its_lane
+mutate sim_pack_no_end ci/sim_pack.py '    while n < enough and max(' '    while max(' $T351::test_the_count_ends_when_the_split_spreads_nothing
+mutate sim_pack_bound_too_low ci/sim_pack.py 'math.ceil(sum(times.values()) / FLOOR_S))' 'math.ceil(sum(times.values()) / FLOOR_S) // 4 + 1)' $T351::test_the_bound_on_the_count_never_leaves_a_shard_over_the_target

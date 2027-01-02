@@ -1,7 +1,9 @@
 """ci/sim_pack.py: a simulator run takes as few jobs as keep each between 2 and 45 minutes, from the measured times (Issue
 #249). Uses only time tables and the workflow's text: no simulated board is started."""
 import json
+import math
 import os
+import random
 import subprocess
 import sys
 
@@ -47,6 +49,28 @@ def test_a_test_longer_than_the_target_does_not_split_the_rest_ever_finer():
 def test_what_is_left_beside_a_long_test_joins_it_when_it_is_too_little_for_a_job():
     assert _loads(_table(50 * 60.0, 30.0, 30.0)) == [51 * 60.0]
     assert sorted(_loads(_table(50 * 60.0, *[30.0] * 6))) == [3 * 60.0, 50 * 60.0]
+
+
+def test_the_count_ends_when_the_split_spreads_nothing(monkeypatch):
+    # a broken assign() once kept the loop running until the job's deadline (run 1405)
+    times = shard.load_times()
+
+    def all_in_one(ids, count, times):
+        assert count <= len(ids), "more shards than tests: the loop has no end"
+        return [list(ids)] + [[]] * (count - 1), [sum(times.values())] + [0.0] * (count - 1)
+    monkeypatch.setattr(shard, "assign", all_in_one)
+    assert sim_pack.shard_count(times) == min(len(times), math.ceil(sum(times.values()) / FLOOR_S))
+    assert sim_pack.shard_count(_table(50 * 60.0, 50 * 60.0)) == 2
+
+
+def test_the_bound_on_the_count_never_leaves_a_shard_over_the_target():
+    rng = random.Random(249)
+    for _ in range(300):
+        longest = rng.choice([1.0, 60.0, 600.0, 3600.0])
+        times = _table(*[rng.uniform(0.1, longest) for _ in range(rng.randint(1, 60))])
+        for target in (1.0, 300.0, TARGET_S):
+            n = sim_pack.shard_count(times, target)
+            assert max(shard.assign(list(times), n, times)[1]) <= max(target, max(times.values()) + FLOOR_S)
 
 
 def test_no_measured_test_is_one_shard():
