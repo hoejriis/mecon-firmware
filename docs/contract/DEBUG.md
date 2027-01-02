@@ -1,6 +1,6 @@
 # Debugging a device over its link
 
-> **Status: version 1 (2026-12-25), partly built, on `main` and in no release yet.** Built: the ring, the `debug` stream, `debug.list`, the rules of section 1 and the `boot` and `wifi` events of section 5. Not built: `diag.wifi.scan`, and the `dns`, `mqtt`, `tls`, `mdns` and `update` events. Each part loses its mark when a release carries it.
+> **Status: version 1 (2026-12-25), partly built, on `main` and in no release yet.** Built: the ring, the `debug` stream, `debug.list`, the rules of section 1 and the `boot`, `wifi`, `ble`, `provision`, `config`, `mqtt`, `tls`, `update` and `msg` events of section 5. Not built: `diag.wifi.scan`, and the `dns` and `mdns` events. Each part loses its mark when a release carries it.
 
 A device that cannot join its Wi-Fi, reach its broker or finish an update often says no more than `backoff`, `last=other` or nothing at all. This page defines what a device reports, so that whoever holds a key to it can tell why: the Reader, an agent or a manager. It is reported over the USB cable or any other link the device answers on.
 
@@ -56,10 +56,11 @@ A device that cannot join its Wi-Fi, reach its broker or finish an update often 
 **Limits.**
 - The stream sends at most 20 events a second (a burst of 20). The ring is its queue: one place in the ring for the whole device, so each event is built once and goes, with the same envelope `seq`, to every transport subscribed.
 - An entry overwritten in the ring before it could be sent is dropped, and `dropped` in the next event says how many.
+- An entry waits in the ring while a subscribed link has no room for it. A link that takes nothing for 5 s holds up the others no longer, and may miss entries: their `seq` is absent there, and `debug.list` has them.
 - A new subscription starts the history again from the oldest entry of this boot, marked `history`. A transport that was already subscribed receives that replay too, marked the same way, and can tell an entry it has by its `seq`.
 - Entries the device could not send are still in `debug.list` while the ring holds them.
 
-## 5. Events (first set)
+## 5. Events
 
 | `sub` | `ev` | Fields |
 |---|---|---|
@@ -70,14 +71,37 @@ A device that cannot join its Wi-Fi, reach its broker or finish an update often 
 | `wifi` | `drop` | `profile` (`null` when no join was under way), `code` (the ESP-IDF disconnect reason), `name` (`not-found`, `auth`, `timeout`, `other`, or `left` for the device's own leave) |
 | `wifi` | `backoff` | `ms` (until the next attempt), `why` (`none-heard`, `cooling`, `no-profile`) |
 | `dns` | `result` | `host`, `ok`, `code`, `ms` *(not built)* |
-| `mqtt` | `connect` | `profile`, `host`, `port`, `tls` *(not built)* |
-| `tls` | `result` | `profile`, `ok`, `code` (the mbedTLS error code), `verify` (`verified`, `anchor-mismatch`, `expired`, `no-anchor`) *(not built)* |
-| `mqtt` | `session` | `profile`, `ok`, `code` (the MQTT connect return code), `ms` *(not built)* |
-| `mqtt` | `drop` | `profile`, `code`, `name` *(not built)* |
+| `ble` | `connect` | A central connected; it has not paired yet |
+| `ble` | `authenticated` | The link is encrypted with the device's PIN, now or when the bond was made |
+| `ble` | `auth-failed` | `code` (the stack's raw status), `name` (`pin`, `auth`, `key-missing`, `timeout`, `other`) |
+| `ble` | `disconnect` | `code` (the stack's raw reason), `name` (`peer`, `local`, `timeout`, `auth`, `key-missing`, `pin`, `other`) |
+| `provision` | `started` | `first` (the device holds no Deployment record) |
+| `provision` | `completed` | `duplicate` (the record was already this one; nothing was written) |
+| `provision` | `failed` | `why` (the operation's error code) |
+| `config` | `write` | `key`, `ok`: one entry for each key a `config.apply` wrote. Never the value |
+| `mqtt` | `connect` | `profile`, `port`, `tls`, `host` (the profile's host, or the address of a broker found on the LAN) |
+| `tls` | `result` | `profile`, `ok`, `code` (the TLS library's error code when the handshake failed; `null` when it gave none or did not fail), `verify` (`verified`; `no-anchor`: encrypted, the broker not authenticated; `anchor-mismatch`: the certificate does not satisfy the anchor, one out of its dates included; `null` when the handshake failed) |
+| `mqtt` | `session` | `profile`, `ok`, `code` (the MQTT connect return code: 0 accepted, 1 to 5 refused; `null` when the broker gave none), `name` when it failed (`dns`, `tcp`, `tls`, `pin`, `ws`, `auth`, `timeout`, `lost`), `ms` (from `connect`) |
+| `mqtt` | `drop` | `profile`, `code` (the MQTT client's state when it lost the session, `null` when it did not), `name` (`dropped`; `silent`: nothing came back through it; `posture`; `link`: the network went; `left`: the device ended it) |
 | `mdns` | `browse` | `found`, `cand`, `site`, `addr`, `plain` (the counts of `mqtt.status`) *(not built)* |
-| `update` | `step` | `job`, `step`, `ok`, `code` *(not built)* |
+| `update` | `received` | `job`: an offer was accepted |
+| `update` | `downloading` | `job`: the first bytes arrived, or a paused transfer goes on |
+| `update` | `verified` | `job`: the image in the slot has the manifest's digest |
+| `update` | `applied` | `job`: the installed image runs, said at each boot until the job is confirmed. On a board that only stages the image: it is staged |
+| `update` | `failed` | `job`, `why` (the error in the job's result; `reverted` when the deadline or a cancel put the previous image back) |
+| `msg` | `tx` | A message packet went on the air: `id`, `path`, `hops`, `fwd` when this node sent it on for others |
+| `msg` | `rx` | A message packet was heard and either opened here or is sent on (`fwd`): `id`, `path`, `hops`, `rssi` (`null` when the packet waited before it was handled), `snr` |
+| `msg` | `ack` | `id`, `dir`: `out`, this node answers the message `id` with an acknowledgement; `in`, the acknowledgement of a message it sent arrived, `ms` after it was composed |
+| `msg` | `drop` | `id`, `path`, `hops`, `why`. Heard and neither opened nor sent on, with its `rssi`: `duplicate` (heard before), `not-next-hop` (a direct packet whose turn is another node's), `filtered` (no key here opens it and this node does not send it on), `no-route` (its path is full), `other`. Not sent: `airtime` (longer than the duty limit allows), `radio` (the radio refused it or did not finish). `queue-full`: there was no free packet to hold one heard or being composed, so `id` is `null`, `path` and `hops` are absent, and it may not have been a message |
 
 On the stream, each entry's object also carries `dropped`, and `history` when it was written before the subscription; `cut` marks an entry a member was left out of. More events are added as their subsystems need them. An event that a build cannot produce never appears, and a field the platform cannot give is `null`, not absent.
+
+- **BLE.** Codes are each stack's own: NimBLE (ESP32) adds a base that names the layer (0x200 the controller, 0x400 and 0x500 the pairing), the nRF52 SoftDevice gives the bare controller reason and `0x80` plus the pairing code. `name` reads both. The entry never holds the central's address or a PIN. The LilyGo, Heltec V3 and Heltec V4 BLE builds and the nRF52 ones report these events; an ESP32 build on the older Bluedroid stack does not.
+- **A BLE link cannot flood the ring.** Anyone in range can connect and fail to pair. At most 12 BLE events are written at once and one more every 5 s; the next one written says in `skipped` how many were left out.
+- **Messages.** `id` is the first 4 bytes of the packet hash: the same on every node the packet reaches, and the start of the `hash` that `message.send` answers and of the observations stream's fingerprint. `path` is `direct`, `flood` or `channel` (which always floods). `hops` counts, for a flood, the nodes that sent it on so far, this one included on a `tx` with `fwd`; for a direct packet, the hops still in its path. Only text messages and group messages leave entries: adverts, requests, and acknowledgements passing through do not. Only a Companion writes `ack`; the acknowledgements of the other roles leave no entry. An entry never holds the text, a contact or channel name, a key, a node or channel hash, or the acknowledgement code.
+- **Radio traffic cannot flood the ring.** For what this node sends, builds, opens or gets acknowledged, at most 12 entries are written at once and one more every 5 s. For everything else, at most 8 at once and one more every 30 s, of which drops may use half, so the repeats a Repeater hears do not hide its forwards. The next entry of the same kind says in `skipped` how many were left out.
+- **Provisioning.** A request over the cable or signed by a member is an attempt. One that nobody vouches for is refused before it is read and leaves no entry.
+- **An update across its reboot.** `received`, `downloading` and `verified` are in the boot before (`"boot":"previous"`), as long as the new image keeps its ring in the same RAM; `applied` or `failed` is in the boot that follows. A job that a caller cancelled before it was applied, or that a newer offer replaced, ends without an entry.
 
 ## 6. Tests
 
@@ -85,5 +109,7 @@ The firmware is built against this page when the simulator tests show each of th
 - an unsigned `sub.start` of `debug` is refused on an enrolled device;
 - a signed one receives the history, then a forced Wi-Fi join failure with its raw `code`;
 - `debug.list` returns the boot before after a soft reset (held by the native test of the ring: a simulated node restarts as a new process, so no RAM outlives its reset there);
+- a BLE pairing, a wrong PIN, a provisioning, a configuration write, a broker session and an update job each leave their entries, in order;
+- a direct message leaves `tx` and its `ack` on the sender, `rx` and `ack` on the receiver; a channel message leaves its forward on a Repeater; one that no key opens is a drop that says why;
 - no event or answer carries any of the secrets of section 2, the boot-before entries included;
 - a signed request over a link that may not carry the class (the open TCP port, a default-PIN BLE link, LoRa) is refused.

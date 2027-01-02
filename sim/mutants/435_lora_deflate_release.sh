@@ -6,11 +6,10 @@ MGR=sim/tests/test_lora_ota_manager.py
 MODEL=tools/tests/test_lora_ota_manager_model.py
 RS=tools/tests/test_mecon_release_set.py
 # the Companion leaves the capability out of a hello over LoRa, as it does an operation the link does not carry
-mutate lora_deflate_cap_off_lora_companion examples/companion_radio/MeconIface.cpp '    if (lora && !feature && !loraOpAllowed(cap)) return;' '    if (lora && !loraOpAllowed(cap)) return;' "$MGR::test_the_manager_stages_offers_and_reads_the_job_over_the_radio_signed"
+mutate lora_deflate_cap_off_lora_companion src/helpers/iface/SharedOps.h 'if (lora && !feature && !loraOpAllowed(cap)) return;' 'if (lora && !loraOpAllowed(cap)) return;' "$MGR::test_the_manager_stages_offers_and_reads_the_job_over_the_radio_signed" sim/tests/test_lora_management.py::test_hello_over_lora_offers_only_what_this_link_carries
 # the same on a Repeater or Room server
-mutate lora_deflate_cap_off_lora_server src/helpers/iface/ConsoleIface.cpp '    if (lora && !feature && !loraOpAllowed(cap)) return;' '    if (lora && !loraOpAllowed(cap)) return;' sim/tests/test_lora_management.py::test_hello_over_lora_offers_only_what_this_link_carries
 # a build that takes a deflate transfer does not say so
-mutate lora_deflate_cap_unlisted examples/companion_radio/MeconIface.cpp '  add(UPD_LORA_DEFLATE_CAPABILITY, true);' '' "$MGR::test_a_target_that_lists_the_deflate_capability_is_sent_the_deflate_manifest"
+mutate lora_deflate_cap_unlisted src/helpers/iface/SharedOps.h '    add(UPD_LORA_DEFLATE_CAPABILITY, true);' '' "$MGR::test_a_target_that_lists_the_deflate_capability_is_sent_the_deflate_manifest"
 # a build without the LoRa path lists it too
 mutate lora_deflate_cap_without_the_path src/helpers/updates/UpdFeatures.h '#ifdef UPD_LORA
 #define UPD_LORA_DEFLATE_CAPABILITY' '#if 1

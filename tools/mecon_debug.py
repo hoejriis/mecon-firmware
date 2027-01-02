@@ -14,8 +14,8 @@ and never printed; the deployment id and authority revision come from the device
 numbers continue above this member's stored mark. `--test-keys` signs with the public test keys (test/fixtures/
 deployment_authority_public_v1.json, instance a): test boards only.
 
-**Status.** The debug stream and `debug.list` are in no release yet (the firmware's Issue #127 builds them), and
-`diag.wifi.scan` is not built (Issue #131): a build without them answers `unknown-op`, which the tool prints.
+**Status.** The debug stream and `debug.list` are on main and in no release yet, and `diag.wifi.scan` is not built
+(Issue #131): a build without them answers `unknown-op`, which the tool prints.
 
 Each event is one line: the device's time (or its uptime), `sub/ev`, `code`, the event's own fields, then `[history]`
 for an entry written before the subscription, `[dropped n]` and `[cut]`. A refusal is printed with the device's reason
@@ -284,21 +284,30 @@ class Debugger:
         self.out(format_event(d))
         return 1
 
-    def list_ring(self, boot):
-        """debug.list, every page (DEBUG.md section 4)."""
-        frm, n = 0, 0
+    def pages(self, boot):
+        """debug.list, page by page (DEBUG.md section 4): (entries, None) for each, or (None, the answer) for a refusal."""
+        frm = 0
         while True:
             r = self.plain_or_signed("debug.list", {"boot": boot, "from": frm}, sensitive=True)
             if r.get("status") != "ok":
-                return self.refused(r, "debug.list %s" % boot)
+                yield None, r
+                return
             res = r.get("result") or {}
-            for d in res.get("entries") or []:
-                self.out(format_event(d))
-                n += 1
+            yield res.get("entries") or [], None
             nxt = res.get("next")
             if nxt is None or nxt == frm:
-                break
+                return
             frm = nxt
+
+    def list_ring(self, boot):
+        """debug.list, every entry printed."""
+        n = 0
+        for entries, refusal in self.pages(boot):
+            if refusal is not None:
+                return self.refused(refusal, "debug.list %s" % boot)
+            for d in entries:
+                self.out(format_event(d))
+                n += 1
         self.out("%d entries (boot %s)" % (n, boot))
         return 0
 

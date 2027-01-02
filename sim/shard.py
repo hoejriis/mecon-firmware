@@ -44,6 +44,6 @@ def parse(spec):
 
 if __name__ == "__main__":
     t = load_times()
-    count = int(sys.argv[1]) if len(sys.argv) > 1 else 4
+    count = int(sys.argv[1])
     for i, s in enumerate(assign(list(t), count, t)[1]):
         print("shard %d: %5.0f s (%.0f min)" % (i, s, s / 60))

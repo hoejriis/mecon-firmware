@@ -91,6 +91,22 @@ def test_a_repeater_transmits_a_captured_packet_once_and_a_stock_companion_recei
     assert other["status"] == "refused" and other["error"] == "already-heard", other
 
 
+def test_a_repeater_goes_on_repeating_beside_a_managers_packet(ether, nodes):
+    r = Srv(nodes("repeater", "ptr", seed=41, rtc=RTC, ether_path=ether.path).start())
+    assert r.provision()["status"] == "ok"
+    a, b = companion(nodes, ether, "pta", 42), companion(nodes, ether, "ptb", 43)
+    raw = captured_channel_message(ether, a, "from the manager")
+    ether.set_link("pta", "ptr")
+    ether.set_link("ptb", "ptr")                      # a and b hear only the Repeater
+    res = r.send(wrap(r.node_key, "packet.transmit", {"packet": base64.b64encode(raw).decode()}, job=1), 10)
+    assert res["status"] == "ok", res
+    assert a.send_channel(0, "from the neighbour", RTC + 200)[0] == 0
+    texts, end = "", time.time() + 40
+    while time.time() < end and not ("from the manager" in texts and "from the neighbour" in texts):
+        texts += " ".join(m.get("text", "") for m in b.sync_messages(timeout=3))
+    assert "from the manager" in texts and "from the neighbour" in texts, texts
+
+
 def test_only_a_signed_caller_may_and_only_allowed_well_formed_packets_go(ether, nodes):
     r = Srv(nodes("repeater", "ptq", seed=44, rtc=RTC, ether_path=ether.path).start())
     a = companion(nodes, ether, "pta", 45)

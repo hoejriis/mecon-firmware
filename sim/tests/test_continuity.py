@@ -5,6 +5,8 @@ import base64
 import json
 import os
 
+import pytest
+
 from test_deployment_authority import SECRET, boot, boot_with_secret, wrap  # noqa: E402
 from test_deployment_authority_server import boot as srv_boot  # noqa: E402
 
@@ -88,8 +90,9 @@ def test_a_deployment_reset_removes_the_package(nodes):
     assert d.i.request("deployment.get")["result"]["continuity"]["present"] is False, "a new Deployment starts with none"
 
 
-def test_a_repeater_holds_and_exports_one_too(nodes):
-    s = srv_boot(nodes, "repeater", "ct5")
+@pytest.mark.parametrize("kind", ["repeater", "room_server"])
+def test_a_server_holds_and_exports_one_too(nodes, kind):
+    s = srv_boot(nodes, kind, "ct5")
     caps, cur = [], None
     for _ in range(10):
         h = s.i.request("hello", {"cursor": cur} if cur is not None else None)["result"]

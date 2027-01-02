@@ -44,6 +44,18 @@ BIN = {
 }
 
 
+def coverage_prefix(environ):
+    """Where a node of a coverage build writes its counts (Issue #190): one directory per test file under
+    $SIM_COVERAGE_DIR, from the test pytest is running ($PYTEST_CURRENT_TEST, "sim/tests/test_x.py::test_y (call)"), so
+    shards and test files never mix. None without SIM_COVERAGE_DIR; "_unknown" for a node started outside a test."""
+    root = environ.get("SIM_COVERAGE_DIR")
+    if not root:
+        return None
+    test = environ.get("PYTEST_CURRENT_TEST", "").split("::", 1)[0].strip()
+    name = os.path.basename(test) if test.endswith(".py") else "_unknown"
+    return os.path.join(os.path.abspath(root), name)
+
+
 class WifiEnv:
     """The simulated Wi-Fi environment of a node: the access points that exist, with SSID, password (empty = open),
     RSSI and up/down state. The node re-reads the file whenever it changes, so a test can bring a network down or up,
@@ -314,6 +326,9 @@ class Node:
             cmd += ["--ui-frames", self.ui.frames_path, "--ui-input", self.ui.input_path, "--ble-env", self.ui.ble_path]
         self.log = open(self.log_path, "ab")
         env = dict(os.environ, ASAN_OPTIONS="detect_leaks=0", UBSAN_OPTIONS="print_stacktrace=1", **self.extra_env)
+        prefix = coverage_prefix(os.environ)
+        if prefix:
+            env["GCOV_PREFIX"] = prefix
         self.proc = subprocess.Popen(cmd, stdout=self.log, stderr=self.log, env=env)
         end = time.time() + 10
         while time.time() < end:
@@ -348,6 +363,13 @@ class Node:
                 self.proc.send_signal(signal.SIGKILL)
                 self.proc.wait()
         return self.proc.returncode if self.proc else None
+
+    def cpu_s(self):
+        """Processor seconds this node's process has used. A busy host makes a node late, not busier: use it, not elapsed
+        time, to bound how much work something is."""
+        with open("/proc/%d/stat" % self.proc.pid) as f:
+            fields = f.read().rpartition(")")[2].split()   # the name before ")" may hold spaces
+        return (int(fields[11]) + int(fields[12])) / os.sysconf("SC_CLK_TCK")   # utime + stime
 
     def wait_exit(self, timeout=10):
         return self.proc.wait(timeout)

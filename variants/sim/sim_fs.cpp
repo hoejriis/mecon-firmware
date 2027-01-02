@@ -3,6 +3,7 @@
 #include "shims/SPIFFS.h"
 #include "sim_config.h"
 #include "sim_clock.h"
+#include "sim_coverage.h"
 #include <sys/stat.h>
 #include <dirent.h>
 #include <unistd.h>
@@ -107,6 +108,7 @@ bool FS::exists(const char* path) {
 static void fault_before(const char* op, const char* path) {
   if (!g_sim.fault_op.empty() && g_sim.fault_op == op && g_sim.fault_op_path == (path ? path : "")) {
     fprintf(stderr, "SIM_FAULT: power cut before %s of %s\n", op, path);
+    sim_coverage_dump();
     _exit(99);
   }
 }
@@ -165,6 +167,7 @@ size_t File::write(const uint8_t* buf, size_t n) {
       if (room > 0) fwrite(buf, 1, room, _p->fp);
       fflush(_p->fp);
       fprintf(stderr, "SIM_FAULT: power cut after %ld bytes of %s\n", g_sim.fault_after, _p->fs_path.c_str());
+      sim_coverage_dump();
       _exit(99);
     }
   }

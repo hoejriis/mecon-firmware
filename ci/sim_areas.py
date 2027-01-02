@@ -39,7 +39,8 @@ SHARED = (
     "src/helpers/ESP32Board.cpp", "src/helpers/ESP32Board.h", "src/helpers/EntropyPool.h",
     "src/helpers/IdentityStore.cpp", "src/helpers/IdentityStore.h", "src/helpers/KeyValueStore.h",
     "src/helpers/LazySaveRetry.h", "src/helpers/MeconImageDesc.cpp", "src/helpers/MeconVersion.h",
-    "src/helpers/MeshEventListener.h", "src/helpers/NRF52Board.cpp", "src/helpers/NRF52Board.h",
+    "src/helpers/MeshEventListener.h", "src/helpers/MsgEvents.cpp", "src/helpers/MsgEvents.h",
+    "src/helpers/NRF52Board.cpp", "src/helpers/NRF52Board.h",
     "src/helpers/NrfFlashWords.cpp", "src/helpers/NrfFlashWords.h", "src/helpers/NrfWorker.cpp",
     "src/helpers/NrfWorker.h", "src/helpers/PassBlame.h", "src/helpers/PrefsBatch.h",
     "src/helpers/RTC_RX8130CE.cpp", "src/helpers/RTC_RX8130CE.h", "src/helpers/RefCountedDigitalPin.h",
@@ -54,7 +55,8 @@ SHARED = (
     "src/helpers/iface/IfaceFrames.cpp", "src/helpers/iface/IfaceFrames.h", "src/helpers/iface/IfaceJson.cpp",
     "src/helpers/iface/IfaceJson.h", "src/helpers/iface/JobFsStore.h", "src/helpers/iface/JobService.cpp",
     "src/helpers/iface/JobService.h", "src/helpers/iface/Jobs.h", "src/helpers/iface/PacketTransmit.h",
-    "src/helpers/iface/RawHeader.h", "src/helpers/iface/ScreenFeed.h", "src/helpers/iface/StandingOps.cpp",
+    "src/helpers/iface/RawHeader.h", "src/helpers/iface/ScreenFeed.h", "src/helpers/iface/SharedOps.h",
+    "src/helpers/iface/StandingOps.cpp",
     "src/helpers/iface/StandingOps.h", "src/helpers/iface/jsmn.h", "variants/sim/",
 )
 
@@ -94,7 +96,7 @@ AREAS = {
             broker_switch_replay disconnect_before_reboot net_restart net_profile_ops
             update_broker_push update_mqtt_bound update_download connectivity_mode connmode_reply
             report_connectivity companion_wifi companion_cli_secrets companion_transport
-            companion_frame_gate postures_companion provenance device_id_binding
+            companion_frame_gate postures_companion provenance device_id_binding debug_events
         """),
     },
     "wifi": {
@@ -197,7 +199,7 @@ AREAS = {
         ),
         "tests": tests("""
             message_ops message_deliver inbox mesh mesh_protocol channel_favourite upstream_119
-            inventory_after_write screen_privacy companion_transport contacts channel_ops
+            inventory_after_write screen_privacy companion_transport contacts channel_ops msg_events
         """),
     },
     "regions": {
@@ -230,7 +232,7 @@ AREAS = {
             companion_transport device_interface device_interface_server device_ops device_reset
             result_schemas mgmt_channel mgmt_channel_server cli_run lora_management private_streams
             telemetry_streams kept_reports ble_pin broker_switch_replay jobs lora_ota_manager
-            update_install updates
+            update_install updates debug_events shared_ops
         """),
     },
     "updates": {
@@ -244,7 +246,7 @@ AREAS = {
             update_stage_board release_set lora_ota_manager operations_matrix battery_sleep posture_set
             mqtt_broker_roles device_interface device_interface_server result_schemas lora_management
             boot_times identity_rotate net_profile_ops packet_transmit repeater_cli server_settings_ops
-            mecon_version
+            mecon_version debug_events shared_ops
         """),
     },
     "cli": {
@@ -266,13 +268,14 @@ AREAS = {
             console_line repeater_cli repeater_prvkey ethernet_console clock_back
             companion_settings_ops audit_list sensor postures_admin postures_companion stale_login
             server_settings_ops server_actions_ops server_gps_sensor_ops device_interface_server
-            device_ops malformed_input companion_transport companion_frame_gate battery_guard ble_pin
+            device_ops malformed_input companion_transport companion_frame_gate battery_guard ble_pin shared_ops
         """),
     },
     "ble": {
         # BLE (the simulator replaces the radio class with sim_ble.h).
         "paths": (
-            "src/helpers/BleDfuPolicy.h", "src/helpers/BleStart.h", "src/helpers/esp32/SerialBLEInterface.cpp",
+            "src/helpers/BleDfuPolicy.h", "src/helpers/BleEvents.cpp", "src/helpers/BleEvents.h", "src/helpers/BleStart.h",
+            "src/helpers/esp32/SerialBLEInterface.cpp",
             "src/helpers/esp32/SerialBLEInterface.h", "src/helpers/esp32/SerialNimBLEInterface.cpp",
             "src/helpers/esp32/SerialNimBLEInterface.h", "src/helpers/nrf52/SerialBLEInterface.cpp",
             "src/helpers/nrf52/SerialBLEInterface.h", "src/helpers/rp2040/",
@@ -280,7 +283,7 @@ AREAS = {
         "tests": tests("""
             companion_ble ble_pin companion_transport companion_frame_gate connectivity_mode
             postures_companion cache_caller update_dfu key_export device_id_binding ui_captures
-            screen_privacy
+            screen_privacy debug_events
         """),
     },
     "sensors": {

@@ -20,11 +20,18 @@ struct OpContext {
 };
 typedef Status (*OpHandler)(OpContext& ctx);
 
+// When hello offers an operation the build has. The ones after OFFER_NEVER are asked of the transport (its offers()), where the
+// role or the wiring decides at run time.
+enum Offer : uint8_t {
+  OFFER_ALWAYS, OFFER_NEVER, OFFER_IF_RF, OFFER_IF_CONTINUITY, OFFER_IF_REGIONS, OFFER_IF_NEIGHBOURS, OFFER_IF_ROOM, OFFER_IF_RAW_TX
+};
+
 struct OpEntry {
   const char* name;
   OpHandler handler;
   Priv priv;
   bool mutating;   // changes state: its ok or failed result is kept, so a retried request does not run it twice
+  Offer offer;     // left out: always
 };
 
 // True to allow. A null callback refuses everything: an unwired dispatcher fails closed.
@@ -39,6 +46,8 @@ public:
   Dispatcher(const OpEntry* table, size_t n, AuthFn auth, void* auth_user, void* handler_user = nullptr)
     : _t(table), _n(n), _auth(auth), _auth_user(auth_user), _handler_user(handler_user) {}
 
+  // A second table, searched after the first: the operations of this transport alone (SharedOps.h).
+  void setMoreOps(const OpEntry* table, size_t n) { _more = table; _more_n = n; }
   void setDenyReason(DenyFn f) { _deny = f; }
   // Operations this link does not carry answer unknown-op, as an operation absent from its hello does.
   void setOpFilter(bool (*f)(const char* op)) { _filter = f; }
@@ -58,6 +67,7 @@ private:
   bool (*_filter)(const char* op) = nullptr;
   int handleWith(JsonDoc& doc, const char* msg, size_t len, char* out, size_t cap, ResultCache* cache);
   const OpEntry* find(const char* name) const;
+  const OpEntry* _more = nullptr; size_t _more_n = 0;
   const OpEntry* _t; size_t _n; AuthFn _auth; void* _auth_user; void* _handler_user; DenyFn _deny = nullptr; Answering* _ans = nullptr;
   uint8_t _caller = 0;
 };

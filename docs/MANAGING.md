@@ -46,9 +46,17 @@ A request names an operation and carries an id. The result repeats the id:
 
 `tools/mecon_iface_hw.py` runs the published request fixtures against a board over `serial`, `ble`, `console` or `mqtt`, and is a quick way to see the interface answer. Some fixtures change settings, so use it on a spare board.
 
+### A snapshot of a board's state
+
+`tools/mecon_snapshot.py <port> [--json out.json]` reads everything a board will tell over the interface into one JSON document: hello, status, the settings, the Deployment record, identity (public parts), clock, update status, channels, BLE bonds, the debug ring, the audit ring and one event of each telemetry stream. `--console` reads a Repeater or Room server console instead of a Companion's USB port. It changes no setting. **This document is what is attached to an acceptance-step comment.**
+
+Passwords, PINs, keys, Wi-Fi names, broker hosts and logins, addresses, positions, message and packet contents, the display's pixels and the contact names are written as `***`; a write-only setting reads `set` or `unset`. The node's name, its public key and device id, and the channel names are kept, so look through the document before posting it where those should not be seen.
+
+`failed` names each read that did not answer and `unsupported` each one the build does not have; the exit code is 0 only when `failed` is empty. A stream that sends only when something happens may read `{"event": null}`. On a board that belongs to a Deployment, the reads that need a member's signature are refused and listed as failed: the tool signs nothing.
+
 ### Debugging a device over USB
 
-A device that cannot join its Wi-Fi, reach its broker or finish an update says little on its own. The [debug contract](contract/DEBUG.md) defines what it reports to whoever holds a key to it: the `debug` event stream (the ring of this boot first, then each new entry), `debug.list` for the ring of this boot or the one before, and `diag.wifi.scan` for the networks it hears. On a device that belongs to a Deployment every one of these needs a member's signature, the cable included; a device in no Deployment answers unsigned over the cable only. **None of this is in a release yet:** the stream and `debug.list` are being built, and `diag.wifi.scan` is not built; a build without them answers `unknown-op`, which the tool prints.
+A device that cannot join its Wi-Fi, reach its broker or finish an update says little on its own. The [debug contract](contract/DEBUG.md) defines what it reports to whoever holds a key to it: the `debug` event stream (the ring of this boot first, then each new entry), `debug.list` for the ring of this boot or the one before, and `diag.wifi.scan` for the networks it hears. On a device that belongs to a Deployment every one of these needs a member's signature, the cable included; a device in no Deployment answers unsigned over the cable only. The ring covers the boot, the Wi-Fi, the BLE link, provisioning, configuration writes, the broker session, update jobs and what became of each message (never its text). **None of this is in a release yet:** the stream and `debug.list` are on `main`, and `diag.wifi.scan` is not built; a build without them answers `unknown-op`, which the tool prints.
 
 `tools/mecon_debug.py` is the host tool for it, over USB, ready for the firmware that carries them:
 

@@ -125,6 +125,7 @@ public:
   static const size_t LORA_RESERVE = 726;
   Status opGet(OpContext& c, size_t reserve = 0);
   Status opProvision(OpContext& c);
+  Status provision(OpContext& c, bool* duplicate);   // opProvision less its debug entries
   Status opUpdate(OpContext& c);
   Status opReset(OpContext& c);
   // The local unlock (AUTHORITY.md section 10): a signed request sets or replaces the secret; the cable answers an HMAC

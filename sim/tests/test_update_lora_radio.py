@@ -14,6 +14,7 @@ import pytest
 from test_update_install import NEW, OLD, declare, image, job_get
 from test_update_lora import RTC, Transfer, bulk, install_and_confirm, manifest_for, offer, stage_parts
 from test_updates import Dev
+from test_regions import capabilities
 from test_lora_management import FAST, Radio  # noqa: F401  (FAST: the 10% band and short packets)
 
 from sim.harness import CompanionClient
@@ -101,7 +102,7 @@ def test_an_image_crosses_the_radio_through_the_gateway_is_resent_where_a_frame_
     res = offer(d, msha, rid="lr-1", window=7200)["result"]
     t = Transfer(d, img, res, "lr-1")
     to = d.hello["node_key"]
-    assert "rf.bulk" in g.i.request("hello")["result"]["capabilities"]
+    assert "rf.bulk" in capabilities(g)
 
     start = time.time()
     s = g.wait_budget(8 * 250)

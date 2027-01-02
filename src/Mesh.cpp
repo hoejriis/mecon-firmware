@@ -1,4 +1,5 @@
 #include "Mesh.h"
+#include <helpers/MsgEvents.h>
 //#include <Arduino.h>
 
 namespace mesh {
@@ -220,6 +221,7 @@ DispatcherAction Mesh::onRecvPacket(Packet* pkt) {
             if (di->isHashMatch(&dest_hash)) found = recvDelegated(pkt, *di, d, src_hash, macAndData, pkt->payload_len - i);
           }
         }
+        if (found) MsgEvents::here();
         if (found) pkt->markDoNotRetransmit();  // packet was for this node, so don't retransmit
         action = routeRecvPacket(pkt);
       }
@@ -272,6 +274,7 @@ DispatcherAction Mesh::onRecvPacket(Packet* pkt) {
           uint8_t data[MAX_PACKET_PAYLOAD];
           int len = Utils::MACThenDecrypt(channels[j].secret, data, macAndData, pkt->payload_len - i);
           if (len > 0) {  // success!
+            MsgEvents::here();
             onGroupDataRecv(pkt, pkt->getPayloadType(), channels[j], data, len);
             break;
           }

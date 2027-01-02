@@ -1,15 +1,17 @@
 """sim/shard.py: every test runs in exactly one shard, so splitting the suite cannot quietly drop one, and the split stays
 even. Uses only the time table and made-up ids: no simulated board is started."""
 import os
-import re
 import sys
 
 import pytest
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 import shard  # noqa: E402
+import shard_times  # noqa: E402
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "..", "ci"))
+import sim_pack  # noqa: E402
 
-SHARDS = 6   # as the matrix in .github/workflows/sim-tests.yml
+SHARDS = sim_pack.shard_count(shard.load_times())   # as a full run's plan
 HERE = os.path.dirname(os.path.abspath(__file__))
 
 
@@ -66,6 +68,18 @@ def test_the_table_names_only_tests_that_exist():
 
 def test_the_workflow_runs_every_shard():
     wf = open(os.path.join(HERE, "..", "..", ".github", "workflows", "sim-tests.yml")).read()
-    # a full run's plan (the plan job) lists every shard
-    assert "shards=[%s]" % ", ".join(str(i) for i in range(SHARDS)) in wf
-    assert re.search(r"pytest sim/tests --shard \$\{\{ matrix\.shard \}\}/%d\b" % SHARDS, wf)
+    # the plan's matrix carries both numbers (ci/sim_pack.py), so a shard cannot split by another count than the plan's
+    assert "pytest sim/tests --shard ${{ matrix.shard.id }}/${{ matrix.shard.of }} " in wf
+
+
+def test_the_times_come_from_a_log_or_a_junit_file_alike(tmp_path):
+    log = tmp_path / "shard.log"
+    log.write_text("2026-12-31T07:51:11.0000000Z collected 3 items\n"
+                   "2026-12-31T07:51:13.5000000Z sim/tests/test_x.py::test_a[repeater] PASSED [ 33%]\n"
+                   "2026-12-31T07:51:14.0000000Z sim/tests/test_x.py::test_b FAILED [ 66%]\n"
+                   "2026-12-31T07:51:14.0000000Z sim/tests/test_x.py::test_c SKIPPED (no) [100%]\n")
+    xml = tmp_path / "night-0.xml"
+    xml.write_text('<testsuites><testsuite><testcase classname="sim.tests.test_x" name="test_a[repeater]" time="2.500"/>'
+                   '<testcase classname="sim.tests.test_x" name="test_b" time="9"><failure/></testcase>'
+                   '<testcase classname="sim.tests.test_x" name="test_c" time="0"><skipped/></testcase></testsuite></testsuites>')
+    assert shard_times.times([str(log)]) == shard_times.times([str(xml)]) == {"test_x.py::test_a[repeater]": 2.5}

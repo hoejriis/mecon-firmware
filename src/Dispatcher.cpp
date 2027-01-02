@@ -7,6 +7,7 @@
 #include <math.h>
 #include <stdio.h>
 #include <string.h>
+#include <helpers/MsgEvents.h>
 #include <helpers/RegulatoryDutyCycle.h>
 #include <helpers/RxDelay.h>
 #include <helpers/iface/Observe.h>
@@ -47,9 +48,11 @@ float Dispatcher::getAirtimeBudgetFactor() const {
 // ---- duty-cycle window ---------------------------------------------------------------------------------
 
 // Seeding happens on first use rather than in begin(), because the roles learn their channel, and so their limit,
-// only after begin() (see DutyWindow::seed()).
+// only after begin(), and again on the first use after a change of band (see DutyWindow::seed()).
 void Dispatcher::dutyAdvance(unsigned long now) {
-  if (!duty.seeded()) duty.seed(getDutyLimitMs());
+  float freq, bw;
+  uint32_t band = getRadioChannel(freq, bw) ? regulatory::dutyFloor(freq, bw).band_lo_khz : 0;
+  duty.seed(now, getDutyLimitMs(), band);
   duty.advance(now);
 }
 
@@ -184,6 +187,7 @@ void Dispatcher::loop() {
 
       _radio->onSendFinished();
       logTx(outbound, 2 + outbound->getPathByteLen() + outbound->payload_len);
+      MsgEvents::sent(outbound);
       if (outbound->isRouteFlood()) {
         n_sent_flood++;
       } else {
@@ -197,6 +201,7 @@ void Dispatcher::loop() {
       _radio->onSendFinished();
       n_tx_fail++;
       logTxFail(outbound, 2 + outbound->getPathByteLen() + outbound->payload_len);
+      MsgEvents::sent(outbound, "radio");
 
       releasePacket(outbound);  // return to pool
       outbound = NULL;
@@ -292,6 +297,7 @@ void Dispatcher::checkRecv() {
       pkt = _mgr->allocNew();
       if (pkt == NULL) {
         n_queue_full++;
+        MsgEvents::full(false);
         MESH_DEBUG_PRINTLN("%s Dispatcher::checkRecv(): WARNING: received data, no unused packets available!", getLogDateTime());
       } else {
         if (tryParsePacket(pkt, raw, len)) {
@@ -338,7 +344,7 @@ void Dispatcher::checkRecv() {
       int _delay = calcRxDelay(score, air_time);
       if (_delay < 50) {
         MESH_DEBUG_PRINTLN("%s Dispatcher::checkRecv(), score delay below threshold (%d)", getLogDateTime(), _delay);
-        processRecvPacket(pkt);   // is below the score delay threshold, so process immediately
+        processRecvPacket(pkt, obs_rssi);   // is below the score delay threshold, so process immediately
 #ifdef ENABLE_MECON_IFACE
         obs_outcome = rx_outcome;
 #endif
@@ -351,7 +357,7 @@ void Dispatcher::checkRecv() {
       }
     } else {
       n_recv_direct++;
-      processRecvPacket(pkt);
+      processRecvPacket(pkt, obs_rssi);
 #ifdef ENABLE_MECON_IFACE
       obs_outcome = rx_outcome;
 #endif
@@ -410,7 +416,8 @@ DispatcherAction Dispatcher::recvOnWorker(Packet* pkt) {
 #endif
 }
 
-void Dispatcher::processRecvPacket(Packet* pkt) {
+void Dispatcher::processRecvPacket(Packet* pkt, float rssi) {
+  MsgEvents::Heard heard(pkt);
 #ifdef ENABLE_MECON_IFACE
   rx_outcome = Iface::OUTCOME_UNKNOWN;
 #endif
@@ -428,6 +435,9 @@ void Dispatcher::processRecvPacket(Packet* pkt) {
 
     _mgr->queueOutbound(pkt, priority, futureMillis(_delay));
   }
+#ifdef ENABLE_MECON_IFACE
+  heard.done(rx_outcome, rssi);
+#endif
 }
 
 void Dispatcher::checkSend() {
@@ -480,6 +490,7 @@ void Dispatcher::checkSend() {
       uint32_t limit_ms = getDutyLimitMs();
       if (est > limit_ms) {
         MESH_DEBUG_PRINTLN("%s Dispatcher::checkSend(): packet airtime %u ms exceeds duty-cycle limit %u ms, dropped", getLogDateTime(), (uint32_t)est, (uint32_t)limit_ms);
+        MsgEvents::sent(outbound, "airtime");
         n_tx_fail++;
         logTxFail(outbound, outbound->getRawLength());
         releasePacket(outbound);
@@ -507,6 +518,7 @@ void Dispatcher::checkSend() {
 
         n_tx_fail++;
         logTxFail(outbound, outbound->getRawLength());
+        MsgEvents::sent(outbound, "radio");
   
         releasePacket(outbound);  // return to pool
         outbound = NULL;
@@ -534,6 +546,7 @@ Packet* Dispatcher::obtainNewPacket() {
   if (pkt == NULL) {
     n_queue_full++;
     _err_flags |= ERR_EVENT_FULL;
+    MsgEvents::full(true);
   } else {
     pkt->payload_len = pkt->path_len = 0;
     pkt->_snr = 0;

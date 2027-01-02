@@ -138,7 +138,7 @@ class Dispatcher {
   DutyWindow duty;                     // airtime of the trailing hour (see helpers/DutyWindow.h)
   uint32_t outbound_est_ms;            // estimated airtime of the packet being transmitted
 
-  void processRecvPacket(Packet* pkt);
+  void processRecvPacket(Packet* pkt, float rssi = 0);   // rssi: 0 for a packet that waited in the inbound queue
 #if defined(NRF52_PLATFORM)
   DispatcherAction recvOnLoop(Packet* pkt);
 #endif

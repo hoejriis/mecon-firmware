@@ -11,6 +11,7 @@ Nothing here has run on real radios. At 60 times real time the gateway's duty wi
 for it by reading rf.status."""
 import base64
 import hashlib
+import re
 import struct
 import time
 
@@ -57,7 +58,7 @@ class Tap(lom.Gateway):
         self.drop_once = set()    # frame indices lost once on their way out
         self.reverse = set()      # blocks (by first index) sent last frame first
         self.lose_answers = 0     # answers lost on their way back
-        self.lose_base = set()    # block bases whose first answer is lost once, after the gateway relayed it
+        self.lose_base = set()    # block bases whose answers are lost, after the gateway relayed them, until the block is sent again
         self.replace_base = {}    # block base -> base of an earlier answer heard once instead of this block's first answer
         self.noise = {}           # first frame index of a block -> frames sent to the target just ahead of it
         self.heard = []           # every answer that came
@@ -70,6 +71,8 @@ class Tap(lom.Gateway):
 
     def bulk(self, frames):
         idx = [struct.unpack_from("<I", f, 5)[0] for f in frames]
+        if idx and idx[0] in self.lose_base and any(idx == s[0] for s in self.sent):
+            self.lose_base.discard(idx[0])
         self.sent.append((idx, self.last_budget))
         keep = [f for f, i in zip(frames, idx) if not (i in self.drop_once and not self.drop_once.discard(i))]
         if idx and idx[0] in self.reverse:
@@ -96,7 +99,6 @@ class Tap(lom.Gateway):
                 continue
             base = struct.unpack_from("<I", a, 5)[0]
             if base in self.lose_base:
-                self.lose_base.discard(base)
                 continue
             if base in self.replace_base:
                 old = self.replace_base.pop(base)
@@ -104,6 +106,32 @@ class Tap(lom.Gateway):
                 continue
             out.append(a)
         return out
+
+
+# The target answers a block early when no frame of it has come for 8 s of its time (TRANSFER_QUIET_MS), which at SCALE is 133 ms
+# of the host's: on a busy host a block's first answer can lack frames that are only late (CI run 1002, Issue #268). The
+# manager then sends those frames again, as it should. A test must neither take that answer for the whole block nor count
+# that send as one too many.
+def held_whole(line, base):
+    """True for the manager's log line that says every frame of the block at `base` is held."""
+    got = re.match(r"block at (\d+) of \d+: (\d+) of (\d+) held$", line)
+    return bool(got) and int(got[1]) == base and got[2] == got[3]
+
+
+def unasked_sends(m, gw, since=0):
+    """The frame indices of each rf.bulk call from number `since` on, without the resends the target asked for: exactly the
+    frames a genuine answer to the block lacked, with the block's last frame at the end."""
+    answers = [a for a in (bulk.check_answer(m.keys, m.job_no, raw) for raw in gw.heard) if a]
+    out, block = [], []
+    for idx, _ in gw.sent[since:]:
+        if block and set(idx) < set(block):
+            lacked = [[i for i in block if not have >> (i - block[0]) & 1] for base, _next, have in answers if base == block[0]]
+            if idx in [x if block[-1] in x else x + [block[-1]] for x in lacked if x]:
+                continue
+        else:
+            block = idx
+        out.append(idx)
+    return out
 
 
 def manager(d, g, img, name, *, block=8, window=7200, gw=None, control=None, deflate=False, **kw):
@@ -191,8 +219,11 @@ def test_the_manager_moves_an_image_through_loss_reordering_a_lost_and_a_stale_a
         lacked = [8 + o for o in range(3) if not g_[2] >> o & 1]
         ok.append(lacked + ([] if 10 in lacked else [10]))
     assert all(s_ in ok for s_ in sent[5:]), (sent, ok)
-    # One answer is lost on purpose; each extra send above is one more lost to the air.
-    assert m.stats["stale"] == 1 and 1 <= m.stats["lost"] <= len(sent) - 5, m.stats
+    # One answer is lost on purpose (the first try's, replaced by the stale one), unless the target's own second answer to
+    # that try came through before the wait ended; then nothing is lost and the resend rests on that genuine answer. Each
+    # extra send above is one more lost to the air (CI run 1070 at host load 12 on 8 CPUs: lost 0, Issue #153).
+    assert m.stats["stale"] == 1 and m.stats["lost"] <= len(sent) - 5, m.stats
+    assert m.stats["lost"] >= 1 or genuine, ("nothing was lost, so a genuine answer for block 2 must have come", m.stats)
     assert m.stats["refused"] == 0 and m.stats["bad_answers"] == 0, m.stats
     # The image that boots hashes to the manifest's digest only if no frame was skipped on a stale answer's word.
     d2 = finish(n, m, img, UDev)
@@ -210,12 +241,15 @@ def test_an_answer_the_gateway_relayed_but_the_manager_lost_is_heard_when_the_bl
     m, gw, clock = manager(d, g, img, "mm", block=4)
     m.start()
     gw.lose_base.add(4)
+    gw.drop_once.update({1, 2, 3})   # block 0's first answer comes early and lacks three frames, as on a busy host
     assert m.run() == "complete"
-    sent = [s[0] for s in gw.sent]
+    assert [s[0] for s in gw.sent[:2]] == [[0, 1, 2, 3], [1, 2, 3]], gw.sent
+    sent = unasked_sends(m, gw)
     assert sent == [[0, 1, 2, 3], [4, 5, 6, 7], [4, 5, 6, 7], [8, 9, 10]], sent
     assert m.stats["lost"] == 1 and m.stats["refused"] == 0, m.stats
     again = [a for a in gw.heard if struct.unpack_from("<I", a, 5)[0] == 4]
-    assert len(again) == 2 and again[0] == again[1], "the gateway relays the answer itself, both times: %s" % again
+    whole = [a for a in again if bulk.check_answer(m.keys, m.job_no, a)[2] == 0b1111]
+    assert len(whole) >= 2 and len(set(whole)) == 1, "the gateway relays the answer itself, both times: %s" % again
     d2 = finish(n, m, img, UDev)
     m.control = lom.DirectControl(d2.i, d2.hello["node_key"], None, prefix="mm2")
     assert m.confirm(timeout_s=30, poll_s=0.5)["state"] == "confirmed"
@@ -231,7 +265,7 @@ def test_a_pause_at_the_window_then_the_same_manifest_resumes_the_same_job_and_t
 
     def log(s):
         logs.append(s)
-        if s.startswith("block at 4 "):   # two blocks are held: the manager's window is over
+        if held_whole(s, 4):   # two blocks are held: the manager's window is over
             clock.skip(10 ** 5)
     m.log = log
     m.start()
@@ -247,7 +281,7 @@ def test_a_pause_at_the_window_then_the_same_manifest_resumes_the_same_job_and_t
     assert res["state"] == "progress"
     assert job_get(d, job)["state"] == "progress"
     assert m.run() == "complete"
-    assert [s[0] for s in gw.sent[sent_before:]] == [[8, 9, 10]], "only the rest is sent"
+    assert unasked_sends(m, gw, sent_before) == [[8, 9, 10]], "only the rest is sent"
     assert m.stats["refused"] == 0
     assert token.hex() not in "\n".join(logs), "the token is never printed"
     d2 = finish(n, m, img, UDev)
@@ -263,7 +297,7 @@ def test_a_reboot_of_the_target_mid_transfer_is_resumed_from_the_frame_it_kept(e
     m, gw, _ = manager(d, g, img, "mc", block=4, now=clock)
 
     def log(s):
-        if s.startswith("block at 4 "):
+        if held_whole(s, 4):
             clock.skip(10 ** 5)   # stop after two blocks
     m.log = log
     m.start()
@@ -295,7 +329,7 @@ def test_cancelling_ends_the_job_and_the_slot_takes_no_more_frames(ether, nodes)
     img = image(1200)
     n, d, g = pair(nodes, ether, "md", 84)
     m, gw, clock = manager(d, g, img, "md", block=4)
-    m.log = lambda s: clock.skip(10 ** 5) if s.startswith("block at 0 ") else None
+    m.log = lambda s: clock.skip(10 ** 5) if held_whole(s, 0) else None
     m.start()
     assert m.run() == "paused" and m.next == 4
     r = m.cancel()
@@ -364,7 +398,7 @@ def test_a_paused_deflate_transfer_resumes_from_the_first_frame_of_the_piece_it_
     stop_at = starts[1] + 8 - starts[1] % 8   # a block inside the second piece
 
     def log(s):
-        if s.startswith("block at %d " % stop_at):
+        if held_whole(s, stop_at):
             clock.skip(10 ** 5)
     m.log = log
     m.start()
@@ -390,7 +424,7 @@ def test_a_reboot_mid_deflate_transfer_resumes_from_the_first_frame_of_the_piece
     stop_at = starts[2] - starts[2] % 8   # the block where the third piece starts
 
     def log(s):
-        if s.startswith("block at %d " % stop_at):
+        if held_whole(s, stop_at):
             clock.skip(10 ** 5)
     m.log = log
     m.start()
@@ -540,7 +574,7 @@ def test_the_manager_stages_offers_and_reads_the_job_over_the_radio_signed(ether
     # hello read over the radio, every page: the capability is listed there too, though it names no operation
     assert lom.DEFLATE_CAPABILITY in lom.target_capabilities(control)
     m, _, clock = manager(u, g, img, "mg", gw=gw, control=control, block=4)
-    m.log = lambda s: clock.skip(10 ** 5) if s.startswith("block at 0 ") else None
+    m.log = lambda s: clock.skip(10 ** 5) if held_whole(s, 0) else None
     m.start()
     assert [op for op, _ in control.history].count("update.manifest.part") == 4
     assert d.i.request("update.status")["result"]["job"]["job"] == m.job

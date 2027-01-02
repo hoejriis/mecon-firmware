@@ -6,6 +6,9 @@
     companion_checks.py --name <advertised name> dm-ack --to <12 hex prefix or 64 hex key> --streams 12
     companion_checks.py --name <advertised name> repeater --repeater <name or key prefix>   (password: MECON_REPEATER_PASSWORD)
 
+With --key <file> (a Deployment member's key, as tools/mecon_debug.py takes it) ping and dm-ack also read the Companion's
+debug ring before and after, and need the message events the check should have left (docs/contract/DEBUG.md section 5).
+
 Each command prints one line, PASS or FAIL, then its evidence, and exits 0 only on PASS. Nothing secret is printed: no PIN, no
 key beyond a 6-byte contact prefix. Read tools/bench/README.md first: these commands transmit on the radio.
 
@@ -18,7 +21,9 @@ import sys
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import meshcore_companion as mc  # noqa: E402
+import meshcore_companion as mc  # noqa: E402  (puts tools/ on the path)
+import mecon_debug  # noqa: E402
+import mecon_iface  # noqa: E402
 import radio_guard  # noqa: E402
 
 # ---- 1. delegated receive identities (docs/contract/AUTHORITY.md section 10b) --------------------------------------------
@@ -243,6 +248,93 @@ def check_dm_ack(c, to, text, streams, wait_s=90.0, native=False):
     return ok, ev
 
 
+# ---- the debug ring after a check (docs/contract/DEBUG.md section 5, `msg`) ----------------------------------------------
+
+class _Link:
+    """What mecon_debug.Debugger asks of a client, over a Companion session."""
+
+    def __init__(self, c):
+        self.c = c
+
+    def request(self, op, args=None, timeout=10):
+        return self.c.iface_request(op, args, timeout=timeout)
+
+    def send_raw(self, data):
+        self.c.ids += 1
+        for fr in mecon_iface.fragment(data, self.c.ids):
+            self.c._send(fr)
+
+    def wait_result(self, rid, timeout=10):
+        end = time.time() + timeout
+        while rid not in self.c.iface_results:
+            left = end - time.time()
+            if left <= 0:
+                raise TimeoutError("no result for %s" % rid)
+            self.c.pump(min(0.5, left))
+        return self.c.iface_results.pop(rid)
+
+
+class Ring:
+    """The Companion's debug ring around one check: made before it, so that events() is what the check left."""
+
+    def __init__(self, c, key):
+        self.notes = []
+        self.d = mecon_debug.Debugger(_Link(c), key, out=self.notes.append)
+        self.d.hello()
+        self.d.deployment()
+        self.start = max([e["seq"] for e in self._read()], default=-1) + 1
+
+    def _read(self):
+        out = []
+        for entries, refusal in self.d.pages("this"):
+            if refusal is not None:
+                raise mecon_debug.DebugError("debug.list: %s %s" % (refusal.get("status"), refusal.get("error")))
+            out += entries
+        return out
+
+    def events(self):
+        return [e for e in self._read() if e["seq"] >= self.start and e.get("sub") == "msg"]
+
+
+def _show(events):
+    return ["  " + mecon_debug.format_event(e) for e in events]
+
+
+def ring_after_ping(events):
+    """Each `ping` sent is a tx on a channel that this node did not merely send on, and a pong is an rx on one."""
+    tx = [e for e in events if e["ev"] == "tx" and e.get("path") == "channel" and not e.get("fwd")]
+    rx = [e for e in events if e["ev"] == "rx" and e.get("path") == "channel" and not e.get("fwd")]
+    return bool(tx and rx), ["debug ring: %d channel message(s) sent, %d opened" % (len(tx), len(rx))] + _show(events)
+
+
+def ring_after_dm_ack(events, sent_hash=None):
+    """The DM is a tx, and the same id has its acknowledgement. sent_hash: the send's own hash, when it gave one."""
+    tx = [e["id"] for e in events if e["ev"] == "tx" and e.get("path") in ("direct", "flood") and not e.get("fwd")]
+    if sent_hash:
+        tx = [i for i in tx if i == sent_hash[:8]]
+    acked = [e for e in events if e["ev"] == "ack" and e.get("dir") == "in" and e["id"] in tx]
+    return bool(acked), ["debug ring: the message %s, its acknowledgement %s" % (
+        "went on the air" if tx else "has no tx", "arrived after %d ms" % acked[0]["ms"] if acked else "is missing")] + _show(events)
+
+
+def with_ring(c, key, check, judge):
+    """Runs a check, then judges the entries it left. A ring that cannot be read is a FAIL: --key asked for it."""
+    if key is None:
+        return check()
+    try:
+        ring = Ring(c, key)
+        ok, ev = check()
+        good, seen = judge(ring.events(), ev)
+    except (mecon_debug.DebugError, TimeoutError) as e:
+        return False, ["debug ring not read: %s" % e]
+    return ok and good, ev + seen
+
+
+def _sent_hash(ev):
+    m = next((re.search(r" hash=([0-9a-f]{8,})", x) for x in ev if x.startswith("message.send:")), None)
+    return m.group(1) if m else None
+
+
 def _ack_matches(frame, ack):
     """The ack in a push is the 4 bytes the device holds; message.send prints the same bytes as hex, either order."""
     got = bytes(frame[1:5])
@@ -393,6 +485,8 @@ def main(argv=None):
                     help="wait for the login and the status answer (default 30 s, or %.0f s with --port)" % USB_TIMEOUT_S)
     rp.add_argument("--cli-timeout-s", type=float, default=None,
                     help="wait for the `ver` reply (default 60 s, or %.0f s with --port)" % USB_CLI_TIMEOUT_S)
+    for x in (g, m):
+        x.add_argument("--key", help="a Deployment member's key file: also check the message events in the debug ring")
     a = p.parse_args(argv)
     if a.cmd == "repeater":
         # Opening the USB port resets the board, and a booted board's duty window starts full (src/helpers/DutyWindow.h):
@@ -407,6 +501,10 @@ def main(argv=None):
             p.error("give --password or set %s" % PASSWORD_ENV)
     if sum(1 for x in (a.port, a.name, a.address) if x) != 1:
         p.error("give exactly one of --port, --name and --address")
+    try:
+        key = mecon_debug.load_key(a.key) if getattr(a, "key", None) else None
+    except mecon_debug.DebugError as e:
+        p.error(str(e))
     try:
         t, c = _open(a)
     except Exception as e:   # not found, not paired, no bleak: a clean FAIL line with the hint, not a traceback
@@ -428,13 +526,15 @@ def main(argv=None):
                                      refusal=not a.no_refusal_check)
             title = "delegates" + (" (%s)" % a.sender_note if a.sender_note else "")
         elif a.cmd == "ping":
-            ok, ev = check_ping(c, a.slot, a.ping_name, a.expect or [a.ping_name], a.collect_s, repeat=not a.no_repeat)
+            ok, ev = with_ring(c, key, lambda: check_ping(c, a.slot, a.ping_name, a.expect or [a.ping_name], a.collect_s,
+                                                          repeat=not a.no_repeat), lambda es, _: ring_after_ping(es))
             title = "ping"
         elif a.cmd == "repeater":
             ok, ev = check_repeater(c, a.repeater, a.password, a.timeout_s, a.cli_timeout_s)
             title = "repeater"
         else:
-            ok, ev = check_dm_ack(c, a.to, a.text, a.streams, a.wait_s, a.native)
+            ok, ev = with_ring(c, key, lambda: check_dm_ack(c, a.to, a.text, a.streams, a.wait_s, a.native),
+                               lambda es, ev: ring_after_dm_ack(es, _sent_hash(ev)))
             title = "dm-ack"
     finally:
         t.close()

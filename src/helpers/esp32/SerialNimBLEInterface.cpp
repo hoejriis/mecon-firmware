@@ -4,6 +4,7 @@
 
 #include "SerialNimBLEInterface.h"
 #include "esp_mac.h"
+#include <helpers/BleEvents.h>
 #include <helpers/BleStart.h>
 #include <helpers/BootTrace.h>
 
@@ -49,6 +50,9 @@ void SerialNimBLEInterface::begin(const char* prefix, char* name, uint32_t pin_c
   NimBLEDevice::setSecurityAuth(true, true, true);
   NimBLEDevice::setSecurityInitKey(BLE_SM_PAIR_KEY_DIST_ENC | BLE_SM_PAIR_KEY_DIST_ID);
   NimBLEDevice::setSecurityRespKey(BLE_SM_PAIR_KEY_DIST_ENC | BLE_SM_PAIR_KEY_DIST_ID);
+
+  // onAuthenticationComplete() is not told why an encryption failed; the stack's own event says (DEBUG.md section 5).
+  NimBLEDevice::setCustomGapHandler(&SerialNimBLEInterface::onGapEvent);
 
   // Create the BLE Server
   pServer = NimBLEDevice::createServer();
@@ -113,17 +117,29 @@ void SerialNimBLEInterface::onConfirmPassKey(NimBLEConnInfo& connInfo, uint32_t 
 // kept connected, so it can never receive a notification either. Stricter than or equal to Bluedroid, never looser.
 void SerialNimBLEInterface::onAuthenticationComplete(NimBLEConnInfo& connInfo) {
   if (connInfo.isEncrypted() && connInfo.isAuthenticated()) {
+    BleEvents::note(BleEvents::AUTHENTICATED);
     BLE_DEBUG_PRINTLN(" - SecurityCallback - Authentication Success");
     deviceConnected = true;
     MECON_TRACE("ble link up ms=%lu (encrypted, authenticated)", (unsigned long)millis());
   } else {
     MECON_TRACE("ble authentication failed ms=%lu", (unsigned long)millis());
+    if (!_enc_status) BleEvents::noteCode(BleEvents::AUTH_FAILED, BleEvents::W_AUTH, 0);   // encrypted, never paired with the PIN
     BLE_DEBUG_PRINTLN(" - SecurityCallback - Authentication Failure*");
 
     pServer->disconnect(connInfo.getConnHandle());
     adv_restart_time = millis() + ADVERT_RESTART_DELAY;
   }
 }
+
+// The stack's own event, on the same task and before the callback above: an encryption that failed, with its raw status.
+int SerialNimBLEInterface::onGapEvent(ble_gap_event* event, void*) {
+  if (event->type == BLE_GAP_EVENT_ENC_CHANGE) {
+    _enc_status = event->enc_change.status;
+    if (_enc_status) BleEvents::noteCode(BleEvents::AUTH_FAILED, BleEvents::nimbleWhy(_enc_status), _enc_status);
+  }
+  return 0;
+}
+int SerialNimBLEInterface::_enc_status = 0;
 
 // -------- server callbacks
 
@@ -133,6 +149,7 @@ void SerialNimBLEInterface::onConnect(NimBLEServer* pServer, NimBLEConnInfo& con
   BLE_DEBUG_PRINTLN("onConnect(), conn_handle=%d, mtu=%d", connInfo.getConnHandle(), connInfo.getMTU());
   MECON_TRACE("ble connect ms=%lu handle=%d mtu=%d", (unsigned long)millis(), (int)connInfo.getConnHandle(), (int)connInfo.getMTU());
   last_conn_id = connInfo.getConnHandle();
+  BleEvents::note(BleEvents::CONNECT);
 }
 
 void SerialNimBLEInterface::onMTUChange(uint16_t MTU, NimBLEConnInfo& connInfo) {
@@ -142,6 +159,7 @@ void SerialNimBLEInterface::onMTUChange(uint16_t MTU, NimBLEConnInfo& connInfo) 
 void SerialNimBLEInterface::onDisconnect(NimBLEServer* pServer, NimBLEConnInfo& connInfo, int reason) {
   BLE_DEBUG_PRINTLN("onDisconnect(), reason=%d", reason);
   MECON_TRACE("ble disconnect ms=%lu reason=%d", (unsigned long)millis(), reason);
+  BleEvents::noteCode(BleEvents::DISCONNECT, BleEvents::nimbleWhy(reason), reason);
   deviceConnected = false;
   if (_isEnabled) {
     adv_restart_time = millis() + ADVERT_RESTART_DELAY;

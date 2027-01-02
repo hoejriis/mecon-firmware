@@ -3,7 +3,8 @@
 // kept whether or not anyone listens. The `debug` stream and `debug.list` read it; nothing else does.
 //
 // - Writing never waits and never allocates: an entry is filled in place in its slot and sealed with a check word.
-//   Entries are written from the main loop only (the Wi-Fi task's events reach the ring through WifiController::loop).
+//   Entries are written from the main loop only (the Wi-Fi task's events reach the ring through WifiController::loop,
+//   a BLE stack's through BleEvents.h).
 // - The store lives in RAM a soft reset, a watchdog reset or a crash leaves alone (an ESP32's .noinit, an nRF52's
 //   .noinit section). At the first use of a boot the last BEFORE entries of the boot before are moved to their own slots
 //   and the ring starts again; a power-on reset clears them instead. An entry whose check word does not match (a reset
@@ -27,6 +28,27 @@ enum Ev : uint8_t {
   E_WIFI_JOINED,
   E_WIFI_DROP,
   E_WIFI_BACKOFF,
+  E_BLE_CONNECT,
+  E_BLE_AUTHENTICATED,
+  E_BLE_AUTH_FAILED,
+  E_BLE_DISCONNECT,
+  E_PROVISION_STARTED,
+  E_PROVISION_COMPLETED,
+  E_PROVISION_FAILED,
+  E_CONFIG_WRITE,
+  E_MQTT_CONNECT,
+  E_TLS_RESULT,
+  E_MQTT_SESSION,
+  E_MQTT_DROP,
+  E_UPDATE_RECEIVED,
+  E_UPDATE_DOWNLOADING,
+  E_UPDATE_VERIFIED,
+  E_UPDATE_APPLIED,
+  E_UPDATE_FAILED,
+  E_MSG_TX,
+  E_MSG_RX,
+  E_MSG_ACK,
+  E_MSG_DROP,
   E_COUNT
 };
 struct EvDef {
@@ -42,6 +64,27 @@ inline const EvDef& evDef(uint8_t e) {
     {"wifi", "joined", false},
     {"wifi", "drop", true},
     {"wifi", "backoff", false},
+    {"ble", "connect", false},
+    {"ble", "authenticated", false},
+    {"ble", "auth-failed", true},
+    {"ble", "disconnect", true},
+    {"provision", "started", false},
+    {"provision", "completed", false},
+    {"provision", "failed", false},
+    {"config", "write", false},
+    {"mqtt", "connect", false},
+    {"tls", "result", true},
+    {"mqtt", "session", true},
+    {"mqtt", "drop", true},
+    {"update", "received", false},
+    {"update", "downloading", false},
+    {"update", "verified", false},
+    {"update", "applied", false},
+    {"update", "failed", false},
+    {"msg", "tx", false},
+    {"msg", "rx", false},
+    {"msg", "ack", false},
+    {"msg", "drop", false},
   };
   return T[e < E_COUNT ? e : 0];
 }
@@ -63,7 +106,7 @@ struct Entry {                  // 96 bytes
   uint32_t seq;                 // counts per boot from 0
   uint32_t up_ms;
   uint32_t ts;                  // Unix seconds; 0 while the clock was not set
-  int32_t code;
+  int32_t code;                 // the platform's code; on an event without one, how many were left out before it
   uint8_t ev;
   uint8_t flags;
   uint16_t check;
@@ -123,6 +166,8 @@ class Rec {
 public:
   explicit Rec(Ev e);
   ~Rec();
+  // On an event that carries no code (EvDef::has_code), the number is written as `skipped`: outside the fields, which a
+  // message entry fills.
   Rec& code(int32_t c) { _e->code = c; _e->flags |= F_CODE; return *this; }
   Rec& num(const char* k, int32_t v) { char b[12]; snprintf(b, sizeof(b), "%ld", (long)v); return member(k, b); }
   Rec& unum(const char* k, uint32_t v) { char b[12]; snprintf(b, sizeof(b), "%lu", (unsigned long)v); return member(k, b); }

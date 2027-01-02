@@ -148,6 +148,33 @@ public:
   const char* deviceIdHex() const { return _id_hex; }
   uint32_t epoch() const { return _epoch; }
 
+  // ---- what the shared operations ask of a transport (SharedOps.h); ConsoleIface has the same
+  // What a signed hello's body may fill before its list goes on a next page: the result limit (1,536 bytes), less the signature
+  // (99), the op and counters it adds (about 60), the closing of the array and result and a `next` member.
+  enum : size_t { HELLO_SIGNED_BUDGET = 1350 };
+  static const Iface::OpEntry* transportOps(size_t* n);   // the operations of the Companion alone
+  bool offers(Iface::Offer) const { return true; }        // rf.request and the continuity package: every Companion
+  const uint8_t* nodeKey() const;
+  const mesh::LocalIdentity* nodeIdentity() const;        // null: nothing is signed with it
+  const char* roleName() const { return "companion"; }
+  const char* hardwareName() const;
+  void helloBeforeList(Iface::JsonWriter& w);             // hello's own members, before and after its capability list
+  void helloAfterList(Iface::JsonWriter&) {}
+  void writeStatusHealth(Iface::JsonWriter& w);
+  void writeStatusMore(Iface::JsonWriter& w);             // status.get's own members
+  uint32_t clockKnown();                                  // wall-clock seconds, 0 while the clock is not set
+  const char* clockForward(uint32_t t, uint32_t* now);    // null once set, with the clock after it; else the error
+  const char* advertise(bool flood);                      // null once sent; else the error
+  Iface::KeyExportHost keyExportHost();
+  bool mayReadChannels();
+  void channelWritten();                                  // the channel table changed: a fresh inventory
+  bool readRotation(char* text, size_t tcap, char* sig, size_t scap);
+  bool rotates() const { return true; }
+  int rotateKey(uint32_t job, const char** err);          // as rotationRun
+  void keepRetired(mesh::LocalIdentity* old) { _old_id = old; }   // signs this result, then dispatch() wipes it
+  const char* const* rotationRemoves() const;             // null-terminated: what the rotation dropped beside the key
+  bool rotationKeepsChannels() const { return true; }
+
   // ---- the Deployment authority layer (docs/contract/AUTHORITY.md; MeconDeploy.cpp)
   // Loads the record and its sequence marks from storage; called once from begin(). No record leaves a standalone device
   // with no DepState at all.
@@ -158,25 +185,6 @@ public:
   void mgmtLoad();   // the binding record's files and the public channel's fingerprint; from jobsLoad()
   // The channel nonce hello reports on the current link: empty when the device holds no Deployment record.
   const char* helloNonce();
-  // status.deployment: nothing for a device with no record.
-  void writeDeploymentStatus(Iface::JsonWriter& w, bool hardened);
-  static Iface::Status opDeployGet(Iface::OpContext& c);
-  static Iface::Status opDeployProvision(Iface::OpContext& c);
-  static Iface::Status opDeployUpdate(Iface::OpContext& c);
-  static Iface::Status opDeployReset(Iface::OpContext& c);
-  static Iface::Status opDeploySetUnlock(Iface::OpContext& c);
-  static Iface::Status opContinuityPut(Iface::OpContext& c);
-  static Iface::Status opContinuityExport(Iface::OpContext& c);
-  // The delegated receive identities (AUTHORITY.md section 10b; Issue #552).
-  static Iface::Status opDelegatePut(Iface::OpContext& c);
-  static Iface::Status opDelegateDelete(Iface::OpContext& c);
-  static Iface::Status opDelegateList(Iface::OpContext& c);
-  static Iface::Status opDeployUnlockChallenge(Iface::OpContext& c);
-  static Iface::Status opDeployUnlock(Iface::OpContext& c);
-  // identity.rotate (AUTHORITY.md section 11): signed, sensitive, only with a readable record.
-  static Iface::Status opIdentityRotate(Iface::OpContext& c);
-  // identity.rotation: a plain read of the rotation statement the old key signed.
-  static Iface::Status opIdentityRotation(Iface::OpContext& c);
   // The job operations (OPERATIONS.md section 3): job.get, job.list, job.ack, job.cancel, job.confirm.
   Iface::JobService& jobs() { return _jobs; }
   Upd::UpdateService& updates() { return _updates; }
@@ -195,6 +203,7 @@ public:
   const Cli::Context& callerContext() const { return _ctx; }
   uint8_t auditCaller() const { return _caller; }   // the caller's audit identity (Posture::CALLER_*)
   const Iface::DeployAuth& authState() const { return _auth; }
+  Iface::DeployAuth& auth() { return _auth; }
   void setRolesListener(Iface::DeployAuth::RolesListener f, void* user) { _auth.setRolesListener(f, user); }   // #218
   bool hasUnlockSecret() const { return _auth.hasUnlockSecret(); }
   // After a factory reset has formatted the storage: the provisioned marker goes with the record, and the state in
@@ -307,6 +316,8 @@ private:
   Iface::LogFeed _logs;
   Iface::DebugFeed _debug;
   void drainDebug();   // beside drainLogs, for the same reason
+  static const uint32_t DEBUG_WAIT_MS = 5000;
+  uint32_t _debug_room_at = 0;   // when every link subscribed to the debug stream last had room for an event
   void sendEvent(int stream, const char* ev, size_t n);
   void drainLogs();
   // The inventory stream's snapshot (TELEMETRY.md): started when the stream is due (a new subscription, each period),

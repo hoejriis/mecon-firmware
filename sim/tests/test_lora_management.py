@@ -157,16 +157,28 @@ def test_an_operation_this_link_does_not_carry_is_unknown_here(ether, nodes, kin
 def test_unverified_answers_stay_within_their_budget(ether, nodes):
     d, m = enrolled(nodes, ether, "repeater", "lb")
     assert m.send(d.node_key, wrap(d.node_key, "status.get", {}, job=None, rid="s0")), "the window's boot seed is past"
-    t0 = time.time()
+
+    def seen():
+        """The answers that reached the manager, and the requests the target left without one."""
+        dropped = d.i.request("status.get")["result"]["lora"]["dropped_budget"]
+        return sum(1 for e in m.i.events if e.get("ev") == "rf" and '"status":"refused"' in e["data"]["message"]), dropped
+
+    assert seen() == (0, 0)
+    t0 = d.i.request("status.get")["result"]["uptime_s"]
     for i in range(7):   # a burst from one sender: the budget is shared, so more keys would change nothing
         assert rf_request(m.i, {"to": d.node_key, "message": json.dumps({"v": 1, "id": "u%d" % i, "op": "status.get"})})["status"] == "ok"
         time.sleep(1.0)
-    while time.time() < t0 + 14:
+    end = time.time() + 60   # ends when all seven are accounted for; the 60 s only end a run that lost one
+    while sum(seen()) < 7 and time.time() < end:
         msg = m.i.read_message(0.5)
         if msg and "ev" in msg:
             m.i.events.append(msg)
-    answered = sum(1 for e in m.i.events if e.get("ev") == "rf" and '"status":"refused"' in e["data"]["message"])
-    assert 4 <= answered <= 5, "4 a minute, whatever is asked, and one more for the 14 s of this test: %d" % answered
+    answered, dropped = seen()
+    # The budget is four, and one more for each 15 s of the target's own time (a loaded host makes the test longer).
+    took = d.i.request("status.get")["result"]["uptime_s"] - t0 + 1
+    print("%d answered, %d dropped in %d s of the target's time" % (answered, dropped, took))
+    assert answered + dropped == 7, (answered, dropped)
+    assert 4 <= answered <= 4 + took // 15, "4 a minute, whatever is asked: %d in %d s" % (answered, took)
 
 
 def test_a_request_for_another_node_is_refused(ether, nodes):
@@ -231,23 +243,35 @@ def test_a_signed_request_runs_over_the_channel_with_the_same_result(ether, node
 
 
 def test_a_retry_under_the_same_number_fills_a_gap_on_the_channel(ether, nodes):
+    frames = 5   # that the request below takes
     d, m = on_channel(nodes, ether, "repeater", "cg")
     text = json.dumps(wrap(d.node_key, "config.apply", apply_name("Filled"), job=1), separators=(",", ":"))
-    ether.set_loss("mgrcg", "cg", 0.35, both=False)   # the request loses frames, and the reply does not
     args = {"to": d.node_key, "message": text, "slot": CH}
-    q = rf_request(m.i, args)
-    assert q["status"] == "ok", q
-    xid = q["result"]["xid"]
+
+    def send(lost, **more):
+        """One sending of the request, which loses the frames numbered in `lost`; back when its last frame has ended."""
+        before = len(ether.tx_log)
+        ether.lose("mgrcg", "cg", lost)
+        q = rf_request(m.i, dict(args, **more))
+        assert q["status"] == "ok", q
+        end = time.time() + 120
+        while len([t for t in ether.tx_log[before:] if t.src == "mgrcg"]) < frames:
+            assert time.time() < end, "the relay did not send the whole request"
+            time.sleep(0.05)
+        assert ether.wait_quiet(1.0)
+        return q["result"]["xid"]
+
+    # Each sending alone has a gap; the two together have every frame. The one that completes the request is the last of the
+    # second sending, so the reply does not meet a frame of it on the air.
+    xid = send([1, frames - 1])
+    assert "Filled" not in d.name(), "a request with a gap does not run"
+    assert send([0, 2], xid=xid) == xid
     res = None
-    for attempt in range(8):
-        end = time.time() + 7
-        while time.time() < end and not res:
-            msg = m.i.read_message(0.5)
-            if msg and msg.get("ev") == "rf" and msg["data"].get("xid") == xid:
-                res = json.loads(msg["data"]["message"])
-        if res:
-            break
-        assert rf_request(m.i, dict(args, xid=xid))["status"] == "ok"
+    end = time.time() + 60
+    while time.time() < end and not res:
+        msg = m.i.read_message(0.5)
+        if msg and msg.get("ev") == "rf" and msg["data"].get("xid") == xid:
+            res = json.loads(msg["data"]["message"])
     assert res and res["status"] == "ok", res
     assert "Filled" in d.name()
 
@@ -414,7 +438,7 @@ def test_a_report_on_the_channel_names_its_sender(ether, nodes):
 
 
 @pytest.mark.timescale(60)
-@pytest.mark.parametrize("kind", ["repeater", "companion_standalone"])
+@pytest.mark.parametrize("kind", ["repeater", "companion_standalone", "room_server"])
 def test_a_standing_instruction_runs_keeps_across_a_reboot_and_can_be_removed(ether, nodes, kind):
     d, m = enrolled(nodes, ether, kind, "st" + kind[:2])
     key = radio_key(m)

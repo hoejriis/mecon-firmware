@@ -15,8 +15,8 @@ on:
   workflow_dispatch:
 
 # On a pull request a newer push makes this run obsolete: cancel it rather than queue behind it. On main every
-# commit's run finishes, so each merge gets a verdict (#146): a newer one waits, and GitHub keeps only the newest
-# pending run in the group, so a busy day does not queue a run per merge.
+# commit's run finishes, so each merge gets a verdict (#146): a newer one waits, and only the newest pending
+# run in the group is kept, so a busy day does not queue a run per merge.
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -28,18 +28,32 @@ env:
 jobs:
   # Which environments: on main and dev, the whole list (#463). The shorter list (one per platform family) served pull
   # requests, which no longer run this workflow (Issue #45); it stays for a pull_request trigger a fork may add back.
+  # A push whose tree its pull request's run already gated builds nothing (ci/main_inherit.py, the same rule as ci.yml;
+  # Issue #170), and one where only main moved under that pull request builds the shorter list: the nightly All boards run
+  # builds the release variants each night and every other environment within a week.
   plan:
     # a short job: the short lane (one slot, 15 min at most) keeps it from queueing behind multi-hour builds (Issue #48)
-    runs-on: ${{ github.server_url == 'https://github.com' && 'ubuntu-latest' || 'short' }}
+    runs-on: short
     timeout-minutes: 15
     outputs:
       envs: ${{ steps.plan.outputs.envs }}
     steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0   # the push's tree and the pull request head's
       - id: plan
         env:
+          FORGE_TOKEN: ${{ github.token }}
           FULL: ${{ github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-ci') }}
         run: |
-          if [ "$FULL" = "true" ]; then
+          python3 ci/main_inherit.py scope "${{ github.event_name }}" "$GITHUB_SERVER_URL" "${{ github.repository }}" \
+            "${{ github.sha }}" > scope.txt
+          cat scope.txt
+          # a scoped push (only main moved under its pull request) builds the pull request's shorter list
+          if grep -qx scope=scoped scope.txt; then FULL=false; fi
+          if grep -qx scope=subset scope.txt; then
+            echo 'envs=[]' >> "$GITHUB_OUTPUT"
+          elif [ "$FULL" = "true" ]; then
             echo 'envs=["Heltec_v3_companion_radio_ble", "Heltec_v3_repeater", "Heltec_v3_room_server", "RAK_4631_companion_radio_ble", "RAK_4631_companion_radio_ethernet", "RAK_4631_repeater", "RAK_4631_repeater_ethernet", "RAK_4631_room_server", "RAK_4631_room_server_ethernet", "PicoW_repeater", "wio-e5-mini_repeater", "nucleo_wl55jc_repeater", "LilyGo_Tlora_C6_repeater_", "wio_wm1110_repeater", "Tbeam_SX1276_repeater"]' >> "$GITHUB_OUTPUT"
           else
             echo 'envs=["Heltec_v3_repeater", "RAK_4631_companion_radio_ble", "PicoW_repeater", "wio-e5-mini_repeater"]' >> "$GITHUB_OUTPUT"
@@ -47,11 +61,14 @@ jobs:
 
   build:
     needs: plan
-    runs-on: ${{ github.server_url == 'https://github.com' && 'ubuntu-latest' || 'mecon-fw-ci' }}
+    if: needs.plan.outputs.envs != '[]'
+    # with nothing to build the forge still hands the skipped job to a runner: the placeholder asks for the short lane
+    runs-on: ${{ matrix.environment == 'none' && 'short' || 'mecon-fw-ci' }}
     strategy:
       fail-fast: false
       matrix:
-        environment: ${{ fromJSON(needs.plan.outputs.envs) }}
+        # never an empty matrix (an empty vector can fail instead of skipping): with no envs the job's `if` skips it
+        environment: ${{ fromJSON(needs.plan.outputs.envs != '[]' && needs.plan.outputs.envs || '["none"]') }}
 
     steps:
       - name: Clone Repo
@@ -62,7 +79,6 @@ jobs:
 
       - name: Rebuild the Arduino IDF libraries (Heltec V3 and V4 envs only)
         run: |
-          if [ "${{ github.server_url }}" = 'https://github.com' ]; then pip install PyYAML; fi
           bin/idf5_libs.sh ${{ matrix.environment }}
 
       - name: Build ${{ matrix.environment }}

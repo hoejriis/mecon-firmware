@@ -100,6 +100,7 @@ class _Conn:
         self.buf = b""
         self.params = None            # (freq, bw, sf, cr) the node listens on
         self.tx_until_us = 0.0
+        self.last_due = 0.0           # real time: when the last packet this node sent is delivered (monotonic s)
         self.receptions = []          # active reception dicts
         self.lockstep = False         # joined with 'L' (lock-step clock)
         self.want = None              # lock-step: the broker time this node asked to reach (None: still running)
@@ -132,6 +133,7 @@ class Ether:
         self._ls = []                         # connected lock-step nodes
         self._ls_joined = 0
         self.joined_us = {}                   # lock-step: node name -> broker time of its latest join (its millis() 0)
+        self._lose = {}                       # (src, dst) -> [packets seen, numbers to lose] (lose())
         self._hold_us = None                  # lock-step: time advances no further than this (hold_at), None: free
 
     # ------------------------------------------------------------------ control API
@@ -151,6 +153,12 @@ class Ether:
                 if k in self.links:
                     self.links[k].loss = loss
 
+    def lose(self, a, b, nth):
+        """Of the packets `a` sends from now on, `b` loses those numbered in `nth` (0: the next one). set_loss() picks its
+        losses at random; a test that needs a gap at a known place, and no other, uses this."""
+        with self.lock:
+            self._lose[(a, b)] = [0, set(nth)]
+
     def inject(self, dst, data, rssi=-80.0, snr=8.0):
         """Deliver raw bytes to node `dst` as if they had just been received over the air (no sender, no
         airtime, no collisions). For hand-built or malformed packets."""
@@ -164,12 +172,18 @@ class Ether:
         return (time.monotonic() - self._t0) * 1e6 * self.scale
 
     def wait_until_us(self, t_us, timeout=60.0):
-        """Wait (wall clock, at most `timeout` s) until the broker's time reaches `t_us`. True if it did."""
-        end = time.monotonic() + timeout
-        while self.now_us() < t_us:
-            if time.monotonic() > end:
-                return False
+        """Wait until the broker's time reaches `t_us`. True if it did. In lock-step `timeout` (wall clock) limits how long
+        broker time may stand still, not the whole wait: a busy host runs it slower, a hung or gone node stops it. On real
+        time, which cannot stop, it limits the whole wait."""
+        seen, end = self.now_us(), time.monotonic() + timeout
+        while seen < t_us:
             time.sleep(0.005)
+            now = self.now_us()
+            if self.lockstep and now > seen:
+                end = time.monotonic() + timeout
+            elif time.monotonic() > end:
+                return now >= t_us
+            seen = now
         return True
 
     def wait_quiet(self, seconds=3.0, timeout=60.0):
@@ -197,14 +211,17 @@ class Ether:
             time.sleep(0.005)
         return False
 
-    def hold_at(self, t_us, timeout=60.0):
+    def hold_at(self, t_us, timeout=60.0, wait=True):
         """Lock-step only: let broker time advance no further than `t_us` until release(), and wait (wall clock, at most
         `timeout` s) until it is there with every node blocked on its next grant. Input sent to a node while held (a CLI
-        line) is then read by its first loop() after the release, at a known broker time. True if the hold was reached."""
+        line) is then read by its first loop() after the release, at a known broker time. True if the hold was reached.
+        `wait=False` only sets the hold, before a node is started: a busy host then cannot let its boot run past `t_us`."""
         assert self.lockstep, "hold_at needs a lock-step ether"
         with self.lock:
             self._hold_us = int(t_us)
             self._barrier()
+        if not wait:
+            return False
         end = time.monotonic() + timeout
         while time.monotonic() < end:
             with self.lock:
@@ -443,6 +460,11 @@ class Ether:
                      lock_us=start + lock_window_us(sf, bw))
             if dst.tx_until_us > start:
                 r["corrupt"] = "dst transmitting"
+            chosen = self._lose.get((src.name, dst.name))
+            if chosen is not None:
+                if chosen[0] in chosen[1]:
+                    r["corrupt"] = r["corrupt"] or "loss"
+                chosen[0] += 1
             for other in dst.receptions:
                 # A node's own transmissions cannot overlap on air (the radio sends one at a time); an overlap with
                 # its previous one is clock jitter between the node and the broker, not a collision.
@@ -463,7 +485,10 @@ class Ether:
                 # due in virtual time; ties broken by names, not by the wall-clock order frames happened to arrive in
                 heapq.heappush(self._pending, (end, (src.name, dst.name), id(r), r))
             else:
-                heapq.heappush(self._pending, (time.monotonic() + toa / 1e6 / self.scale, self._seq, id(r), r))
+                # A sender's packets arrive in the order it sent them. On a busy host the broker can read two of them at
+                # nearly the same time, and a short one would otherwise be due before the longer one sent ahead of it.
+                src.last_due = max(src.last_due, time.monotonic() + toa / 1e6 / self.scale)
+                heapq.heappush(self._pending, (src.last_due, self._seq, id(r), r))
 
     def _deliver_due(self, until=None):
         """Deliver receptions due by `until` (virtual us under lock-step; None = now on the wall clock)."""
