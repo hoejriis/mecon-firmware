@@ -7,7 +7,7 @@ import hashlib
 import time
 
 import pytest
-from test_lora_ota_manager import SCALE, Clock, manager, wait_for
+from test_lora_ota_manager import SCALE, Clock, held_whole, manager, wait_for
 from test_update_install import NEW, OLD, image, job_get
 from test_update_lora_radio import pair
 from test_updates import Dev as UDev
@@ -69,7 +69,7 @@ def test_a_reboot_of_a_stage_board_mid_transfer_resumes_from_the_last_whole_page
     m, gw, _ = manager(d, g, img, "sb", block=8, now=clock)
 
     def log(s):
-        if s.startswith("block at 64 "):
+        if held_whole(s, 64):
             clock.skip(10 ** 5)   # stop after nine blocks of 8: 72 frames, past the save at 64
     m.log = log
     m.start()
