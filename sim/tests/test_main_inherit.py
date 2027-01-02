@@ -253,10 +253,17 @@ def test_the_scope_mode_writes_the_planners_inputs(tmp_path, monkeypatch, capsys
     head, sha = _repo(tmp_path, monkeypatch)
     got = _scope(monkeypatch, capsys, head, sha)
     assert got.out == "scope=scoped\n"
-    assert got.err.startswith("Main run: **scoped run**, because main moved") and got.err.endswith(", 5 changed files.\n")
+    assert got.err.startswith("Main run: **scoped run**, because main moved") and got.err.endswith(", 5 changed files: %s.\n" % ", ".join("`%s`" % f for f in UNION))
     assert (tmp_path / "changed.txt").read_text().split() == UNION
     assert (tmp_path / "budget-base.txt").read_text() == "a 1 1\n"     # main before the merge
     assert (tmp_path / "budget-base-2.txt").read_text() == "a 2 1\n"   # the pull request's head
+
+
+def test_the_summary_names_at_most_ten_files_and_counts_the_rest():
+    files = ["f%02d" % k for k in range(12)]
+    assert main_inherit.named(files) == ", ".join("`f%02d`" % k for k in range(10)) + " and 2 more"
+    assert main_inherit.named(files[:10]) == ", ".join("`f%02d`" % k for k in range(10))
+    assert main_inherit.named(["a"]) == "`a`"
 
 
 def test_the_scope_mode_is_full_without_a_passed_gate_and_writes_nothing(tmp_path, monkeypatch, capsys):

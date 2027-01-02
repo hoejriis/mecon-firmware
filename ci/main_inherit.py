@@ -127,6 +127,15 @@ def moved_files(head, sha):
     return sorted(union) if branch <= union else None
 
 
+SUMMARY_NAMES = 10
+
+
+def named(files, most=SUMMARY_NAMES):
+    """The changed files as the run summary names them: the first `most` in order, then how many more there are."""
+    shown = ", ".join("`%s`" % f for f in files[:most])
+    return shown + (" and %d more" % (len(files) - most) if len(files) > most else "")
+
+
 def write_scope(files, head, sha):
     """The planners' inputs for a scoped push: changed.txt and the two size budgets to compare with. Raises on failure."""
     for name, rev in (("budget-base.txt", sha + "^"), ("budget-base-2.txt", head)):
@@ -168,7 +177,7 @@ def main(argv):
                 if files is None:
                     result, why = "full", "the changed files could not be listed"
                 else:
-                    detail = ", %d changed files" % len(files)
+                    detail = ", %d changed files: %s" % (len(files), named(files))
                     if scoping:
                         write_scope(files, head, sha)
         except Exception as e:  # noqa: BLE001 - any failure means the full set
