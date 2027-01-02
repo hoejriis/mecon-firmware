@@ -80,6 +80,20 @@ UTF-8 JSON objects. A string may write any character as `\uXXXX`, a character ou
 | `cli.run` | one console line, run as the Deployment member who signed the request; answers the line's class, whether it ran, and the console's reply (at most 512 bytes) ([operations contract](OPERATIONS.md), "A console line, signed"). Listed in `hello` on every build with the interface, over every link but LoRa. Since v0.4.0. | write; signed only; then the line's own class for the signed principal (the `secret` class and a line that reboots at once refused) |
 | `cancel` | stop a paged or long operation by its `id`. **Not implemented** in v1.0 on any build; it is not in the capability list | as the operation |
 
+**A Backend's health, diagnostics, log and ownership screens use these operations; there are none by those names.** Each exists once, with its own class and link rules ([matrix](OPERATIONS.md#51-device-interface-operations), [streams](TELEMETRY.md#2-streams)).
+
+| For | Operation | Notes |
+|---|---|---|
+| health | `status.get`; the streams `health`, `runtime`, `radio`, `power` and `connectivity` | `board.get` adds the boot reason, boot voltage and power source on a Repeater or Room server |
+| diagnostics | `debug.list`; the `debug` stream | signed and sensitive, unless asked over the cable on a device in no Deployment; never over LoRa ([Debugging](DEBUG.md)). `lora.trace` has the timing of the last LoRa management frames on a Companion. `diag.wifi.scan` is designed, not built |
+| log tail | `audit.list` for the history, newest first, 1 to 8 entries a page; the `logs` stream for each new entry | the class is `posture`, never over LoRa. `"kind":"cli.run"` reads the signed console lines instead. `log.read` is the packet log of a Repeater or Room server, from its console only: it is not the log tail |
+| assign a device | `deployment.provision`, for a first provisioning or a signed re-enrolment | a first provisioning needs the USB cable ([authority](AUTHORITY.md) section 6.1) |
+| pass a device to a new owner in the same Deployment | `identity.rotate` | a new node key; `identity.rotation` proves it to a manager that lost the result ([authority](AUTHORITY.md) section 11) |
+| retire a manager | `deployment.authority_update` with a set that lists it in `revoked` | its requests are then refused `issuer_revoked`. The device stays in the Deployment |
+| retire a device | `deployment.reset` | removes the Deployment record and keeps the node key, `device_id` and configuration. Signed, over USB only, in Normal; a corrupt record has its own row in [authority](AUTHORITY.md) section 11. Never over a broker or LoRa |
+
+`device.reset` does not retire a device: its scopes `deployment` and `identity` answer `invalid`, `use-deployment.reset` and `use-identity.rotate`. Its `factory` scope erases everything, `device_id` included, from the cable only once the device is enrolled ([operations contract](OPERATIONS.md) section 3.5).
+
 Native operations stay native: messaging, contacts, channels, adverts, clock, reboot and key import/export keep their Companion commands and CLI lines. The interface operations that reach the same state ([managed operations](OPERATIONS.md)) stand beside them, on the same tables. Telemetry families and their streams are specified in [telemetry](TELEMETRY.md).
 
 ### 5. Settings: one store, the CLI's
